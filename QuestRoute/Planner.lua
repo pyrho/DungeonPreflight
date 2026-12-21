@@ -111,7 +111,11 @@ local function order(stops, start, preds, costOf, fromPlayer)
                 end
             end
             if not pick then return nil, math.huge end       -- precedence deadlock, drop this seed
-            local leg = (step == 1 and fromPlayer) and costFromPlayer(stops[pick]) or nil
+            local leg
+            if step == 1 and fromPlayer then
+                if start and stops[pick].z == start.z then leg = 0   -- you are already there
+                else leg = costFromPlayer(stops[pick]) end
+            end
             total = total + (leg or costOf(cur, stops[pick]))
             placed[pick] = true
             orderOut[#orderOut + 1] = pick
@@ -293,7 +297,14 @@ function ns.Plan(dun)
     for _, st in ipairs(before) do
         if st.entrance then handStart = st end
     end
-    local orderAfter, totalAfter = order(after, handStart or startStop, {}, cost, false)
+    -- hand-ins are priced from the door, unless you are already in that zone
+    local afterStart = handStart or startStop
+    if startStop then
+        for _, st in ipairs(after) do
+            if st.z == startStop.z then afterStart = st; break end
+        end
+    end
+    local orderAfter, totalAfter = order(after, afterStart, {}, cost, false)
 
     local nChain = 0
     for _, q in ipairs(used) do if q.chain then nChain = nChain + 1 end end
@@ -307,17 +318,22 @@ function ns.Plan(dun)
         return
     end
 
+    if startStop then
+        ns.Print("You: %s %.1f,%.1f", ns.ZoneName(startStop.z), startStop.x, startStop.y)
+    end
+    local function here(st) return (startStop and st.z == startStop.z) and " |cff7f7f7f(here)|r" or "" end
+
     ns.Print("|cff4caf50Before the door|r (%s travel):", fmtTime(totalBefore))
     local n = 0
     for _, i in ipairs(orderBefore) do
         n = n + 1
-        ns.Print("  %d. %s", n, describe(before[i]))
+        ns.Print("  %d. %s%s", n, describe(before[i]), here(before[i]))
     end
     if #orderAfter > 0 then
         ns.Print("|cff4caf50After the run|r (%s travel):", fmtTime(totalAfter))
         for _, i in ipairs(orderAfter) do
             n = n + 1
-            ns.Print("  %d. %s", n, describe(after[i]))
+            ns.Print("  %d. %s%s", n, describe(after[i]), here(after[i]))
         end
     end
 

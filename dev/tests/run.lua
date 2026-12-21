@@ -193,6 +193,25 @@ ok(joined:find("The Test of Righteousness") ~= nil,
     "the paladin-only quest is listed as left out, not silently dropped: " .. tostring(joined:match("[^\n]*Righteousness[^\n]*")))
 ok(not joined:find("%-%- take The Test of Righteousness"), "and it is not a pickup")
 
+-- you standing in Un'Goro: the hand-in there must be first, not after a trip from the door
+local realBest, realPos = C_Map.GetBestMapForUnit, C_Map.GetPlayerMapPosition
+C_Map.GetBestMapForUnit = function() return 1449 end
+C_Map.GetPlayerMapPosition = function() return { GetXY = function() return 0.429, 0.097 end } end
+LEVEL = 60
+out = {}
+ns.Plan(ns.FindDungeon("sunken-temple"))
+local stj2 = table.concat(out, "\n")
+local hdr = stj2:find("After the run")
+local muig = stj2:find("Muigin")
+ok(hdr and muig and muig > hdr and not stj2:sub(hdr + 1, muig - 1):find("\n  %d+."),
+    "with you in Un'Goro the Muigin hand-in is the first thing after the run")
+ok(stj2:find("You: Un'Goro") ~= nil or stj2:find("You: map1449") ~= nil, "the plan says where you are")
+local plain = stj2:gsub("|cff7f7f7f", ""):gsub("|r", "")
+ok(plain:find("Muigin - map1449 43,10 -- hand in Haze of Evil (here)") ~= nil,
+    "and it is marked as where you already are")
+C_Map.GetBestMapForUnit, C_Map.GetPlayerMapPosition = realBest, realPos
+LEVEL = 24
+
 -- probe
 out = {}
 ns.Probe()
