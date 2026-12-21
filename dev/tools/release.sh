@@ -6,6 +6,7 @@ ROOT=$(pwd)
 ver=$(grep -m1 '^## Version:' QuestRoute/QuestRoute.toc | sed 's/.*: *//')
 echo "== checks"
 lua5.1 dev/tests/run.lua | tail -1
+lua5.1 dev/tests/ui.lua | tail -1
 bash /home/pyrho/projects/facteur/tools/harness/foreverrules.sh QuestRoute | tail -1
 echo "== zip $ver"
 rm -f "QuestRoute-$ver.zip"

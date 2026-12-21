@@ -2,11 +2,12 @@
 ## Title: Quest Route
 ## Notes: Plans the fastest order to take and hand in a dungeon's quests, then guides it with Shortest Path Forever.
 ## Author: Dinesh
-## Version: 0.4.1
+## Version: 0.5.0
 ## SavedVariables: QuestRouteDB
 ## OptionalDeps: ShortestPathForever
 ## X-Category: Quests
 
 Core.lua
+UI.lua
 Planner.lua
 Data.lua

@@ -151,3 +151,23 @@ The join:
   as a note because the player must finish it (usually inside the dungeon) before the gated ones unlock.
 - `/way` and `NavigateRoute` both fail silently in some states — always check the tracker text rather
   than trusting the return value in a report.
+
+---
+
+## 0.5.0 — the panel (2026-12-21)
+
+- `QuestRoute/UI.lua` (loaded by the toc after Core): a single frame, 440x330, movable, saved in
+  `QuestRouteDB.ui.x/.y`. Title = dungeon + level range, then `BEFORE THE DOOR` / `AFTER THE RUN`
+  rows, then a grey `Not shown: …` line. Buttons: `Go pickups`, `Go hand-ins`, `Close`; Esc closes.
+  `/qr <dungeon>` prints the chat plan *and* opens the panel; `/qr help` lists the panel line.
+- Self-contained: it never reads/writes EllesmereUI's settings. If `EllesmereUI.GetThemeColor` exists
+  it borrows that colour; otherwise it uses its own quiet palette (bg 0.086/0.094/0.118, border
+  0.32/0.29/0.42). Do not add an EllesmereUI dependency without checking that API name on 16001.
+- Rows are FontStrings, not buttons — clicking a row does nothing yet (no waypoint without the
+  player's consent); `Go pickups` / `Go hand-ins` still call `ns.Go()` / `ns.Back()`.
+- Harness: `dev/tests/ui.lua` (fake frame API, 8 checks). `dev/tools/release.sh` runs
+  `run.lua` (24) then `ui.lua` (8) then the static rules on the *addon folder*
+  (`foreverrules.sh "$ROOT/QuestRoute"`).
+- Gotcha hit: the static rules scan every .lua under the folder you pass, so harnesses that use
+  `loadfile`/`os.exit` fail rule 02. Keep `dev/tests/` outside the addon folder (it is:
+  `dev/tests/`, addon is `QuestRoute/`), and pass the addon folder, not the repo root.

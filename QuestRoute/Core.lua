@@ -103,6 +103,7 @@ function ns.Help()
     ns.Print("/qr list        dungeons with data")
     ns.Print("/qr probe       what the planner can see (paste this back if something looks wrong)")
     ns.Print("/qr clear       cancel the Quest Route journey")
+    ns.Print("/qr            show the plan in the panel")
 end
 
 local function onSlash(input)
@@ -128,6 +129,7 @@ local function onSlash(input)
             return
         end
         ns.Plan(d)
+        if ns.UI and ns.UI.Open then ns.UI.Open(d) end
     end
 end
 
