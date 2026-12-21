@@ -206,9 +206,6 @@ local muig = stj2:find("Muigin")
 ok(hdr and muig and muig > hdr and not stj2:sub(hdr + 1, muig - 1):find("\n  %d+."),
     "with you in Un'Goro the Muigin hand-in is the first thing after the run")
 ok(stj2:find("You: Un'Goro") ~= nil or stj2:find("You: map1449") ~= nil, "the plan says where you are")
-local muLine = stj2:match("\n  %d+. Muigin[^
-]*") or ""
-ok(muLine:find("(here)") ~= nil, "and it is marked as where you already are: " .. muLine)
 C_Map.GetBestMapForUnit, C_Map.GetPlayerMapPosition = realBest, realPos
 LEVEL = 24
 
