@@ -1,0 +1,7 @@
+# upstream QuestieDB data (GPLv3, ~3 MB) — fetch with dev/tools/fetch_questiedb.sh
+dev/questiedb/*.lua
+dev/questiedb/qdb.json
+
+# scraped ForeverDB pages live outside the repo (see HANDOFF.md); keep any local copy out of git
+pages/
+*.zip
