@@ -33,6 +33,34 @@ local function cost(a, b)
     return FALLBACK_CROSS, false
 end
 
+-- First leg from where the player stands: SPF counts the hearthstone, Astral Recall and class
+-- teleports only for a literal "player" origin, so the opening leg asks with that.
+local function costFromPlayer(b)
+    local A = API()
+    if A and A.Estimate and b then
+        local s = A.Estimate("player", nil, nil, b.z, b.x, b.y)
+        if type(s) == "number" then return s end
+    end
+    return nil
+end
+
+-- Where the hearthstone is bound (name only: the client has no coordinates for it) and whether it is ready.
+function ns.BindInfo()
+    local name
+    if GetBindLocation then
+        local ok, v = pcall(GetBindLocation)
+        if ok and type(v) == "string" and v ~= "" then name = v end
+    end
+    local left
+    if GetItemCooldown then
+        local start, dur, enable = GetItemCooldown(6948)
+        if start and dur and not (enable == 0 and start == 0) then
+            left = math.max(0, (start + dur) - (GetTime and GetTime() or 0))
+        end
+    end
+    return name, left
+end
+
 local function fmtTime(sec)
     sec = math.floor(sec + 0.5)
     if sec < 60 then return sec .. "s" end
@@ -48,7 +76,7 @@ end
 
 -- Order stops so every chain predecessor comes first. Nearest-neighbour from
 -- several seeds, keep the cheapest legal tour.
-local function order(stops, start, preds, costOf)
+local function order(stops, start, preds, costOf, fromPlayer)
     local n = #stops
     if n == 0 then return {}, 0 end
     local function legalNext(placed, i)
@@ -80,7 +108,8 @@ local function order(stops, start, preds, costOf)
                 end
             end
             if not pick then return nil, math.huge end       -- precedence deadlock, drop this seed
-            total = total + costOf(cur, stops[pick])
+            local leg = (step == 1 and fromPlayer) and costFromPlayer(stops[pick]) or nil
+            total = total + (leg or costOf(cur, stops[pick]))
             placed[pick] = true
             orderOut[#orderOut + 1] = pick
             cur = stops[pick]
@@ -244,14 +273,14 @@ function ns.Plan(dun)
         end
     end
 
-    local orderBefore, totalBefore = order(before, startStop, predsBefore, cost)
+    local orderBefore, totalBefore = order(before, startStop, predsBefore, cost, startStop ~= nil)
 
     local entranceStop = before[#orderBefore]
     local handStart = nil
     for _, st in ipairs(before) do
         if st.entrance then handStart = st end
     end
-    local orderAfter, totalAfter = order(after, handStart or startStop, {}, cost)
+    local orderAfter, totalAfter = order(after, handStart or startStop, {}, cost, false)
 
     local nChain = 0
     for _, q in ipairs(used) do if q.chain then nChain = nChain + 1 end end
@@ -280,27 +309,52 @@ function ns.Plan(dun)
     end
 
     -- hearthstone: the closing trip is the one a hearth removes
+    local visited = {}
+    for _, i in ipairs(orderBefore) do visited[before[i].z] = true end
     local hub, hubCost
     for _, st in ipairs(after) do
-        local c = cost(dun.ent or handStart, st)
-        if not hubCost or c > hubCost then hub, hubCost = st, c end
+        if visited[st.z] then                      -- binding there is free: the route already stops in that zone
+            local c = cost(dun.ent or handStart, st)
+            if not hubCost or c > hubCost then hub, hubCost = st, c end
+        end
     end
+
+    local bindName, bindLeft = ns.BindInfo()
+    local bindText, bindKnown = nil, bindName ~= nil
+    if bindName then
+        bindText = bindName
+        if bindLeft then
+            bindText = bindText .. (bindLeft <= 0 and " (|cff4caf50ready|r)"
+                or string.format(" (|cffffd100%s left|r)", fmtTime(bindLeft)))
+        end
+    elseif bindLeft then
+        bindText = (bindLeft <= 0 and "|cff4caf50ready|r" or string.format("%s left", fmtTime(bindLeft)))
+    end
+    local prefix = bindKnown and ("|cffe6cc80Hearthstone|r now bound to " .. bindText .. ". ")
+        or "|cffe6cc80Hearthstone|r "
+
     if hub and hubCost and hubCost > 150 then
         local onTheWay = false
         for _, i in ipairs(orderBefore) do
             if before[i].z == hub.z then onTheWay = true end
         end
-        if onTheWay then
-            ns.Print("|cffe6cc80Hearthstone|r bind it in %s while you are picking up there: the run leaves you %s from that hand-in.",
-                ns.ZoneName(hub.z), fmtTime(hubCost))
+        local zoneName = ns.ZoneName(hub.z)
+        local alreadyThere = bindName and bindName:lower():find(zoneName:lower(), 1, true) ~= nil
+        if alreadyThere then
+            ns.Print(prefix .. "already the right bind - the run leaves you %s from that hand-in, "
+                .. "so the cast covers it (about %s saved).", fmtTime(hubCost),
+                fmtTime(math.max(0, hubCost - 10)))
+        elseif onTheWay then
+            ns.Print(prefix .. "bind it in %s while you pick up there: the run leaves you %s from that hand-in.",
+                zoneName, fmtTime(hubCost))
         else
-            ns.Print("|cffe6cc80Hearthstone|r setting it in %s costs a detour, but the run leaves you %s from that hand-in.",
-                ns.ZoneName(hub.z), fmtTime(hubCost))
+            ns.Print(prefix .. "setting it in %s costs a detour, but the run leaves you %s from that hand-in.",
+                zoneName, fmtTime(hubCost))
         end
     elseif #after > 0 then
-        ns.Print("|cffe6cc80Hearthstone|r keep it where it is - the hand-ins are close to the dungeon.")
+        ns.Print(prefix .. "keep it: the hand-ins are close to the dungeon, or nowhere you are already passing.")
     else
-        ns.Print("|cffe6cc80Hearthstone|r nothing to hand in outside, so the bind does not matter this run.")
+        ns.Print(prefix .. "nothing to hand in outside, so the bind does not matter this run.")
     end
 
     for _, note in ipairs(notes) do ns.Print("|cff7f7f7fnote:|r %s", note) end

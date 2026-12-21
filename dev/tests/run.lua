@@ -43,7 +43,12 @@ SlashCmdList = {}
 
 -- ---------- fake Shortest Path Forever ----------
 local sent = nil
+local playerCalls = 0
 local function fakeEstimate(fromMap, fx, fy, toMap, tx, ty)
+    if fromMap == "player" then
+        playerCalls = playerCalls + 1
+        return 90                      -- a hearthstone-shortened first leg
+    end
     if not fromMap or not toMap then return nil end
     if fromMap == toMap then
         local dx, dy = (fx - tx) / 100, (fy - ty) / 100
@@ -156,6 +161,19 @@ out = {}
 ns.Go()
 ok(out[1] and out[1]:find("not answering") ~= nil, "missing SPF API is reported, not crashed")
 ShortestPathForever = saved
+
+-- the first leg must be asked from the player position, so SPF counts the hearthstone
+out = {}
+playerCalls = 0
+ns.Plan(ns.FindDungeon("bfd"))
+ok(playerCalls > 0, "first leg asks SPF from the player position (" .. playerCalls .. " calls)")
+
+-- hearthstone advice reads the bind point when the client can answer
+GetBindLocation = function() return "Goldshire" end
+GetItemCooldown = function() return 0, 0, 1 end
+out = {}
+ns.Plan(ns.FindDungeon("deadmines"))
+ok(table.concat(out, "\n"):find("Goldshire") ~= nil, "plan names the current hearthstone bind")
 
 -- class-gated quests are filtered out for the player's class
 out = {}

@@ -37,7 +37,7 @@ dev/
 
 ```sh
 cd /home/pyrho/projects/questroute
-lua5.1 dev/tests/run.lua                                    # 19 checks, 0 failures
+lua5.1 dev/tests/run.lua                                    # 21 checks, 0 failures
 bash /home/pyrho/projects/facteur/tools/harness/foreverrules.sh QuestRoute   # "foreverrules: OK"
 ```
 
@@ -45,7 +45,7 @@ bash /home/pyrho/projects/facteur/tools/harness/foreverrules.sh QuestRoute   # "
 no CLEU, no taint). One WARN is expected: "no InCombatLockdown check" — the addon touches no protected
 frame, it only prints and calls SPF.
 
-## Current state (0.3.0)
+## Current state (0.4.0)
 
 Working, verified offline only:
 
@@ -60,6 +60,11 @@ Working, verified offline only:
 - Two phases: pickups (entrance always last) then the hand-ins that are not at the same NPC.
 - Ordering: nearest-neighbour from several seeds, chain precedence respected, priced with SPF's
   `Estimate` when the API answers, otherwise a crude in-zone fallback that the plan labels as rough.
+- The **first leg** is asked as `Estimate("player", nil, nil, …)`, so SPF counts the hearthstone, Astral
+  Recall and class teleports in the opening number (a fixed-coordinate origin never does).
+- The plan prints the **current hearthstone bind** (`GetBindLocation`, name only) and its cooldown
+  (`GetItemCooldown(6948)`), and only recommends a bind at a hand-in hub whose zone the pickup phase
+  already visits — i.e. only when binding costs nothing.
 - `/qr go` and `/qr back` send `ShortestPathForever.API.NavigateRoute("QuestRoute", stops)`.
 
 **Not verified in the client yet.** Everything above is proven by the offline harness, not by a run in
@@ -122,22 +127,17 @@ The join:
 
 ## Open work, in order
 
-1. **Hearthstone + position fixes** (he asked for this next):
-   - first leg should call `Estimate("player", nil, nil, map, x, y)` so SPF counts the hearthstone and
-     teleports in the time;
-   - read `GetBindLocation()` (name only) and `GetItemCooldown(6948)` and print the current bind and
-     cooldown next to the recommendation;
-   - the recommendation itself is currently a heuristic (farthest hand-in hub from the entrance) with no
-     knowledge of the actual bind point — decide whether to also warn "you are already bound there".
-2. **Window**: the plan is chat-only. A simple scrollable frame with the same rows, a Go button and a
+1. **Window**: the plan is chat-only. A simple scrollable frame with the same rows, a Go button and a
    Back button. Remember: no protected frames, no automation of clicks in combat.
-3. Hand-in NPC when ForeverDB does not state one is assumed to be the giver (`h="same"`). Fix by using
+2. Hand-in NPC when ForeverDB does not state one is assumed to be the giver (`h="same"`). Fix by using
    QuestieDB's `finishedBy` (field 3) in the join.
-4. Pre-quest chains deeper than one level (`Rhapsody's Kaloo…` style pre-pre-quests) are only named in
+3. Pre-quest chains deeper than one level (`Rhapsody's Kaloo…` style pre-pre-quests) are only named in
    notes. Second-level records are already available from QuestieDB, just not emitted.
-5. 71 records have no QuestieDB id (mostly "Quest NNNN" placeholders); they cannot be skipped when done.
-6. Custom Forever dungeons with no quest data (Hyjal Summit, Barrow Deeps) sit in the list with empty
+4. 71 records have no QuestieDB id (mostly "Quest NNNN" placeholders); they cannot be skipped when done.
+5. Custom Forever dungeons with no quest data (Hyjal Summit, Barrow Deeps) sit in the list with empty
    quest tables — harmless, but `/qr hyjal` prints "nothing to route".
+6. `GetBindLocation` returns an inn/subzone name, not coordinates, so the bind cannot be priced; the
+   addon only compares it loosely against the recommended hub's zone name.
 
 ## Pitfalls
 

@@ -1,4 +1,4 @@
-# Quest Route (0.3.0)
+# Quest Route (0.4.0)
 
 Plans the fastest order for one dungeon's quests — pickups before the door, hand-ins after the run,
 plus where to bind your hearthstone — and hands the stops to **Shortest Path Forever** so the arrow
@@ -50,8 +50,8 @@ Hearthstone bind it in Stormwind City while you are picking up there: the run le
 - **Order**: nearest-neighbour from where you stand, tried from several starting stops; a quest that needs an
   earlier quest's giver first is never placed before it. The dungeon entrance is always the last pickup stop.
 - **Two phases on purpose**: pickups → entrance, then (after the run) the hand-ins that are not at the same NPC.
-- **Hearthstone**: it recommends the hand-in hub that the run leaves you farthest from, and says whether binding
-  there is free (you already pass it) or costs a detour.
+- **Hearthstone**: it prints your current bind and its cooldown, and only recommends binding somewhere when your
+  route already passes that hub (so the bind is free) and the run leaves you far from the matching hand-in.
 - Quests already in your quest log are not planned as pickups; quests you have already **finished** are
   dropped entirely (QuestieDB quest ids + `C_QuestLog.IsQuestFlaggedCompleted`); class-only quests for
   other classes, the other faction's quests and quests above your level are filtered out.
@@ -70,12 +70,12 @@ Regenerate with `python3 dev/tools/build_data.py <pages-dir>`.
 
 ## Known limits
 
-- The hearthstone recommendation is a heuristic and does **not** read your current bind point yet, and the
-  first leg is priced as if you had no hearthstone (SPF only counts it for a `"player"` origin).
+- The bind point has no coordinates in the client API, so the recommendation cannot price the hearth leg itself -
+  it compares names loosely and leaves the call to you.
 - Hand-in NPC is "same as the giver" when ForeverDB does not state one; the ones stated are used.
 - Chains deeper than one level are only named in notes, not routed.
 - 71 records have no quest id (placeholder quests), so they cannot be skipped when already done.
 - No window yet: chat output, `/qr go`, `/qr back`.
-- Everything is verified offline (19 checks + the static Forever harness); nothing has run in the client yet.
+- Everything is verified offline (21 checks + the static Forever harness); nothing has run in the client yet.
 
 See `HANDOFF.md` for the data pipeline, the traps and the open work.
