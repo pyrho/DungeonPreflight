@@ -1,4 +1,4 @@
-# Quest Route (0.4.0)
+# Quest Route (0.4.1)
 
 Plans the fastest order for one dungeon's quests — pickups before the door, hand-ins after the run,
 plus where to bind your hearthstone — and hands the stops to **Shortest Path Forever** so the arrow
@@ -72,6 +72,8 @@ Regenerate with `python3 dev/tools/build_data.py <pages-dir>`.
 
 - The bind point has no coordinates in the client API, so the recommendation cannot price the hearth leg itself -
   it compares names loosely and leaves the call to you.
+- The plan now prints a `Not shown` line for every quest left out and why (faction, level, class), so a
+  missing quest can be diagnosed without guessing.
 - Hand-in NPC is "same as the giver" when ForeverDB does not state one; the ones stated are used.
 - Chains deeper than one level are only named in notes, not routed.
 - 71 records have no quest id (placeholder quests), so they cannot be skipped when already done.

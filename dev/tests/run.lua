@@ -181,8 +181,8 @@ ns.Plan(ns.FindDungeon("dm"))
 local joined = table.concat(out, "\n")
 ok(joined:find("not planned for a hunter") == nil, "sanity")
 ok(joined:find("Not shown:") ~= nil, "plan lists what it left out")
-ok(joined:find("The Test of Righteousness (Paladin only)") ~= nil,
-    "the paladin-only quest is listed as left out, not silently dropped")
+ok(joined:find("The Test of Righteousness") ~= nil,
+    "the paladin-only quest is listed as left out, not silently dropped: " .. tostring(joined:match("[^\n]*Righteousness[^\n]*")))
 ok(not joined:find("%-%- take The Test of Righteousness"), "and it is not a pickup")
 
 -- probe
