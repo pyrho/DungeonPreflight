@@ -74,6 +74,9 @@ local function stopKey(s)
     return string.format("%d:%.1f:%.1f", s.z or 0, s.x or 0, s.y or 0)
 end
 
+local PLAN = { dun = nil, before = nil, after = nil, orderBefore = nil, orderAfter = nil, out = nil }
+ns.PLAN = PLAN
+
 -- Order stops so every chain predecessor comes first. Nearest-neighbour from
 -- several seeds, keep the cheapest legal tour.
 local function order(stops, start, preds, costOf, fromPlayer)
@@ -152,7 +155,7 @@ local function buildStops(dun, side, lvl, pclass)
         return st
     end
 
-    local used, done = {}, 0
+    local used, done, out = {}, 0, {}
     local isDone = C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted
     for _, q in ipairs(dun.q) do
         local finished = q.i and isDone and isDone(q.i)
@@ -161,6 +164,12 @@ local function buildStops(dun, side, lvl, pclass)
         local okClass = (q.c == nil) or (pclass ~= nil and q.c == pclass)
         if finished then
             done = done + 1
+        elseif not okSide then
+            out[#out + 1] = { n = q.n, why = (q.s == "A" and "Alliance only") or "Horde only" }
+        elseif not okLvl then
+            out[#out + 1] = { n = q.n, why = "needs level " .. tostring(q.r) }
+        elseif not okClass then
+            out[#out + 1] = { n = q.n, why = q.c .. " only" }
         elseif okSide and okLvl and okClass then
             used[#used + 1] = q
             local inLog = log[q.n] and true or false
@@ -201,6 +210,12 @@ local function buildStops(dun, side, lvl, pclass)
             notes[#notes + 1] = string.format("%s: chain starts with %s, outside this route", q.n, q.p)
         end
     end
+    -- one line per quest: first reason wins, so the list does not repeat a name
+    local seenWhy, uniq = {}, {}
+    for _, o in ipairs(out) do
+        if not seenWhy[o.n] then seenWhy[o.n] = true; uniq[#uniq + 1] = o end
+    end
+    PLAN.out = uniq
     return stops, preds, notes, used, done
 end
 
@@ -235,8 +250,6 @@ local function describe(st, kind)
     return table.concat(bits, " |cff7f7f7f-|r ") .. " |cff7f7f7f--|r " .. table.concat(what, " |cff7f7f7f+|r ")
 end
 
-local PLAN = { dun = nil, full = nil, before = nil, after = nil }
-ns.PLAN = PLAN
 
 function ns.Plan(dun)
     local side, lvl = ns.SIDE, ns.PlayerLevel()
@@ -357,6 +370,11 @@ function ns.Plan(dun)
         ns.Print(prefix .. "nothing to hand in outside, so the bind does not matter this run.")
     end
 
+    if PLAN.out and #PLAN.out > 0 then
+        local bits = {}
+        for _, o in ipairs(PLAN.out) do bits[#bits + 1] = string.format("%s (%s)", o.n, o.why) end
+        ns.Print("|cff7f7f7fNot shown:|r %s", table.concat(bits, ", "))
+    end
     for _, note in ipairs(notes) do ns.Print("|cff7f7f7fnote:|r %s", note) end
     ns.Print("/qr go for the pickups, /qr back for the hand-ins.")
 
