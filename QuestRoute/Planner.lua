@@ -431,6 +431,10 @@ function ns.Probe()
         ns.Print("You: position not readable right now (instance, flight or loading).")
     end
     ns.Print("Side %s, level %d, %d dungeons loaded.", ns.SIDE, ns.PlayerLevel(), #ns.PLAN_DATA)
+    ns.Print("GetBindLocation: %s   GetItemCooldown: %s",
+        tostring(GetBindLocation ~= nil), tostring(GetItemCooldown ~= nil))
+    local bn, bl = ns.BindInfo()
+    ns.Print("Bind: %s   Hearth cooldown: %s", tostring(bn), bl and fmtTime(bl) or "none/unknown")
     local d = ns.FindDungeon("bfd")
     if d then
         local c = cost(p, d.ent)
