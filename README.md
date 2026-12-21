@@ -1,4 +1,4 @@
-# Quest Route (0.5.0)
+# Quest Route (0.5.1)
 
 Plans the fastest order for one dungeon's quests — pickups before the door, hand-ins after the run,
 plus where to bind your hearthstone — and hands the stops to **Shortest Path Forever** so the arrow

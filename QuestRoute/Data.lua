@@ -399,6 +399,7 @@ ns.PLAN_DATA = {
       {n="The God Hakkar",l=53,s="B",r=40,c=nil,i=3528,t={z=1446,x=66.9,y=22.4,n="Yeh'kinya"},h="same",p="The Ancient Egg"},
       {n="The Essence of Eranikus",l=55,s="B",r=48,c=nil,i=3374,t=nil,h="same",p=nil},
       {n="Eranikus, Tyrant of the Dream",l=60,s="B",r=60,c=nil,i=8733,t=nil,h={z=1438,x=37.5,y=47.9,n="Forest Wisp"},p=nil},
+      {n="Haze of Evil",l=52,s="A",r=47,c=nil,i=4143,t={z=1444,x=45.1,y=25.6,n="Gregan Brewspewer"},h={z=1449,x=42.9,y=9.7,n="Muigin"},p="A Visit to Gregan"},
       {n="Rhapsody's Tale",l=43,s="B",r=38,c=nil,i=1469,t={z=1425,x=26.9,y=48.6,n="Rhapsody Shindigger"},h="same",p="Rhapsody's Kalimdor Kocktail",chain=true},
       {n="Return to Fel'Zerul",l=44,s="B",r=38,c=nil,i=1444,t={z=1425,x=33.8,y=75.2,n="Atal'ai Exile"},h="same",p="The Atal'ai Exile",chain=true},
       {n="The Stone Circle",l=51,s="B",r=46,c=nil,i=3444,t={z=1446,x=52.7,y=45.9,n="Marvon Rivetseeker"},h="same",p="The Sunken Temple",chain=true},

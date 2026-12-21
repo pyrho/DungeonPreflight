@@ -91,6 +91,14 @@ local function ok(cond, what)
 end
 
 ok(#ns.PLAN_DATA >= 33, "every generated dungeon is loaded (" .. #ns.PLAN_DATA .. ")")
+LEVEL = 60
+out = {}
+ns.Plan(ns.FindDungeon("sunken-temple"))
+local stj = table.concat(out, "\n")
+LEVEL = 24
+ok(stj:find("Haze of Evil") ~= nil, "Haze of Evil is in the Sunken Temple plan")
+ok(stj:find("Gregan Brewspewer") ~= nil, "and it is picked up with its giver")
+ok(stj:find("Muigin") ~= nil, "and turned in with its turn-in")
 local bfd = ns.FindDungeon("bfd")
 ok(bfd ~= nil, "Blackfathom Deeps is in the data")
 ok(bfd and #bfd.q >= 12, "BFD carries its quest records (" .. (bfd and #bfd.q or 0) .. ")")
