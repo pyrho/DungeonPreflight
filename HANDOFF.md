@@ -1,5 +1,34 @@
 # Quest Route — handoff
 
+> **Latest update, 2026-12-22 22:39 CET (0.8.43-dev: automatic replan survives movement during pricing):**
+> Player: the planned route did not seem to update when quest objectives were completed.
+> Cause found in `SunkenTemple.Begin`'s pricing completion: it required the player's map position
+> to equal the `origin` read at Begin() with exact float equality, and an automatic replan fires
+> while the player is moving/fighting; the first mismatch printed "Position changed while pricing"
+> and returned `position_changed`, AutoReplan retried 4x (`probeDelay` 0.5s), then cancelled the
+> PathLab goal and suspended the watch — and `Sunken.Cancel(true)` cleared the data but never
+> refreshed the panel, so the old stop cards stayed on screen untouched.
+> - `SunkenTemple.Begin`: when `opts.automatic` and `ns.PlayerSpot()` is readable after pricing,
+>   carry the current spot as the new `origin` (`origin = { z, x, y }`) instead of failing; the
+>   stop list is already settled and PathLab re-routes from the player's live position anyway.
+>   Manual pricing (Plan / Go pickups without movement) still asks the player to stand still.
+> - `SunkenTemple.Cancel`: calls `ns.SunkenUI.Refresh()` after clearing state, so a cancelled or
+>   suspended journey never leaves the old plan rendered.
+> - `SunkenTemple.Probe`: new line `QR PROBE watch=... phase=... busy=... dirty=... probes=...
+>   everOwned=... suspended=...` from `AutoReplan.Status()` / `LastSuspension()` for in-game checks.
+> Tests (`auto_flow.lua`): movement during automatic pricing now asserts the fresh route is sent
+> and the watch/cancel never fires; continuous movement keeps updated own guidance; the old
+> "movement retries exhaust and clear guidance" assertions were replaced. Scratch run with the
+> real Nav facade + fake PathLab (batched events) confirmed each objective/item/turn-in event
+> re-sets the PathLab goal to the new stop 1 while the player is walking. 14 suites +
+> foreverrules OK. zip `QuestRoute-0.8.43-dev.zip` 85,622 bytes, SHA-256
+> `c8561afdf364b8e4b0d058b948da87dd324a583339902d2ad7cb2748457faa`.
+> **Probe owed**: install `QuestRoute-0.8.43-dev.zip`, `/reload`, Go pickups, complete an objective
+> while running: within ~1s the PathLab goal switches to the updated stop (hand-in / remaining
+> objective) and the panel NEXT cards change; chat must NOT say "Position changed while pricing"
+> or "Auto-replan stopped". `/qr probe` should read `watch=true ... suspended=nil`. If the route
+> still does not update, paste `/qr probe` plus any "Auto-replan" / "Position changed" chat lines.
+
 > **Latest update, 2026-12-22 05:06 CET (0.8.42-dev: step number badge is a round client texture, title bigger and aligned):**
 > Player: the step-number circle was aliased and not aligned with the title; title needs emphasis.
 > - `chip()` no longer builds a masked colour square (`disc` + TempPortraitAlphaMask, jagged at 18px).

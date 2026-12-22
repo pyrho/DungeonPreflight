@@ -283,6 +283,9 @@ function Sunken.Cancel(keepWatching)
     Sunken.lastHearth = nil
     Sunken.pricing = nil
     persistState()
+    -- Clear the panel too: a cancelled or suspended journey must not leave
+    -- the old stop cards on screen as if the route were still planned.
+    if ns.SunkenUI and ns.SunkenUI.Refresh then ns.SunkenUI.Refresh() end
 end
 
 local function actionKey(plan)
@@ -401,6 +404,15 @@ function Sunken.Begin(phase, sendOnReady, opts)
             finish(false, why); return
         end
         local now = ns.PlayerSpot()
+        -- The player keeps moving while an automatic replan prices its stops.
+        -- The stop list is already settled and the first leg is re-priced by
+        -- PathLab from wherever the player stands, so carry the current spot
+        -- as the origin instead of failing (and exhausting retries) on any
+        -- movement since Begin() read the old one. Manual pricing still asks
+        -- the player to stand still so the shown estimate matches the origin.
+        if now and opts.automatic then
+            origin = { z = now.z, x = now.x, y = now.y }
+        end
         if not (now and now.z == origin.z and now.x == origin.x and now.y == origin.y) then
             ns.Print("Position changed while pricing; stand still and replan.")
             if ns.SunkenUI and ns.SunkenUI.Refresh then ns.SunkenUI.Refresh() end
@@ -562,5 +574,12 @@ function Sunken.Probe()
     end
     if not pathlab then
         ns.Print("QR PROBE PathLab (PathlabAPI v3+) not detected: journeys cannot start")
+    end
+    if ns.AutoReplan then
+        local w = ns.AutoReplan.Status()
+        ns.Print("QR PROBE watch=%s phase=%s busy=%s dirty=%s probes=%s everOwned=%s suspended=%s",
+            tostring(ns.AutoReplan.IsWatching()), tostring(w and w.phase), tostring(w and w.busy),
+            tostring(w and w.dirty), tostring(w and w.probes), tostring(w and w.everOwned),
+            tostring(ns.AutoReplan.LastSuspension()))
     end
 end

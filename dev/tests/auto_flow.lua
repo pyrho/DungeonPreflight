@@ -109,8 +109,8 @@ assert(#submissions==beforeRace and owner=='AnotherAddon',
     'automatic send rechecks ownership at the end of pricing')
 print('ok   an ownership change during pricing cannot be overwritten')
 
--- Start while the player is moving, then remain still. The changed origin must
--- retry rather than permanently leaving the old pickup route behind.
+-- Start while the player is moving, then remain still. An automatic replan
+-- priced while moving carries the new spot as its origin instead of failing.
 active={};done[1000]=nil;done[1001]=nil;owner=nil;lastEnd=nil
 ns.SunkenTemple.ReplanAndGo();advance(.2)
 local beforeMove=#submissions
@@ -122,18 +122,22 @@ active={{questID=1000,isComplete=false}};bag[301]=0;bag[302]=0
 event('QUEST_ACCEPTED');advance(2)
 API.Estimate=estimate
 assert(#submissions==beforeMove+1 and #submissions[#submissions]==2,
-    'a position change during pricing retries from the new location')
-print('ok   moving during pricing is retried')
+    'a position change during automatic pricing still sends the fresh route')
+print('ok   moving during automatic pricing updates from the new position')
 
--- Ongoing movement past the retry limit must terminate, not spin forever.
+-- Ongoing movement during pricing must not exhaust retries or drop guidance:
+-- automatic replans accept the spot the player is standing on when they finish.
 active={};done[1000]=nil;done[1001]=nil;owner=nil;lastEnd=nil
 ns.SunkenTemple.ReplanAndGo();advance(.2)
+local beforeWalk=#submissions
 estimate=API.Estimate
 API.Estimate=function(...) playerXY=playerXY+.001;return estimate(...) end
 active={{questID=1000,isComplete=false}};event('QUEST_ACCEPTED');advance(6)
 API.Estimate=estimate
-assert(not ns.AutoReplan.IsWatching(),'movement retries are bounded and suspend visibly')
-print('ok   persistent movement exhausts retries without an endless loop')
+assert(owner=='QuestRoute' and ns.AutoReplan.IsWatching(),
+    'movement during pricing does not suspend or cancel the journey')
+assert(#submissions==beforeWalk+1, 'the updated route is sent once while moving')
+print('ok   persistent movement during pricing still updates the journey')
 
 -- Combat that begins while estimates are running must retry at regen.
 active={};done[1000]=nil;done[1001]=nil;owner=nil;lastEnd=nil
@@ -516,12 +520,14 @@ print('ok   permanent failure clears obsolete own guidance')
 active={};done[1000]=nil;done[1001]=nil;owner=nil;lastEnd=nil
 ns.SunkenTemple.ReplanAndGo();advance(.2)
 estimate=API.Estimate
+local beforeMovingGuidance=#submissions
 API.Estimate=function(...) playerXY=playerXY+.001;return estimate(...) end
 active={{questID=1000,isComplete=false}};bag[301]=0;bag[302]=0
 event('QUEST_ACCEPTED');advance(6);API.Estimate=estimate
-assert(owner==nil and not ns.AutoReplan.IsWatching(),
- 'exhausting movement retries must clear obsolete own guidance')
-print('ok   exhausted retries clear obsolete guidance')
+assert(owner=='QuestRoute' and ns.AutoReplan.IsWatching()
+    and #submissions==beforeMovingGuidance+1,
+ 'movement during pricing keeps the updated own guidance instead of cancelling it')
+print('ok   movement during pricing keeps updated guidance')
 
 -- Preview does not take control; a route already started should keep updating.
 active={};done[1000]=nil;done[1001]=nil;owner=nil;lastEnd=nil
