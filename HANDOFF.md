@@ -1,5 +1,29 @@
 # Quest Route — handoff
 
+> **Latest update, 2026-12-22 04:56 CET (0.8.41-dev: HearthHint names a real innkeeper, never an inn-less zone):**
+> Player: HEARTHSTONE told him to bind in Western Plaguelands, which has no inn. Zones are not
+> bindable: only an innkeeper is. New `QuestRoute/Inns.lua` (toc before HearthHint): 42 innkeepers
+> in 35 zones generated from QuestieDB Forever 1.1.15 `foreverNpcDB` (NPCs named "Innkeeper …",
+> first two spawn points each, areaID -> uiMapID via the QuestieDB Forever `areaIdToUiMapId`
+> table): `{ name, z, x, y, wire }` where wire is QuestieDB friendly-to ("A"/"H"/"AH"/nil).
+> `HearthHint.Compute`: candidate binds are now INNS whose zone the route stands in (origin zone
+> or a stop zone), filtered by `UnitFactionGroup` against `wire`; a zone without an innkeeper in
+> the data is never proposed. Scoring unchanged (saving over outside hand-ins; same-zone tie).
+> New reason `no_inn` when no friendly inn exists in any visited zone -> "Keep your bind: no
+> innkeeper in the zones this route visits." Hint carries `inn = {name,z,x,y}`; Lines say e.g.
+> "Bind your hearthstone at stop 2 (Brohann Caskbelly) at Innkeeper Shyria (31.0, 43.5) in
+> Stormwind City." / "Set your hearthstone in Stormwind City now, before you leave: Innkeeper
+> Farley (…)…", plus the last-stop-before-dungeon wording.
+> Tests: hearth_hint.lua adds ns.Inns fixture (Alliance + Horde inns in Stormwind, Horde-only in
+> Hinterlands, none in Tanaris), faction filter, innkeeper name+coords in the line, no_inn case
+> and Horde-side selection; sunken_ui fixture carries inn. 14 suites + foreverrules OK. zip
+> `QuestRoute-0.8.41-dev.zip` SHA-256
+> `186acc7eac881dea86f78d7f19b22810e556c0f95d916ae02f201a64e008dd8f`.
+> **Probe owed**: install `QuestRoute-0.8.41-dev.zip`, `/reload`, Plan pickups on Sunken Temple:
+> the HEARTHSTONE section names an innkeeper + zone + coords (no inn-less zone); binding there
+> at the named stop; if no visited zone has a friendly inn it says "no innkeeper in the zones
+> this route visits".
+
 > **Latest update, 2026-12-22 03:20 CET (0.8.40-dev: Maximize button clickable — drag strip no longer covers it):**
 > Player: the Maximize button in minimized mode does nothing. Cause: the 24px mouse-enabled
 > drag strip (`minBar`, `EnableMouse(true)` + drag) spanned the whole map width from x=8 and

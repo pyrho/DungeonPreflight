@@ -456,6 +456,7 @@ facingStub = math.pi / 2   -- facing west: arrow rotates counter-clockwise from 
 -- module falls back to the stored hint and prints no cooldown).
 ns.SunkenTemple.lastHearth = { action = "bind", zone = 1444, zoneName = "Stormwind City",
     stopIndex = 2, npc = "Brohann Caskbelly", when = "stop", dungeon = "Sunken Temple",
+    inn = { name = "Innkeeper Shyria", z = 1444, x = 31.0, y = 43.5 },
     sameZoneHands = 1, saving = 600, priced = true, stopCount = 2 }
 fontStrings = {}
 local texBefore, tilesBefore, masksBefore = textureCount, setTextureCount, maskCount
@@ -473,8 +474,8 @@ assert(text:find("INSIDE SUNKEN TEMPLE \194\183 1", 1, true), "inside header kee
 assert(text:find("ITEM STEPS \194\183 1", 1, true), "item-steps header carries its count")
 assert(text:find("WARNINGS \194\183 1", 1, true), "warnings header carries its count")
 assert(text:find("HEARTHSTONE", 1, true), "hearthstone heading rendered")
-assert(text:find("Set your hearthstone in Stormwind City at stop 2 (Brohann Caskbelly)", 1, true),
-    "hearthstone hint says where and when")
+assert(text:find("Bind your hearthstone at stop 2 (Brohann Caskbelly) at Innkeeper Shyria (31.0, 43.5) in Stormwind City", 1, true),
+    "hearthstone hint says where (innkeeper + coords) and when")
 assert(text:find("about 10m00s saved", 1, true), "hearthstone hint quotes the saving")
 assert(text:find("HEARTHSTONE", 1, true) and text:find("NEXT (SPF ORDER)", 1, true)
     and text:find("HEARTHSTONE", 1, true) < text:find("DONE", 1, true), "hint sits above the step list")

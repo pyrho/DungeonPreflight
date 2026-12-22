@@ -18,6 +18,17 @@ ns.API = function() return api end
 local bindName, bindLeft = nil, nil
 ns.BindInfo = function() return bindName, bindLeft end
 
+-- Innkeeper data fixture (shape of QuestRoute/Inns.lua, QuestieDB Forever):
+-- one Alliance inn and one Horde inn in Stormwind, one Horde-only inn in the
+-- Hinterlands; Tanaris has no inn.
+ns.Inns = {
+    { name = "Innkeeper Fixture", z = 1444, x = 60.0, y = 50.0, wire = "A" },
+    { name = "Innkeeper Horde", z = 1444, x = 30.0, y = 30.0, wire = "H" },
+    { name = "Innkeeper Darkbriar", z = 1425, x = 20.0, y = 40.0, wire = "H" },
+}
+local faction = "Alliance"
+UnitFactionGroup = function() return faction end
+
 assert(loadfile("QuestRoute/HearthHint.lua"))("QuestRoute", ns)
 local H = ns.HearthHint
 assert(H and H.Compute and H.Lines, "HearthHint exports Compute/Lines")
@@ -63,6 +74,9 @@ local lines = H.Lines(hint)
 assert(lines[1].text:find("at stop 1", 1, true) and lines[1].text:find("Brohann Caskbelly", 1, true),
     "line says where and when")
 assert(lines[1].text:find("Stormwind City", 1, true), "line names the zone")
+assert(lines[1].text:find("Innkeeper Fixture", 1, true) and lines[1].text:find("60.0, 50.0", 1, true),
+    "line names the innkeeper and its coordinates")
+assert(hint.inn and hint.inn.name == "Innkeeper Fixture", "suggests an Alliance innkeeper, not the Horde one")
 local joined = ""
 for _, ln in ipairs(lines) do joined = joined .. ln.text .. "\n" end
 assert(joined:find("about ", 1, true) and joined:find("saved", 1, true), "line quotes the saving")
@@ -122,4 +136,22 @@ assert(hint.action == "bind" and hint.zone == 1444 and not hint.priced,
 joined = ""
 for _, ln in ipairs(H.Lines(hint)) do joined = joined .. ln.text .. "\n" end
 assert(joined:find("No travel estimate", 1, true), "says the saving is unpriced")
+-- 8. No inn in the zones the route visits: keep the bind, say why.
+ns.Inns = { { name = "Innkeeper Darkbriar", z = 1425, x = 20.0, y = 40.0, wire = "H" } }
+api.Estimate = function(m1, x1, y1, m2, x2, y2)
+    local d = math.sqrt((x1 - x2) ^ 2 + (y1 - y2) ^ 2) * 200
+    if m1 == m2 then return d end
+    return 300 + d
+end
+hint = H.Compute(snapshot, planFor(1446))
+assert(hint.action == "keep" and hint.reason == "no_inn", "no friendly inn on the route: keep the bind")
+joined = ""
+for _, ln in ipairs(H.Lines(hint)) do joined = joined .. ln.text .. "\n" end
+assert(joined:find("no innkeeper in the zones this route visits", 1, true), "explains the missing inn")
+-- a Horde player does see the Horde inn in Stormwind.
+faction = "Horde"
+ns.Inns = { { name = "Innkeeper Horde", z = 1444, x = 30.0, y = 30.0, wire = "H" } }
+bindName, bindLeft = "The Trade District", 0
+hint = H.Compute(snapshot, planFor(1446))
+assert(hint.action == "bind" and hint.inn and hint.inn.name == "Innkeeper Horde", "Horde player gets the Horde inn")
 print("ok   hearthstone hint: place, timing, keep/none cases and lines")

@@ -3,9 +3,12 @@ local addonName, ns = ...
 -- HearthHint: where to bind the hearthstone and when, from a priced pickups
 -- plan. The pickups route ends at the dungeon (the run happens after the
 -- last stop), so the bind is judged by the outside hand-ins that follow the
--- run: binding in a zone the route already stands in costs nothing, and the
--- hearth then covers the trip from the dungeon back toward the hand-ins.
--- Prices come from SPF's Estimate; where SPF cannot price a leg the hint
+-- run: binding at an INNKEEPER in a zone the route already stands in costs
+-- nothing, and the hearth then covers the trip from the dungeon back toward
+-- the hand-ins. Innkeepers come from ns.Inns (QuestieDB Forever NPC data:
+-- name, zone uiMapID, x/y, friendly factions) so the hint names a real person
+-- to talk to, never a zone that may have no inn at all.
+-- Prices come from the routing Estimate; where no leg can be priced the hint
 -- falls back to same-zone matches and says no time.
 
 local HearthHint = {}
@@ -26,6 +29,15 @@ local function zoneName(z)
         if ok and type(name) == "string" and name ~= "" then return name end
     end
     return "Zone " .. tostring(z)
+end
+
+local function playerSide()
+    if type(UnitFactionGroup) ~= "function" then return nil end
+    local ok, faction = pcall(UnitFactionGroup, "player")
+    if not ok or type(faction) ~= "string" then return nil end
+    if faction == "Alliance" then return "A" end
+    if faction == "Horde" then return "H" end
+    return nil
 end
 
 local function estimate(A, from, to)
@@ -81,63 +93,76 @@ function HearthHint.Compute(snapshot, plan)
     local priced = false
     if entrance then priced = estimate(A, entrance, hands[1]) ~= nil end
 
-    -- Candidate binds: zones the pickups route stands in, in route order
-    -- (where you are now first, then each stop). One candidate per zone.
-    local cands, seenZone = {}, {}
-    local function add(where, index, npc)
-        if type(where.z) ~= "number" then return end
-        if seenZone[where.z] then return end
-        seenZone[where.z] = true
-        cands[#cands + 1] = { z = where.z, x = where.x, y = where.y, index = index, npc = npc }
+    -- Zones the pickups route stands in: where you are now, then each stop.
+    local zoneStop = {}
+    local function noteZone(z, index, npc)
+        if type(z) ~= "number" then return end
+        if zoneStop[z] then return end
+        zoneStop[z] = { index = index, npc = npc }
     end
-    if origin and type(origin.z) == "number" and type(origin.x) == "number"
-        and type(origin.y) == "number" then
-        add(origin, 0, nil)
-    end
-    for i, stop in ipairs(stops) do add(stop, i, stop.npc) end
+    if origin and type(origin.z) == "number" then noteZone(origin.z, 0, nil) end
+    for i, stop in ipairs(stops) do noteZone(stop.z, i, stop.npc) end
 
-    local best, bestSaving, bestSame
-    for _, cand in ipairs(cands) do
-        local saving, same = 0, 0
-        for _, h in ipairs(hands) do
-            if h.z == cand.z then same = same + 1 end
+    -- Candidate binds are real innkeepers in those zones, friendly to the
+    -- player's side. A zone without an inn in the data is never proposed.
+    local side = playerSide()
+    local inns = type(ns.Inns) == "table" and ns.Inns or {}
+    local best, bestSaving, bestSame, bestRank
+    for _, inn in ipairs(inns) do
+        local zone = zoneStop[inn.z]
+        local wire = inn.wire
+        local friendly = (side == nil) or (wire == nil) or wire:find(side, 1, true) ~= nil
+        if zone and friendly and type(inn.x) == "number" and type(inn.y) == "number" then
+            local saving, same = 0, 0
+            for _, h in ipairs(hands) do
+                if h.z == inn.z then same = same + 1 end
+                if priced then
+                    local from = estimate(A, entrance, h)
+                    local to = estimate(A, inn, h)
+                    if from and to and from > to then saving = saving + (from - to) end
+                end
+            end
+            local rank = zone.index or 0
+            local better
             if priced then
-                local from = estimate(A, entrance, h)
-                local to = estimate(A, cand, h)
-                if from and to and from > to then saving = saving + (from - to) end
+                better = not best or saving > bestSaving
+                    or (saving == bestSaving and (same > bestSame
+                        or (same == bestSame and rank < bestRank)))
+            else
+                better = not best or same > bestSame
+                    or (same == bestSame and rank < bestRank)
+            end
+            if better then
+                best, bestSaving, bestSame, bestRank = inn, saving, same, rank
             end
         end
-        local better
-        if priced then
-            better = not best or saving > bestSaving
-                or (saving == bestSaving and same > (bestSame or -1))
-        else
-            better = not best or same > (bestSame or -1)
-        end
-        if better then best, bestSaving, bestSame = cand, saving, same end
-    end
-    if not best then
-        hint.action = "none"
-        hint.reason = "no_candidates"
-        return hint
     end
 
-    hint.zone = best.z
-    hint.zoneName = zoneName(best.z)
-    hint.stopIndex = best.index
-    hint.npc = best.npc
-    hint.sameZoneHands = bestSame or 0
-    hint.priced = priced
-    if priced then hint.saving = bestSaving end
-
-    -- The client only names the current bind (no coordinates), so compare
-    -- names loosely the way the old chat planner did.
     local bindName
     if ns.BindInfo then
         local ok, name = pcall(ns.BindInfo)
         if ok and type(name) == "string" and name ~= "" then bindName = name end
     end
     hint.bindName = bindName
+
+    if not best then
+        hint.action = "keep"
+        hint.reason = "no_inn"
+        return hint
+    end
+
+    local zone = zoneStop[best.z]
+    hint.zone = best.z
+    hint.zoneName = zoneName(best.z)
+    hint.inn = { name = best.name, z = best.z, x = best.x, y = best.y }
+    hint.stopIndex = zone.index or 0
+    hint.npc = zone.npc
+    hint.sameZoneHands = bestSame or 0
+    hint.priced = priced
+    if priced then hint.saving = bestSaving end
+
+    -- The client only names the current bind (no coordinates), so compare
+    -- names loosely the way the old chat planner did.
     local alreadyThere = bindName
         and string.find(string.lower(bindName), string.lower(hint.zoneName), 1, true) ~= nil
 
@@ -152,9 +177,9 @@ function HearthHint.Compute(snapshot, plan)
         hint.reason = "unpriced"
     else
         hint.action = "bind"
-        if best.index == 0 then
+        if zone.index == 0 then
             hint.when = "now"
-        elseif best.index == #stops then
+        elseif zone.index == #stops then
             hint.when = "last_stop"
         else
             hint.when = "stop"
@@ -186,14 +211,19 @@ function HearthHint.Lines(hint)
         end
     elseif hint.action == "bind" then
         local zn = hint.zoneName or zoneName(hint.zone)
+        local inn = hint.inn
+        local innText = inn and string.format("%s (%s, %s)", tostring(inn.name),
+            string.format("%.1f", inn.x), string.format("%.1f", inn.y))
+            or ("the inn in " .. zn)
         if hint.when == "now" then
-            add(string.format("Set your hearthstone in %s now, before you leave.", zn))
+            add(string.format("Set your hearthstone in %s now, before you leave: %s.", zn, innText))
         elseif hint.when == "last_stop" then
-            add(string.format("Set your hearthstone in %s at stop %d (%s), your last stop before %s.",
-                zn, hint.stopIndex, tostring(hint.npc or "stop"), tostring(hint.dungeon or "the dungeon")))
+            add(string.format("Bind your hearthstone at stop %d (%s) at %s in %s - your last stop before %s.",
+                hint.stopIndex, tostring(hint.npc or "stop"), innText, zn,
+                tostring(hint.dungeon or "the dungeon")))
         else
-            add(string.format("Set your hearthstone in %s at stop %d (%s) while you pick up there.",
-                zn, hint.stopIndex, tostring(hint.npc or "stop")))
+            add(string.format("Bind your hearthstone at stop %d (%s) at %s in %s.",
+                hint.stopIndex, tostring(hint.npc or "stop"), innText, zn))
         end
         if hint.sameZoneHands and hint.sameZoneHands > 0 then
             add(string.format("The outside hand-ins are in %s too - the hearth lands you there.", zn), "muted")
@@ -205,13 +235,15 @@ function HearthHint.Lines(hint)
             add("No travel estimate for the post-run legs; chosen by hand-in zone.", "muted")
         end
     elseif hint.action == "keep" then
-        local zn = hint.zoneName or zoneName(hint.zone)
+        local zn = hint.zoneName or (hint.zone and zoneName(hint.zone)) or "?"
         if hint.reason == "bound_there" then
             add(string.format("Keep your bind: %s is already the hand-in zone (%s).",
                 tostring(bindName or zn), zn))
         elseif hint.reason == "small_saving" then
             add(string.format("Keep your bind: binding in %s saves less than %s after the run.",
                 zn, fmtTime(hint.saving or 0)))
+        elseif hint.reason == "no_inn" then
+            add("Keep your bind: no innkeeper in the zones this route visits.", "muted")
         else
             add("Keep your bind: no pickup zone matches the outside hand-ins and no travel estimate is available.")
         end
