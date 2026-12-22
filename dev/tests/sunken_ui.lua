@@ -669,34 +669,31 @@ for _, f in ipairs(frames) do
 end
 assert(cardGrounds >= 4, "card grounds drawn for stops and locked cards")
 assert(cardBars >= 2, "live stop cards carry the accent bar on the holder")
--- Card finish: a faint 1px accent border (four bars on the holder's ARTWORK)
--- on the live cards only, sized to the finished card; locked cards have none.
-local bordered, borderless = 0, 0
+-- Cards keep their ground and the left accent bar, with no outline around
+-- the card itself (the only accent line on a step is the bar).
 for _, f in ipairs(frames) do
     if f._qrBg then
-        if f._qrBorder then
-            bordered = bordered + 1
-            assert(#f._qrBorder == 4, "card border is four thin bars")
-            for i, e in ipairs(f._qrBorder) do
-                assert(e._owner ~= f, "card border is on the holder, not the Button")
-                assert(e._layer == "ARTWORK", "card border sits above the card ground")
-                assert(math.abs(e._rgba[1] - 0.22) < 0.01 and math.abs(e._rgba[2] - 0.85) < 0.01
-                    and math.abs(e._rgba[3] - 0.97) < 0.01, "card border uses the live accent")
-                assert(e._rgba[4] > 0.05 and e._rgba[4] < 0.6, "card border is faint")
-                assert(e._w == 1 or e._h == 1, "card border is 1px thick")
-                if i == 1 or i == 2 then
-                    assert(e._w == 338 and e._h == 1, "card border top/bottom span the card width")
-                else
-                    assert(e._w == 1 and e._h == f._qrBg._h, "card border sides match the card height")
-                end
-            end
+        assert(f._qrBorder == nil, "no accent border around the step card")
+        if f._qrBar then
+            assert(f._qrBar._owner ~= f, "accent bar is on the holder, not the Button")
+            assert(f._qrBar._layer == "ARTWORK", "accent bar sits above the card ground")
+            assert(f._qrBar._w == 2 and f._qrBar._h == f._qrBg._h, "accent bar spans the card height")
+            assert(math.abs(f._qrBar._rgba[1] - 0.22) < 0.01 and math.abs(f._qrBar._rgba[2] - 0.85) < 0.01
+                and math.abs(f._qrBar._rgba[3] - 0.97) < 0.01, "accent bar uses the live accent")
         else
-            borderless = borderless + 1
+            assert(f._qrBg, "locked cards still have a ground")
         end
     end
 end
-assert(bordered == 2, "live NEXT cards are outlined (got " .. bordered .. ")")
-assert(borderless == 2, "locked FUTURE cards stay borderless (got " .. borderless .. ")")
+-- The only accent bar on a live card is the 2px left line (no thin 1px
+-- accent outlines left over on the artwork layer).
+local thinAccentBars = 0
+for _, f in ipairs(frames) do
+    if f._qrBg and f._qrBar and (f._qrBar._w == 1 or f._qrBar._h == 1) then
+        thinAccentBars = thinAccentBars + 1
+    end
+end
+assert(thinAccentBars == 0, "no 1px accent outlines on cards")
 -- Route number chips: an 18px accent disc with the white route number
 -- centred, in route order, standing in for the "N · " title prefix.
 local function collectTextures(root, out)

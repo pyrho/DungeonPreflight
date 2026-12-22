@@ -1,5 +1,18 @@
 # Quest Route — handoff
 
+> **Latest update, 2026-12-23 01:05 CET (0.8.51-dev: step cards drop their outline):**
+> Player UI fix: keep the left vertical accent line and the ground behind each step, remove the
+> 1px accent border around the card.
+> - `SunkenUI.cardFrame/finishCard`: removed the four 1px ARTWORK border textures
+>   (`_qrBorder`); the soft ground (`_qrBg`, BACKGROUND) and the 2px left accent bar
+>   (`_qrBar`, live cards only) stay. Locked cards stay ground-only.
+> - `dev/tests/sunken_ui.lua`: border assertions replaced by "no `_qrBorder`, accent bar
+>   spans card height, no 1px accent outlines". 17 suites + foreverrules OK.
+> - Zip `QuestRoute-0.8.51-dev.zip` 240,910 bytes, SHA-256
+>   `d6d3cc2d1b3c31401da5b3e9217d9dd877e3882305f29470f9cefa709303965c`.
+> **Probe owed**: install, `/reload`, open the panel with a priced plan: NEXT cards show the
+> dark ground + cyan left bar with no outline box.
+
 > **Latest update, 2026-12-23 00:55 CET (0.8.50-dev: travel engine feature-complete — client context wired + multi-leg paths):**
 > Player asked for the own cost matrix to be feature complete (no SPF, PathLab optional).
 > - `Travel/Engine.lua` context (`Travel.Context()`): faction, class, race; known teleports from

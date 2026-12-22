@@ -833,8 +833,8 @@ local function render()
         y = y + 22
     end
 
-    -- Card layout, adapted from Polestar's StepList proportions: soft ground,
-    -- 2px accent bar + 1px accent border on the live card, an 18px route
+    -- Card layout, adapted from Polestar's StepList proportions: soft ground
+    -- and a 2px accent bar on the live card, an 18px route
     -- number chip before the title, 13px glyphs per goal line with the text
     -- column clear of them, measured line heights, tighter padding.
     local CARD_X, CARD_W, CARD_PADX, CARD_PADT, CARD_PADB, CARD_GAP = 6, 338, 8, 6, 7, 6
@@ -1041,25 +1041,15 @@ local function render()
         bg:SetPoint("TOPLEFT", listHolder, "TOPLEFT", CARD_X, -y)
         bg:SetSize(CARD_W, 1)
         bg:SetColorTexture(wash[1], wash[2], wash[3], wash[4])
-        local bar, border
+        local bar
         if not muted then
+            -- Left accent bar on the live card only, on the holder's ARTWORK
+            -- (never on the card Button, whose textures paint above every
+            -- holder fontstring). No outline around the card itself.
             bar = listHolder:CreateTexture(nil, "ARTWORK")
             bar:SetPoint("TOPLEFT", listHolder, "TOPLEFT", CARD_X, -y)
             bar:SetSize(2, 1)
             bar:SetColorTexture(accR, accG, accB, 0.85)
-            -- 1px accent border on the live card only: four thin bars on the
-            -- holder's ARTWORK (never on the card Button, whose textures
-            -- paint above every holder fontstring), sized in finishCard.
-            border = {}
-            for i = 1, 4 do
-                local e = listHolder:CreateTexture(nil, "ARTWORK")
-                if e.SetDrawLayer then pcall(e.SetDrawLayer, e, "ARTWORK", 1) end
-                e:SetPoint("TOPLEFT", listHolder, "TOPLEFT", CARD_X, -y)
-                e:SetSize(CARD_W, 1)
-                e:SetColorTexture(accR, accG, accB, 0.32)
-                border[i] = e
-                listPool[#listPool + 1] = e
-            end
         end
         if dest then
             local highlights = hopHighlights
@@ -1075,7 +1065,7 @@ local function render()
         listPool[#listPool + 1] = card
         listPool[#listPool + 1] = bg
         if bar then listPool[#listPool + 1] = bar end
-        card._qrBg, card._qrBar, card._qrBorder = bg, bar, border
+        card._qrBg, card._qrBar = bg, bar
         return card
     end
     local function finishCard(card, topY)
@@ -1083,18 +1073,6 @@ local function render()
         card:SetSize(CARD_W, h)
         if card._qrBg then card._qrBg:SetSize(CARD_W, h) end
         if card._qrBar then card._qrBar:SetSize(2, h) end
-        local border = card._qrBorder
-        if border then
-            local function edge(tex, ex, ey, ew, eh)
-                if tex.ClearAllPoints then tex:ClearAllPoints() end
-                tex:SetPoint("TOPLEFT", listHolder, "TOPLEFT", ex, -ey)
-                tex:SetSize(ew, eh)
-            end
-            edge(border[1], CARD_X, topY, CARD_W, 1)
-            edge(border[2], CARD_X, topY + h - 1, CARD_W, 1)
-            edge(border[3], CARD_X, topY, 1, h)
-            edge(border[4], CARD_X + CARD_W - 1, topY, 1, h)
-        end
         y = y + CARD_PADB + CARD_GAP
     end
     -- Secondary groups (in progress, inside, item steps, warnings) sit in a
