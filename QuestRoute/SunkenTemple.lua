@@ -356,6 +356,9 @@ local function previewChanged()
     C_Timer.After(0.5, function()
         previewPending = false
         previewTick()
+        -- The client can flip the completion flag / unlock a chain step just
+        -- after the event; check once more shortly after.
+        C_Timer.After(1.5, function() previewTick() end)
     end)
 end
 

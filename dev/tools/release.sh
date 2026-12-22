@@ -31,7 +31,7 @@ with zipfile.ZipFile("QuestRoute-%s.zip" % ver, "w", zipfile.ZIP_DEFLATED) as z:
         files = [line.strip() for line in toc if line.strip() and not line.startswith("#")]
     files = ["QuestRoute.toc"] + files
     for f in files:
-        p = os.path.join("QuestRoute", f)
+        p = os.path.join("QuestRoute", f.replace("\\", "/"))
         info = zipfile.ZipInfo(p.replace(os.sep, "/"), (2026, 1, 1, 0, 0, 0))
         info.compress_type = zipfile.ZIP_DEFLATED
         with open(p, "rb") as source:

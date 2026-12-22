@@ -1,5 +1,25 @@
 # Quest Route — handoff
 
+> **Latest update, 2026-12-22 23:50 CET (0.8.46-dev: follow-up recheck catches a chain unlock that settles after the event):**
+> Player: after a turn-in the newly unlocked chain quest was missing until a manual Plan.
+> Both watchers made one read 0.5s after the quest event and, if the stop set had not changed
+> yet (completion flag / next quest availability not visible that early), never looked again.
+> - `AutoReplan.schedule`: after the debounce timer's `fire(w)` schedules one extra `fire(w)`
+>   1.5s later (gen/token checked, fire's own busy/combat handling applies). `plan()` still
+>   compares the signature, so an unchanged state costs one snapshot read and sends nothing.
+> - `SunkenTemple.previewChanged`: after `previewTick()` schedules one extra `previewTick()`
+>   1.5s later; unchanged stops only redraw, changed stops re-price silently as before.
+> - `dev/tools/release.sh` zip step normalises TOC backslashes to `/` (the concurrent travel-data
+>   vendoring commit 5fc1409 added `Travel\*.lua` entries; note that commit also swept the
+>   AutoReplan/SunkenTemple 1.5s hunks above into itself while they were uncommitted).
+> Tests (`auto_flow.lua`): delayed-flag turn-in (flag and log clear 0.8s after QUEST_TURNED_IN,
+> no second event) — running journey sends the new chain pickup (map 105) and preview silently
+> re-plans to it with no goal sent. `auto_flow` passes; 15 suites incl. travel_data +
+> foreverrules OK. Zip now also bundles the Travel/*.lua vendored data (228,828 bytes, SHA-256
+> `b6d312ea135655f4873e0b5a4afa7087588c82e8c457d00e0923fe8f47d258c7`).
+> **Probe owed**: install `QuestRoute-0.8.46-dev.zip`, `/reload`, turn in a chain quest: within
+> ~2s the next unlocked quest appears as the new next stop without pressing Plan pickups.
+
 > **Latest update, 2026-12-22 23:35 CET (0.8.45-dev: panel preview follows quest progress without a running journey):**
 > Player: after the "In Search of the Temple" turn-in he was not sure a PathLab journey was even
 > running — likely the panel was showing a preview plan only. Preview (`Plan pickups`, no Go) had

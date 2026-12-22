@@ -174,6 +174,14 @@ schedule = function(w, delay)
         if watch ~= w or w.gen ~= token or not w.armed then return end
         w.timerArmed = false
         fire(w)
+        -- Quest flags can settle a moment after the event that announced them
+        -- (a turn-in's completion flag / newly unlocked chain step). Look once
+        -- more later so the new step is not missed when the first read still
+        -- saw the old state.
+        C_Timer.After(1.5, function()
+            if watch ~= w or w.gen ~= token or not w.armed then return end
+            fire(w)
+        end)
     end)
 end
 

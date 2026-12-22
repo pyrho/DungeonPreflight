@@ -167,6 +167,42 @@ assert(not table.concat(messages,'\n'):find('planning',1,true),
 ns.SunkenUI = savedUI
 print('ok   preview re-pricing follows changed stops without noise')
 
+-- A turn-in whose completion flag settles just after the event must still
+-- unlock the next chain step without another event or a manual replan.
+active={};bag={};done={};owner=nil;lastEnd=nil
+ns.SunkenTemple.Cancel()
+active={{questID=1000,isComplete=true}}
+ns.SunkenTemple.ReplanAndGo();advance(.5)
+assert(#submissions>0 and submissions[#submissions][1].map==102,
+    'running journey starts on the hand-in stop')
+local beforeLag=#submissions
+event('QUEST_TURNED_IN')
+C_Timer.After(0.8,function() active={};done[1000]=true end)
+advance(3)
+assert(#submissions==beforeLag+1 and submissions[#submissions][1].map==105,
+    'late-settling turn-in flag still unlocks and routes the next chain pickup')
+print('ok   automatic replan catches a chain unlock that settles after the event')
+
+-- Same lag for the panel preview watch (no journey running).
+active={};bag={};done={};owner=nil;lastEnd=nil
+ns.SunkenTemple.Cancel(); messages={}
+local savedUI2 = ns.SunkenUI
+ns.SunkenUI = { IsOpen = function() return true end, Refresh = function() end }
+active={{questID=1000,isComplete=true}}
+ns.SunkenTemple.Begin('before', false); advance(.5)
+assert(ns.SunkenTemple.lastPlan and ns.SunkenTemple.lastPlan.stops[1].z==102 and owner==nil,
+    'preview shows the hand-in step only')
+local subsLagPreview=#submissions
+event('QUEST_TURNED_IN')
+C_Timer.After(0.8,function() active={};done[1000]=true end)
+advance(3)
+assert(owner==nil and #submissions==subsLagPreview,
+    'preview refresh never sends a PathLab goal')
+assert(ns.SunkenTemple.lastPlan and ns.SunkenTemple.lastPlan.stops[1].z==105,
+    'preview catches the late-settling chain unlock and shows the new pickup')
+ns.SunkenUI = savedUI2
+print('ok   preview refresh catches a chain unlock that settles after the event')
+
 -- Another addon takes ownership during the asynchronous estimate, before SPF
 -- has dispatched its subscription callbacks.
 active={};done[1000]=nil;done[1001]=nil;owner=nil;lastEnd=nil
