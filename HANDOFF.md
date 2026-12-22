@@ -1,5 +1,53 @@
 # Quest Route — handoff
 
+> **Latest update, 2026-12-22 03:00 CET (0.8.39-dev: Hybrid routing backend — PathLab navigates, SPF is the hidden estimate oracle):**
+> Player chose the hybrid after reviewing PathLab's addon API: SPF's Estimate matrix stays the
+> cost oracle (exact tour ordering + ETAs, PlanRoute preview legs) but QuestRoute never calls
+> SPF's NavigateRoute; PathLab (PathlabAPI v3) drives the journey goal by goal.
+> New `QuestRoute/Nav.lua` (toc: after Core, before Planner) owns `ns.API()` — the same v2.x
+> facade every module already reads — `ns.API` is still replaceable by tests.
+> * Estimate: delegates to `ShortestPathForever.API.Estimate` (pcall, 0-1 contract checked
+>   first; "invalid"/"combat"/"loading" passed through). Without SPF it falls back to a zone
+>   heuristic: same zone = percent distance x 240s, cross zone = 300s (600s across continents
+>   when C_Map mapType says so). Player origin falls back to ns.PlayerSpot.
+> * PlanRoute: delegates to SPF's PlanRoute when present; otherwise synthesises one heuristic
+>   leg (walk same zone / flight cross zone, percent from/to endpoints) so cards still read.
+> * NavigateRoute(owner, stops): stores the stop list and calls PathLab `SetGoal(map, x, y,
+>   title, {owner="QuestRoute", hold=true})` for stop 1; a single PathLab.Subscribe callback
+>   (Nav.OnPathLabEvent) advances to the next stop on "arrived", ignores the stale
+>   "replaced"/"cleared" echo of a superseded goal (checks GetGoal), ends with "arrived" and
+>   ClearGoal after the last stop, and reports external "cleared"/"replaced" as those reasons.
+>   Returns nil,"pathlab_unavailable" when PathlabAPI v3 is missing.
+> * SPF-compat surface for AutoReplan/SunkenTemple: CurrentStop (nil,"loading" without
+>   PathLab; stop table with index/total/title), Active (our journey or a foreign owner's
+>   PathLab goal; player goals do not count), Ended ("arrived"/"cancelled"/"cleared"/
+>   "replaced" + GetTime stamp, nil,"none" before any end, nil,"loading" without PathLab),
+>   Guidance (nil,"disabled" without PathLab), Journey, Subscribe (notified started /
+>   advanced / ended), Cancel (clears the goal, ended="cancelled", returns true when PathLab
+>   present). Nav.Reset() for tests.
+> Planner.lua: local API() now forwards to ns.API() (its SPF-reading ns.API export is gone);
+> probe/clear texts updated. SunkenTemple: planning/Sent/refused/ownership messages now name
+> PathLab; `/qr probe` prints routing facade version, SPF=bool, PathLab version, and warns
+> "PathLab (PathlabAPI v3+) not detected" when absent. AutoReplan/HeartHint/LiveRoute message
+> wording updated (routing API / travel estimate). README updated (requirements: PathLab v3
+> required to Go, SPF optional estimator).
+> Tests: new dev/tests/pathlab_nav.lua (heuristic fractions/same-vs-cross zone/player origin;
+> fallback legs; refusal without PathLab; SPF delegation for Estimate+PlanRoute and SPF
+> NavigateRoute never called; full goal chain with stale replaced echo, final ClearGoal,
+> Ended="arrived", subscribers; Cancel, foreign owner, player goal, external cleared).
+> Existing suites keep their SPF fixtures by overriding ns.API with the fixture after loading
+> (auto_flow, journal_flow, sunken_flow, run, ui); spf_contract loads Nav.lua and exercises the
+> real facade's SPF delegation; auto_replan/hearth_hint string asserts updated. release.sh now
+> runs 14 suites + foreverrules: OK. zip `QuestRoute-0.8.39-dev.zip` SHA-256
+> `125e7d149cf4de73c65beab2673a8ff5a563f0bacb9d7c7b02e7722d5022fd3a`.
+> **Probe owed**: install `QuestRoute-0.8.39-dev.zip` + PathLab enabled, `/reload`, `/qr probe`
+> (expect SPF=true, PathLab=3+ or higher, routing=2.18), Plan pickups on Sunken Temple (order
+> identical to before, SPF estimate in subtitle), Go pickups: PathLab's arrow/route appears to
+> stop 1 only; on arriving at stop 1 PathLab switches its goal to stop 2 automatically; Cancel
+> journey clears PathLab's goal; `/qr go` honours an already-running PathLab goal from another
+> addon as "another journey active". Optional: disable SPF to see the heuristic fallback
+> (Warning: rough ordering, PathLab still navigates).
+
 > **Latest update, 2026-12-22 02:32 CET (0.8.38-dev: QuestRoute's DJ button moved beside DJ's Tracking button):**
 > Player: the injected QuestRoute button sat over the tab strip (it was anchored to DJ's
 > dungeonRouteButton/lfgButton/dungeonLocationButton in the header panel). DJ's own quests-panel

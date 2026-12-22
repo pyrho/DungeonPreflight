@@ -216,7 +216,7 @@ end
 
 local function startJob(w, key)
     local A = api()
-    if not A then return suspend(w, "SPF API unavailable") end
+    if not A then return suspend(w, "routing API unavailable") end
     if inCombat() then w.combatQueued = true; return end
     local token = w.gen
     local finished = false
@@ -249,23 +249,23 @@ end
 
 plan = function(w)
     local A = api()
-    if not A then return suspend(w, "SPF API unavailable") end
+    if not A then return suspend(w, "routing API unavailable") end
 
     if guidanceBlocked(A) then
-        return suspend(w, "Shortest Path guidance was paused; start QuestRoute again to resume")
+        return suspend(w, "PathLab is unavailable or its guidance is paused; start QuestRoute again to resume")
     end
 
     local stop, reason = A.CurrentStop(OWNER)
     if stop then
         w.everOwned = true
     elseif reason == "loading" then
-        return defer(w, "SPF is still loading")
+        return defer(w, "routing API is still loading")
     elseif A.Active() then
         return suspend(w, "ownership lost: another journey is active")
     else
         local ended, endedReason = A.Ended(OWNER)
         local why = ended or endedReason
-        if why == "loading" then return defer(w, "SPF is still loading") end
+        if why == "loading" then return defer(w, "routing API is still loading") end
         local initiallyEmpty = w.initialEmpty and ended == w.initialEnded
             and ((ended == nil and endedReason == "none")
                 or (ended ~= nil and endedReason == w.initialEndedAt))
@@ -320,7 +320,7 @@ local function onSpfChange(w, changes)
     if watch ~= w or not w.armed then return end
     local success, err = pcall(function()
         local A = api()
-        if not A then return suspend(w, "SPF API unavailable") end
+        if not A then return suspend(w, "routing API unavailable") end
         local stop, reason = A.CurrentStop(OWNER)
         if stop then w.everOwned = true; return end
         if reason == "loading" then return end
@@ -351,7 +351,7 @@ function AutoReplan.Start(phase, options)
     end
     if not (C_Timer and type(C_Timer.After) == "function") then return nil, "timer unavailable" end
     local A = api()
-    if not A then return nil, "SPF API unavailable" end
+    if not A then return nil, "routing API unavailable" end
 
     local w = {
         phase = phase,
@@ -378,9 +378,9 @@ function AutoReplan.Start(phase, options)
     }
 
     local readOK, stop, reason = pcall(A.CurrentStop, OWNER)
-    if not readOK then return nil, "SPF ownership unavailable" end
+    if not readOK then return nil, "routing ownership unavailable" end
     if opts.initialEmpty == true and (stop or reason == "loading") then
-        return nil, stop and "a QuestRoute journey is already active" or "SPF is still loading"
+        return nil, stop and "a QuestRoute journey is already active" or "routing API is still loading"
     end
     if stop then
         w.everOwned = true
@@ -388,11 +388,11 @@ function AutoReplan.Start(phase, options)
         w.everOwned = false          -- the first quest event probes again
     else
         local activeOK, active = pcall(A.Active)
-        if not activeOK then return nil, "SPF ownership unavailable" end
+        if not activeOK then return nil, "routing ownership unavailable" end
         if active then return nil, "another journey is active" end
         local endedOK, ended, endedAt = pcall(A.Ended, OWNER)
-        if not endedOK then return nil, "SPF ownership unavailable" end
-        if not ended and endedAt == "loading" then return nil, "SPF is still loading" end
+        if not endedOK then return nil, "routing ownership unavailable" end
+        if not ended and endedAt == "loading" then return nil, "routing API is still loading" end
         if ended == "arrived" then w.everOwned = true end
         if opts.initialEmpty == true then
             w.initialEmpty = true

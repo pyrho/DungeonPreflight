@@ -75,8 +75,10 @@ local function loadf(name)
     chunk("QuestRoute", ns)
 end
 loadf("Core.lua")
+loadf("Nav.lua")
 loadf("Planner.lua")
 loadf("Data.lua")
+ns.API = function() return ShortestPathForever and ShortestPathForever.API or nil end
 
 -- ---------- assertions ----------
 local fails, checks = 0, 0

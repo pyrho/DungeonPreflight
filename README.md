@@ -13,8 +13,13 @@ style in the EUI accent colour.
 - Exehn's DungeonJournal (`ForeverDungeonJournal` folder), tested offline against public
   Forever 3.0.14. Its Lua tables are internal, not a documented public API; another version
   may need an adapter update.
-- Shortest Path Forever API 2.13 or later for live estimates and journey dispatch. The client
-  probe on build 1.60.1/71542 reported SPF API 2.18.
+- **PathLab** (`PathlabAPI` version 3 or later) routes every journey: QuestRoute sends PathLab
+  one goal per stop (`SetGoal` with owner "QuestRoute", hold), advances on its "arrived" event and
+  clears the goal on cancel/finish. PathLab is required to press Go.
+- **Shortest Path Forever** API 2.13+ is used only as the hidden cost oracle: its `Estimate`
+  prices every stop pair for the ordering and ETAs, its `PlanRoute` draws the preview travel
+  legs. QuestRoute never calls SPF's `NavigateRoute`, so SPF shows no tracker or route. Without
+  SPF the estimate falls back to a zone-distance heuristic (rough ordering).
 - Dungeon quests, chain steps and their locations are read from the installed journal at
   runtime for the selected dungeon. Neither DungeonJournal code nor its authored data/notes
   is bundled. QuestieDB is optional and is not used by this build.
@@ -58,16 +63,16 @@ its **QuestRoute** header button. The panel shows, for the selected dungeon:
   Stops under a different top-level map are listed under the map, never plotted at invented
   positions. Panel background is solid at 90% opacity with a thin 1px accent border.
 
-Press **Plan pickups** to price the route, read it, then **Go pickups** to send it to SPF.
+Press **Plan pickups** to price the route, read it, then **Go pickups** to send it to PathLab.
 After the run, **Go hand-ins** recalculates completed outside hand-ins from your current
-position. **Cancel journey** cancels only QuestRoute's SPF route. The label 'pickups'
+position. **Cancel journey** cancels only QuestRoute's PathLab goal. The label 'pickups'
 includes current actionable prerequisite objectives and hand-ins when a trustworthy outside
 point is known.
 
 ## Verification
 
 Host tests cover a synthetic DJ schema, chain ordering (choice/breadcrumb/item steps),
-quest state, the panel render and dungeon switching, stale snapshots, and SPF dispatch.
+quest state, the panel render and dungeon switching, stale snapshots, SPF estimate delegation and the PathLab goal chain (dev/tests/pathlab_nav.lua).
 An offline smoke test also loaded the published DungeonJournal 3.0.14 data under stubbed
 client APIs. Neither proves the installed journal, a journey, or the panel in game.
 First run `/qr probe`, then **Plan pickups**, and paste the output. Do not follow a route

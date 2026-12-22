@@ -25,7 +25,7 @@ ShortestPathForever = { API = { version = 2, minor = 18,
         return 120
     end,
 } }
-for _, file in ipairs({ "Core.lua", "Planner.lua" }) do
+for _, file in ipairs({ "Core.lua", "Nav.lua", "Planner.lua" }) do
     assert(loadfile("QuestRoute/" .. file))("QuestRoute", ns)
 end
 ns.RefreshIdentity()

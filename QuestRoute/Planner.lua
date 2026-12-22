@@ -6,15 +6,12 @@ local addonName, ns = ...
 -- from a handful of seeds, keeping quest-chain order; nothing is sent to the client
 -- until /qr go and /qr back.
 
+-- Routing API: Nav.lua owns the facade (SPF estimate oracle + PathLab
+-- journey). ns.API stays replaceable by tests.
 local function API()
-    local S = ShortestPathForever
-    if type(S) ~= "table" then return nil end
-    local A = S.API
-    if type(A) ~= "table" then return nil end
-    if A.version ~= 1 and A.version ~= 2 then return nil end
-    return A
+    if type(ns.API) ~= "function" then return nil end
+    return ns.API()
 end
-ns.API = API
 
 local FALLBACK_IN_ZONE = 240   -- seconds across a zone when SPF cannot answer
 local FALLBACK_CROSS    = 300
@@ -401,7 +398,7 @@ end
 local function sendStops(order_, list, label)
     local A = API()
     if not A or not A.NavigateRoute then
-        ns.Print("Shortest Path Forever's addon API is not answering, so nothing was sent.")
+        ns.Print("The routing API is not answering, so nothing was sent.")
         return false
     end
     local out = {}
@@ -418,11 +415,11 @@ local function sendStops(order_, list, label)
             title = title, tooltip = table.concat(tooltip, "\n"),
         }
     end
-    local ok = A.NavigateRoute("QuestRoute", out)
+    local ok, why = A.NavigateRoute("QuestRoute", out)
     if ok then
-        ns.Print("%s: %d stops sent to Shortest Path.", label, #out)
+        ns.Print("%s: %d stops sent to PathLab.", label, #out)
     else
-        ns.Print("%s: Shortest Path refused the route (in combat, or Journeys off). Try again out of combat.", label)
+        ns.Print("%s: PathLab refused the route (%s).", label, tostring(why or "refused"))
     end
     return ok
 end
@@ -444,20 +441,25 @@ function ns.Clear()
         if A.Cancel("QuestRoute") then ns.Print("Journey cancelled.")
         else ns.Print("No active QuestRoute journey was cancelled.") end
     else
-        ns.Print("Shortest Path Forever's addon API is not answering.")
+        ns.Print("The routing API is not answering.")
     end
 end
 
 function ns.Probe()
     local A = API()
     if A then
-        ns.Print("Shortest Path API: version %s, minor %s", tostring(A.version), tostring(A.minor))
-        ns.Print("Estimate: %s   EstimateWalks: %s   NavigateRoute: %s   Cancel: %s",
-            tostring(A.Estimate ~= nil), tostring(A.EstimateWalks ~= nil),
+        ns.Print("Routing API: version %s, minor %s (%s)", tostring(A.version), tostring(A.minor),
+            tostring(A.backend))
+        ns.Print("Estimate: %s   PlanRoute: %s   NavigateRoute: %s   Cancel: %s",
+            tostring(A.Estimate ~= nil), tostring(A.PlanRoute ~= nil),
             tostring(A.NavigateRoute ~= nil), tostring(A.Cancel ~= nil))
     else
-        ns.Print("Shortest Path API: NOT reachable (no ShortestPathForever.API with version 1 or 2).")
+        ns.Print("Routing API: NOT reachable (Nav.lua did not load).")
     end
+    local nav = ns.Nav
+    ns.Print("Navigator: PathLab=%s   Estimator: %s",
+        tostring(nav and nav.PathLab() ~= nil),
+        tostring(nav and nav.Spf() ~= nil and "SPF" or "zone heuristic"))
     local p = ns.PlayerSpot()
     if p then
         ns.Print("You: %s %.1f,%.1f", ns.ZoneName(p.z), p.x, p.y)
@@ -473,6 +475,6 @@ function ns.Probe()
     if d then
         local c = cost(p, d.ent)
         ns.Print("Estimate you -> %s entrance: %s (%s)", d.n, fmtTime(c),
-            API() and API().Estimate and "SPF" or "rough fallback")
+            ns.Nav and ns.Nav.Spf() and "SPF estimate" or "zone heuristic")
     end
 end

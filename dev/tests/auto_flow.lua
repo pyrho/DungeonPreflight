@@ -60,6 +60,7 @@ for line in toc:lines() do
  if line~='' and line:sub(1,1)~='#' then assert(loadfile('QuestRoute/'..line))('QuestRoute',ns) end
 end
 toc:close()
+ns.API=function() return API end
 ns.SunkenTemple.ReplanAndGo(); advance(.2)
 assert(#submissions==1 and submissions[1][1].map==102,'manual start sends initial pickup')
 assert(ns.AutoReplan and ns.AutoReplan.IsWatching(),'successful manual start enables automatic replan')

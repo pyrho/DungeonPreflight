@@ -1,0 +1,166 @@
+-- Nav facade (hybrid): SPF is the hidden estimate oracle, PathLab v3 drives
+-- the journey goal by goal. Run: lua5.1 dev/tests/pathlab_nav.lua
+local ns = {}
+ns.ZoneName = function(z)
+    return ({ [1] = "Zone One", [2] = "Zone Two", [3] = "Zone Three" })[z] or ("Zone " .. tostring(z))
+end
+local spot = { z = 1, x = 50, y = 50 }
+ns.PlayerSpot = function() return spot end
+local clock = 100
+GetTime = function() return clock end
+C_Map = { GetMapInfo = function(id) return { name = "Map " .. tostring(id) } end }
+
+assert(loadfile("QuestRoute/Nav.lua"))("QuestRoute", ns)
+local Nav = ns.Nav
+local A = ns.API()
+assert(A and A.version == 2 and A.minor >= 13 and A.Estimate and A.PlanRoute, "facade exposes the 2.x contract")
+
+-- 1. Heuristic estimate (no SPF, no PathLab): 0-1 fractions, same zone vs cross zone.
+local same = A.Estimate(1, 0.5, 0.5, 1, 0.5, 0.5)
+assert(type(same) == "number" and same == 0, "same point costs 0")
+local inZone = A.Estimate(1, 0.25, 0.5, 1, 0.75, 0.5)
+assert(inZone == 120, "in-zone half-width costs half the zone width (" .. tostring(inZone) .. ")")
+local cross = A.Estimate(1, 0.5, 0.5, 2, 0.5, 0.5)
+assert(cross == 300, "cross-zone uses the flat flight guess (" .. tostring(cross) .. ")")
+local bad, why = A.Estimate(1, 5, 0.5, 2, 0.5, 0.5)
+assert(bad == nil and why == "invalid", "non-fraction coordinates are rejected with 'invalid'")
+local fromPlayer = A.Estimate("player", nil, nil, 2, 0.5, 0.5)
+assert(fromPlayer == 300, "player origin falls back to the player spot")
+local savedSpot = spot
+spot = nil
+local loading, lwhy = A.Estimate("player", nil, nil, 2, 0.5, 0.5)
+assert(loading == nil and lwhy == "loading", "player origin without a position reports loading")
+spot = savedSpot
+print("ok   heuristic estimate: 0-1 contract, same-zone vs cross-zone, player origin")
+
+-- 2. No SPF and no PathLab: PlanRoute synthesises one leg; NavigateRoute refuses.
+local legs
+A.PlanRoute("QuestRoute", "player", { map = 2, x = 0.5, y = 0.5 }, function(route) legs = route end)
+assert(legs and #legs.legs == 1 and legs.legs[1].mode == "flight", "cross-zone fallback leg is a flight")
+assert(legs.legs[1].seconds == 300 and legs.legs[1].text:find("Zone Two", 1, true), "fallback leg carries time and zone")
+assert(legs.legs[1].to and legs.legs[1].to.x == 50 and legs.legs[1].to.map == 2, "leg endpoints are percent coords")
+local ok, reason = A.NavigateRoute("QuestRoute", { { map = 1, x = 0.5, y = 0.5 } })
+assert(not ok and reason == "pathlab_unavailable", "without PathLab a journey is refused")
+assert(A.Guidance() == nil and select(2, A.Guidance()) == "disabled", "guidance reports disabled without PathLab")
+assert(A.Ended("QuestRoute") == nil and select(2, A.Ended("QuestRoute")) == "loading", "ended reports loading without PathLab")
+print("ok   no PathLab: fallback legs, refused journey, guidance/ended report it")
+
+-- 3. SPF present: Estimate and PlanRoute delegate (the hidden oracle), NavigateRoute never reaches SPF.
+local spfNavigateCalls = 0
+local spfPlanCalls = 0
+ShortestPathForever = { API = {
+    version = 2, minor = 18,
+    Estimate = function(map, x, y, to, tx, ty)
+        assert(tx >= 0 and tx <= 1 and ty >= 0 and ty <= 1, "SPF called with fractions")
+        if map ~= "player" then assert(x >= 0 and x <= 1 and y >= 0 and y <= 1) end
+        return 77
+    end,
+    PlanRoute = function(owner, from, to, cb)
+        spfPlanCalls = spfPlanCalls + 1
+        cb({ legs = { { mode = "flight", text = "Fly to Zone Two", seconds = 41 } } })
+        return true
+    end,
+    NavigateRoute = function() spfNavigateCalls = spfNavigateCalls + 1; return true end,
+} }
+assert(A.Estimate(1, 0.1, 0.1, 2, 0.9, 0.9) == 77, "Estimate delegates to SPF when present")
+assert(A.Estimate("player", nil, nil, 2, 0.9, 0.9) == 77, "player origin delegates to SPF too")
+legs = nil
+A.PlanRoute("QuestRoute", { map = 1, x = 0.1, y = 0.1 }, { map = 2, x = 0.9, y = 0.9 },
+    function(route) legs = route end)
+assert(spfPlanCalls == 1 and legs.legs[1].seconds == 41, "PlanRoute delegates to SPF")
+print("ok   SPF stays the estimate oracle (Estimate + PlanRoute)")
+
+-- 4. PathLab v3 journey: goals set one stop at a time, advancing on "arrived".
+local goals, nextID, setCalls, cleared = {}, 0, {}, {}
+local subscribers = {}
+local lastGoal
+PathlabAPI = {
+    version = 3,
+    SetGoal = function(map, x, y, title, options)
+        nextID = nextID + 1
+        local g = { id = nextID, map = map, x = x, y = y, title = title,
+            owner = options and options.owner, hold = options and options.hold }
+        goals[#goals + 1] = g
+        setCalls[#setCalls + 1] = g
+        lastGoal = g
+        return true, g.id
+    end,
+    ClearGoal = function(id)
+        cleared[#cleared + 1] = id
+        if lastGoal and (id == nil or lastGoal.id == id) then lastGoal = nil end
+    end,
+    GetGoal = function() return lastGoal end,
+    Subscribe = function(cb) subscribers[#subscribers + 1] = cb end,
+}
+local function emit(event, id)
+    for _, cb in ipairs(subscribers) do cb(event, id) end
+end
+local stops = {
+    { map = 1, x = 0.2, y = 0.3, title = "Stop One" },
+    { map = 2, x = 0.4, y = 0.5, title = "Stop Two" },
+    { map = 3, x = 0.6, y = 0.7, title = "Stop Three" },
+}
+local events = {}
+A.Subscribe(function(changes) events[#events + 1] = changes end)
+local started, goalID = A.NavigateRoute("QuestRoute", stops)
+assert(started and #goals == 1, "starting the journey sets the first PathLab goal")
+assert(goals[1].map == 1 and goals[1].x == 0.2 and goals[1].title == "Stop One"
+    and goals[1].owner == "QuestRoute" and goals[1].hold == true, "goal carries stop, owner and hold")
+assert(spfNavigateCalls == 0, "SPF never receives NavigateRoute")
+local cur = A.CurrentStop("QuestRoute")
+assert(cur and cur.index == 1 and cur.title == "Stop One", "CurrentStop reports the active stop")
+assert(A.Active() == true, "Active while the journey runs")
+assert(select(2, A.CurrentStop("QuestRoute")) == nil, "no failure reason while active")
+clock = 130
+emit("arrived", goalID)
+assert(#goals == 2 and goals[2].map == 2, "arrival sets the next stop's goal")
+assert(A.CurrentStop("QuestRoute").index == 2, "CurrentStop advances")
+-- the replaced echo of our own previous goal must not end the journey
+emit("replaced", goalID)
+assert(A.Active() == true, "stale replaced echo for the old goal is ignored")
+local secondID = goals[2].id
+emit("arrived", secondID)
+assert(#goals == 3 and goals[3].map == 3 and A.CurrentStop("QuestRoute").index == 3, "second arrival sets the third stop")
+emit("arrived", goals[3].id)
+assert(A.CurrentStop("QuestRoute") == nil and select(2, A.CurrentStop("QuestRoute")) == "none",
+    "after the last arrival no stop is current")
+local endedReason, endedAt = A.Ended("QuestRoute")
+assert(endedReason == "arrived" and endedAt == 130, "Ended reports arrived with its timestamp")
+assert(A.Active() == false, "no journey active after the last stop")
+assert(lastGoal == nil, "the final goal is cleared")
+local sawStart, sawAdvance, sawEnd = false, 0, false
+for _, e in ipairs(events) do
+    if e.started then sawStart = true end
+    if e.advanced then sawAdvance = sawAdvance + #tostring(e.stop) end
+    if e.ended then sawEnd = true end
+end
+assert(sawStart and sawEnd and sawAdvance > 0, "subscribers hear start, advance and end")
+print("ok   PathLab journey chains goals on arrival and reports ownership")
+
+-- 5. Cancel clears the goal and ended says cancelled; foreign owner counts as active.
+started = A.NavigateRoute("QuestRoute", stops)
+assert(started, "journey restarts")
+local thirdGoalID = goals[#goals].id
+assert(A.Cancel("QuestRoute") == true, "Cancel succeeds")
+assert(cleared[#cleared] == thirdGoalID, "Cancel clears the current PathLab goal")
+local cancelled, at = A.Ended("QuestRoute")
+assert(cancelled == "cancelled" and at == 130, "ended reports cancelled")
+emit("cleared", thirdGoalID)
+assert(A.Ended("QuestRoute") == "cancelled", "the cleared echo after our own Cancel is ignored")
+lastGoal = { id = 99, owner = "AnotherAddon" }
+assert(A.Active() == true, "another addon's PathLab goal counts as someone else's journey")
+assert(A.CurrentStop("QuestRoute") == nil, "a foreign goal is not our stop")
+lastGoal = { id = 100, owner = nil }
+assert(A.Active() == false, "a plain player goal is not a blocking journey")
+print("ok   cancel, foreign ownership and player goals")
+
+-- 6. External cleared/replaced of our live goal ends the journey honestly.
+lastGoal = nil
+assert(A.NavigateRoute("QuestRoute", stops), "journey restarts again")
+local liveID = lastGoal.id
+lastGoal = nil   -- PathLab dropped our goal
+emit("cleared", liveID)
+local whyEnded = A.Ended("QuestRoute")
+assert(whyEnded == "cleared", "an external clear ends the journey as cleared")
+print("ok   external clear ends the journey")
+print("ok   Nav hybrid facade: heuristic fallback, SPF oracle, PathLab goal chain")

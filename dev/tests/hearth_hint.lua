@@ -121,5 +121,5 @@ assert(hint.action == "bind" and hint.zone == 1444 and not hint.priced,
     "unpriced fallback still picks the hand-in zone on the route")
 joined = ""
 for _, ln in ipairs(H.Lines(hint)) do joined = joined .. ln.text .. "\n" end
-assert(joined:find("No SPF estimate", 1, true), "says the saving is unpriced")
+assert(joined:find("No travel estimate", 1, true), "says the saving is unpriced")
 print("ok   hearthstone hint: place, timing, keep/none cases and lines")

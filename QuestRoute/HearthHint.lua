@@ -202,7 +202,7 @@ function HearthHint.Lines(hint)
             add(string.format("Hearth covers the trip out of %s: about %s saved.",
                 tostring(hint.dungeon or "the dungeon"), fmtTime(hint.saving)), "muted")
         else
-            add("No SPF estimate for the post-run legs; chosen by hand-in zone.", "muted")
+            add("No travel estimate for the post-run legs; chosen by hand-in zone.", "muted")
         end
     elseif hint.action == "keep" then
         local zn = hint.zoneName or zoneName(hint.zone)
@@ -213,7 +213,7 @@ function HearthHint.Lines(hint)
             add(string.format("Keep your bind: binding in %s saves less than %s after the run.",
                 zn, fmtTime(hint.saving or 0)))
         else
-            add("Keep your bind: no pickup zone matches the outside hand-ins and no SPF estimate is available.")
+            add("Keep your bind: no pickup zone matches the outside hand-ins and no travel estimate is available.")
         end
     end
 

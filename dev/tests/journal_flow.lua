@@ -33,6 +33,7 @@ for line in toc:lines() do
     if line~='' and line:sub(1,1)~='#' then assert(loadfile('QuestRoute/'..line))('QuestRoute',ns) end
 end
 toc:close()
+ns.API=function() return ShortestPathForever and ShortestPathForever.API or nil end
 SlashCmdList.QUESTROUTE('st'); pump()
 assert(ns.SunkenTemple.lastPlan, 'journal-backed preview must produce a plan')
 local first=ns.SunkenTemple.lastPlan.stops[1]
@@ -161,7 +162,7 @@ SlashCmdList.QUESTROUTE('st'); pump()
 assert(ns.SunkenTemple.lastPlan and ns.SunkenTemple.lastPlan.stops[1]
     and ns.SunkenTemple.lastPlan.stops[1].questIDs[1] == 3001,
     'plan must follow the selected dungeon, not Sunken Temple')
-assert(table.concat(messages, '\n'):find('Deadmines before: pricing', 1, true),
+assert(table.concat(messages, '\n'):find('Deadmines before: planning', 1, true),
     'chat plan header must name the selected dungeon')
 assert(ns.SunkenTemple.SetDungeon('Sunken Temple'), 'switching back succeeds')
 assert(not ns.SunkenTemple.lastPlan, 'switching back clears the Deadmines plan')

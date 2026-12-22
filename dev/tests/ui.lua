@@ -103,7 +103,8 @@ local function loadf(name)
     local chunk = assert(loadfile(SRC .. "/" .. name))
     chunk("QuestRoute", ns)
 end
-loadf("Core.lua"); loadf("Planner.lua"); loadf("Data.lua"); loadf("UI.lua")
+loadf("Core.lua"); loadf("Nav.lua"); loadf("Planner.lua"); loadf("Data.lua"); loadf("UI.lua")
+ns.API = function() return ShortestPathForever and ShortestPathForever.API or nil end
 
 local fails, checks = 0, 0
 local function ok(cond, what)

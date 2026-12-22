@@ -376,11 +376,11 @@ function Sunken.Begin(phase, sendOnReady, opts)
     end
     if #actions.stops > 64 then
         Sunken.pricing = nil
-        ns.Print("More than 64 stops; SPF cannot accept this journey.")
+        ns.Print("More than 64 stops; PathLab journeys allow at most 64.")
         finish(false, "too_many_stops")
         return
     end
-    ns.Print("%s %s: pricing %d stops using Shortest Path...", dungeonName, phase, #actions.stops)
+    ns.Print("%s %s: planning %d stops (SPF estimate, PathLab route)...", dungeonName, phase, #actions.stops)
     local function onProgress(mode, doneCount, totalCount)
         if token ~= generation then return end
         local pricing = Sunken.pricing
@@ -450,7 +450,7 @@ function Sunken.ReplanAndGo()
         local readOK, stop, reason
         if api and type(api.CurrentStop) == "function" then readOK, stop, reason = pcall(api.CurrentStop, "QuestRoute") end
         if not readOK or reason == "loading" then
-            ns.Print("Shortest Path ownership is unavailable; the current watch is unchanged.")
+            ns.Print("Routing ownership is unavailable; the current watch is unchanged.")
             return
         end
         if stop then
@@ -505,9 +505,9 @@ function Sunken.Send(automatic, reuse)
         ns.Print("Quest state changed or is unavailable; replan before starting: %s", tostring(err or "changed"))
         return false, "state_changed"
     end
-    if #plan.stops > 64 then ns.Print("SPF permits at most 64 journey stops."); return false end
+    if #plan.stops > 64 then ns.Print("PathLab journeys allow at most 64 stops."); return false end
     local api = ns.API()
-    if not (api and api.NavigateRoute) then ns.Print("Shortest Path journey API unavailable."); return false end
+    if not (api and api.NavigateRoute) then ns.Print("Routing API unavailable."); return false end
     if automatic then
         local allowed, why
         if ns.AutoReplan then allowed, why = ns.AutoReplan.CanSend() end
@@ -526,13 +526,13 @@ function Sunken.Send(automatic, reuse)
     end
     local ok, reason = api.NavigateRoute("QuestRoute", stops)
     if ok then
-        ns.Print("Sent %d stops to Shortest Path.", #stops)
+        ns.Print("Sent %d stops to PathLab.", #stops)
         if not automatic and ns.AutoReplan then
             local watching, why = startWatch(plan.phase, false)
             if watching then ns.AutoReplan.NoteSent()
             else ns.Print("Automatic replanning unavailable: %s", tostring(why)) end
         end
-    else ns.Print("Shortest Path refused the journey: %s", tostring(reason or "combat, loading, settings or invalid stop")) end
+    else ns.Print("PathLab refused the journey: %s", tostring(reason or "refused")) end
     return ok, reason
 end
 
@@ -540,10 +540,13 @@ function Sunken.Probe()
     local version, build, buildDate, interface
     if GetBuildInfo then version, build, buildDate, interface = GetBuildInfo() end
     local api = ns.API()
-    ns.Print("QR PROBE build=%s/%s date=%s interface=%s SPF=%s.%s Estimate=%s Navigate=%s",
+    local nav = ns.Nav
+    local pathlab = nav and nav.PathLab()
+    ns.Print("QR PROBE build=%s/%s date=%s interface=%s routing=%s.%s SPF=%s PathLab=%s Estimate=%s Navigate=%s",
         tostring(version), tostring(build), tostring(buildDate), tostring(interface),
-        tostring(api and api.version), tostring(api and api.minor), tostring(api and type(api.Estimate)),
-        tostring(api and type(api.NavigateRoute)))
+        tostring(api and api.version), tostring(api and api.minor),
+        tostring(nav and nav.Spf() ~= nil), tostring(pathlab and pathlab.version),
+        tostring(api and type(api.Estimate)), tostring(api and type(api.NavigateRoute)))
     local snapshot, err = Sunken.Read()
     if snapshot then
         local count, missing = 0, 0
@@ -555,6 +558,9 @@ function Sunken.Probe()
     ns.Print("QR PROBE level=%s faction=%s pos=%s", tostring(UnitLevel("player")), tostring(UnitFactionGroup("player")),
         p and string.format("%s %.3f,%.3f", tostring(p.z), p.x, p.y) or "unavailable")
     if not (api and api.version == 2 and (api.minor or 0) >= 13 and api.Estimate) then
-        ns.Print("QR PROBE SPF player origin unsupported; API 2.13+ needed")
+        ns.Print("QR PROBE routing contract unsupported; Nav facade 2.x needed")
+    end
+    if not pathlab then
+        ns.Print("QR PROBE PathLab (PathlabAPI v3+) not detected: journeys cannot start")
     end
 end

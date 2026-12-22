@@ -19,7 +19,7 @@ function LiveRoute.Start(stops, finish, callback, progressCb)
     end
     local A = ns.API and ns.API()
     if not (A and A.version == 2 and (A.minor or 0) >= 13 and A.Estimate) then
-        done(nil, "SPF API 2.13+ required")
+        done(nil, "routing API 2.13+ required")
         return cancel
     end
     if not (C_Timer and C_Timer.After) then

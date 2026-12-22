@@ -150,7 +150,7 @@ reset()
 local savedApi = ns.API
 ns.API = function() return nil end
 ok(select("#", AutoReplan.Start("before", { job = job })) == 2
-    and select(2, AutoReplan.Start("before", { job = job })) == "SPF API unavailable",
+    and select(2, AutoReplan.Start("before", { job = job })) == "routing API unavailable",
     "start refuses when the SPF API is absent")
 ns.API = savedApi
 
