@@ -1,5 +1,28 @@
 # Quest Route — handoff
 
+> **Latest update, 2026-12-23 00:10 CET (0.8.47-dev: current step keeps finished substeps greyed):**
+> Player: in the current step (always step 1) grey out substeps that are already completed.
+> - `ChainPlanner.buildStops` now emits `stop.substeps` = `{ {id, kind, label, phase}, ... }`
+>   (same order as `stop.actions`; existing `actions`/`questIDs`/`handins` untouched).
+> - `SunkenTemple.Begin` captures `previousPlan` before `Cancel()` clears it and, when the new
+>   priced plan arrives, `carryCompletedSubsteps` matches the new stop 1 to the previous plan's
+>   same stop (z/x/y/npcID): every substep no longer active in stop 1 is checked against the
+>   fresh `CharacterState` (`take` done when active/complete/done, `handin` when done,
+>   `objective` when active/complete/done — or already marked done before) and kept on
+>   `stop.doneSubsteps`. Applies to preview refreshes and automatic replans alike; persisted in
+>   savedState with the plan.
+> - `SunkenUI.render` draws `stop.doneSubsteps` on step 1 only, under the active substep lines,
+>   in `C.dim` (`a49db3`) with a dim 4px disc, no check label.
+> Tests: `auto_flow` fixture with two quests at one NPC — accepting one leaves `take Beta` active
+> and keeps `take Alpha` as `doneSubsteps`; `sunken_ui` renders a fixture doneSubsteps label in
+> C.dim and mask delta 12 -> 13 (grey disc). 16 suites incl. travel + foreverrules OK. zip
+> `QuestRoute-0.8.47-dev.zip` 235,069 bytes, SHA-256
+> `6d32b2514fa157ebb692f4bb869ebc93e3599c9d29632df59f41672140bb58f7`. (Zip also carries the
+> concurrent Travel engine commits on HEAD.)
+> **Probe owed**: install, `/reload`, panel with a multi-substep step 1 (e.g. two quests at one
+> NPC / hand-in + take): accept or finish one substep -> it stays on the card in grey under the
+> remaining white line; when the whole stop is done the card moves on as before.
+
 > **Latest update, 2026-12-22 23:50 CET (0.8.46-dev: follow-up recheck catches a chain unlock that settles after the event):**
 > Player: after a turn-in the newly unlocked chain quest was missing until a manual Plan.
 > Both watchers made one read 0.5s after the quest event and, if the stop set had not changed

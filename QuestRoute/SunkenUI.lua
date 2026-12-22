@@ -1183,6 +1183,19 @@ local function render()
                     line(whats, C.text, CARD_PADX + CHIP + 6)
                     disc(CARD_X + CARD_PADX + 6, lt + 3, 4, accR, accG, accB, 0.75)
                 end
+                -- Substeps of the current step (step 1) that already finished
+                -- stay on the card, greyed out.
+                if i == 1 and type(stop.doneSubsteps) == "table" then
+                    for _, sub in ipairs(stop.doneSubsteps) do
+                        local txt = type(sub.label) == "string" and sub.label or ""
+                        if txt ~= "" then
+                            txt = txt:gsub("^%l", string.upper)
+                            local lt = y
+                            line(txt, C.dim, CARD_PADX + CHIP + 6)
+                            disc(CARD_X + CARD_PADX + 6, lt + 3, 4, 0.45, 0.45, 0.45, 0.8)
+                        end
+                    end
+                end
                 finishCard(card, cardTop)
             end
         else

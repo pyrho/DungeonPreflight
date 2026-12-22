@@ -414,7 +414,8 @@ print("ok   minimap button toggles the panel and drags with persisted angle")
 -- section (future, in-progress, inside, item steps, completed, warnings)
 -- plus the per-zone map is populated.
 local eggStop = { z = 1425, x = 57.6, y = 86.8, npc = "Ancient Egg",
-    actions = { "objective: The Ancient Egg" }, questIDs = { 3447 } }
+    actions = { "objective: The Ancient Egg" }, questIDs = { 3447 },
+    doneSubsteps = { { id = 9002, kind = "take", label = "objective: An Earlier Step" } } }
 local graysonStop = { z = 1444, x = 48.4, y = 50.2, npc = "Lord Grayson Shadowbreaker",
     actions = { "take Chillwind Point" }, questIDs = { 9001 } }
 ns.SunkenTemple.lastActions = {
@@ -543,6 +544,9 @@ assert(nextLegFs and not nextLegFs.text:find("|cff", 1, true) and colorIs(nextLe
     "NEXT card travel legs are white")
 assert(nextActionFs and not nextActionFs.text:find("|cff", 1, true) and colorIs(nextActionFs, 1, 1, 1),
     "NEXT card action lines are white")
+local doneSubFs = exactFont("Objective: An Earlier Step")
+assert(doneSubFs and colorIs(doneSubFs, 164/255, 157/255, 179/255),
+    "completed substep of the current step is rendered greyed")
 assert(text:find("Take Chillwind Point", 1, true), "stop actions rendered")
 assert(text:find("FUTURE (LOCKED)", 1, true) and text:find("To The Hinterlands", 1, true), "locked future steps rendered")
 assert(text:find("Jammal'an the Prophet - objective location unknown", 1, true), "unroutable in-progress quest explained")
@@ -568,10 +572,10 @@ end
 assert(canvasSized, "map canvas sized to the world art aspect ratio (518x259 plot)")
 assert(canvasBorderCleared, "map canvas border removed")
 assert(textureCount - texBefore >= 15, "timeline discs, connectors and map pins drawn")
--- 4 list glyphs (2 done dots + 2 action discs)
+-- 5 list glyphs (2 done dots + 2 action discs + 1 greyed done-substep disc)
 -- + 2 stop badges x 2 discs + 2 locked future markers x 2 discs
 -- (the route number chips are round client textures now, never masked)
-assert(maskCount - masksBefore == 12, "list glyphs and map pins masked (delta " .. tostring(maskCount - masksBefore) .. ")")
+assert(maskCount - masksBefore == 13, "list glyphs and map pins masked (delta " .. tostring(maskCount - masksBefore) .. ")")
 assert(markerSets - markerBefore == 0, "numbered marker badges replaced by card number tabs")
 local flyPos = text:find("Fly to Stormwind City (2m05s)", 1, true)
 assert(flyPos and eggPos < flyPos and flyPos < graysonPos, "travel legs render inside their destination card, under its title")

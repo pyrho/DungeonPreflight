@@ -383,6 +383,68 @@ local function ensurePreviewFrame()
     return previewFrame
 end
 
+-- Completed substeps of the current (first) stop: when a refresh drops an
+-- action from the stop the panel is standing on, keep it listed greyed so
+-- the player sees which parts of that stop are already done.
+local function stopIdentity(stop)
+    return tostring(stop.z) .. ":" .. tostring(stop.x) .. ":" .. tostring(stop.y)
+        .. ":" .. tostring(stop.npcID or stop.npc or "")
+end
+
+local function substepKey(sub)
+    return tostring(sub.id) .. ":" .. tostring(sub.kind) .. ":" .. tostring(sub.label)
+end
+
+local function substepFinished(sub, status)
+    if sub.kind == "take" then
+        return status == "active" or status == "complete" or status == "done"
+    elseif sub.kind == "handin" then
+        return status == "done"
+    elseif sub.kind == "objective" then
+        return status == "active" or status == "complete" or status == "done"
+    end
+    return false
+end
+
+local function carryCompletedSubsteps(previousPlan, stops, snapshot)
+    local current = stops and stops[1]
+    if not (previousPlan and type(previousPlan.stops) == "table" and current) then return end
+    local old
+    local key = stopIdentity(current)
+    for _, st in ipairs(previousPlan.stops) do
+        if stopIdentity(st) == key then old = st; break end
+    end
+    if not old then return end
+    local still = {}
+    for _, sub in ipairs(current.substeps or {}) do still[substepKey(sub)] = true end
+    local state = ns.CharacterState and type(ns.CharacterState.Read) == "function"
+        and ns.CharacterState.Read(snapshot) or nil
+    local statuses = state and state.quest or {}
+    local candidates, seen = {}, {}
+    for _, sub in ipairs(old.substeps or {}) do
+        local k = substepKey(sub)
+        if not seen[k] then seen[k] = true; candidates[#candidates + 1] = sub end
+    end
+    for _, sub in ipairs(old.doneSubsteps or {}) do
+        local k = substepKey(sub)
+        if not seen[k] then seen[k] = true; candidates[#candidates + 1] = sub end
+    end
+    local done = {}
+    for _, sub in ipairs(candidates) do
+        if not still[substepKey(sub)] then
+            local finished = false
+            if old.doneSubsteps then
+                for _, was in ipairs(old.doneSubsteps) do
+                    if substepKey(was) == substepKey(sub) then finished = true; break end
+                end
+            end
+            if not finished then finished = substepFinished(sub, statuses[sub.id]) end
+            if finished then done[#done + 1] = sub end
+        end
+    end
+    if #done > 0 then current.doneSubsteps = done end
+end
+
 local function startWatch(phase, initiallyEmpty)
     if not ns.AutoReplan then return nil, "automatic replanning unavailable" end
     local function signature(nextPhase)
@@ -412,6 +474,9 @@ function Sunken.Begin(phase, sendOnReady, opts)
         say("QuestRoute journey is active; its automatic updates remain on. Cancel it before a new preview.")
         return
     end
+    -- Cancel() clears lastPlan; keep the previous priced plan to recognise the
+    -- substeps of the current stop that finish in the refreshed plan.
+    local previousPlan = Sunken.lastPlan
     Sunken.Cancel(opts.automatic)
     if not sendOnReady and not opts.automatic then
         if ensurePreviewFrame then ensurePreviewFrame() end
@@ -522,6 +587,7 @@ function Sunken.Begin(phase, sendOnReady, opts)
         result.origin = origin
         result.started = started
         result.actionKey = actionKey(actions)
+        carryCompletedSubsteps(previousPlan, result.stops, snapshot)
         Sunken.lastPlan = result
         -- Hearthstone advice belongs to the pickups plan (the route ends at
         -- the dungeon, the after-run hand-ins are what the bind serves).

@@ -203,6 +203,37 @@ assert(ns.SunkenTemple.lastPlan and ns.SunkenTemple.lastPlan.stops[1].z==105,
 ns.SunkenUI = savedUI2
 print('ok   preview refresh catches a chain unlock that settles after the event')
 
+-- Substeps of the current step that finished stay on step 1 as doneSubsteps
+-- (the panel renders them greyed) while the remaining substep stays active.
+ns.SunkenTemple.Cancel(); owner=nil; lastEnd=nil; done={}; active={}; bag={}; messages={}
+local savedJournalSub=_G.ForeverDungeonJournal_NS
+_G.ForeverDungeonJournal_NS={DB={['Sunken Temple']={quests={
+ {id=4101,name='Alpha',faction='Alliance',requires=1,pickup='Giver',turnin='Giver'},
+ {id=4102,name='Beta',faction='Alliance',requires=1,pickup='Giver',turnin='Giver'},
+}}},QUEST_PREREQ_CHAINS={},QUEST_PREREQ_DETAILS={},
+ QUEST_START_MAPS={
+  [4101]={mapID=102,x=.3,y=.4,targetName='Giver'},
+  [4102]={mapID=102,x=.3,y=.4,targetName='Giver'},
+ },MAP_QUEST_PINS={}}
+ns.SunkenTemple.Begin('before', false); advance(.5)
+local multi=ns.SunkenTemple.lastPlan and ns.SunkenTemple.lastPlan.stops[1]
+assert(multi and #multi.substeps==2 and #multi.actions==2,
+    'two quests at one NPC form one stop with two substeps')
+local savedUI3=ns.SunkenUI
+ns.SunkenUI={IsOpen=function() return true end,Refresh=function() end}
+active={{questID=4101,isComplete=false}}
+event('QUEST_ACCEPTED'); advance(1)
+ns.SunkenUI=savedUI3
+local step1=ns.SunkenTemple.lastPlan and ns.SunkenTemple.lastPlan.stops[1]
+assert(step1 and #step1.actions==1 and step1.actions[1]=='take Beta',
+    'the accepted substep leaves the active action list')
+assert(step1 and step1.doneSubsteps and #step1.doneSubsteps==1
+    and step1.doneSubsteps[1].id==4101 and step1.doneSubsteps[1].kind=='take'
+    and step1.doneSubsteps[1].label=='take Alpha',
+    'the accepted substep is kept on the current step as a completed substep')
+_G.ForeverDungeonJournal_NS=savedJournalSub
+print('ok   completed substeps of the current step are kept as doneSubsteps')
+
 -- Another addon takes ownership during the asynchronous estimate, before SPF
 -- has dispatched its subscription callbacks.
 active={};done[1000]=nil;done[1001]=nil;owner=nil;lastEnd=nil

@@ -1415,12 +1415,19 @@ local function buildStops(actions)
                 actions = {},
                 questIDs = {},
                 handins = {},
+                substeps = {},
             }
             if location.npcID ~= nil then stop.npcID = location.npcID end
             byKey[key] = stop
             stops[#stops + 1] = stop
         end
         stop.actions[#stop.actions + 1] = action.label
+        stop.substeps[#stop.substeps + 1] = {
+            id = action.id,
+            kind = action.kind,
+            label = action.label,
+            phase = action.phase,
+        }
         local seen = false
         for _, questID in ipairs(stop.questIDs) do
             if questID == action.id then seen = true; break end
