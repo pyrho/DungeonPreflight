@@ -1,4 +1,4 @@
-# QuestRoute 0.8.1-dev — DungeonJournal companion for every journal dungeon
+# QuestRoute 0.8.49-dev — DungeonJournal companion for every journal dungeon
 
 **Experimental.** This build reads the installed Exehn DungeonJournal, evaluates your live quest
 state for the selected dungeon, and prices the currently actionable steps with its own travel-cost

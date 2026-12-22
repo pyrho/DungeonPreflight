@@ -800,7 +800,7 @@ local function render()
     end
     -- Section header: accent label with the counted " · N" suffix and a 1px
     -- accent underline spanning the column (340px at x=6). The section words
-    -- stay recognisable (DONE · 5, NEXT (ROUTE ORDER) · 3 STOPS, FUTURE
+    -- stay recognisable (DONE · 5, NEXT (TRAVEL ORDER) · 3 STOPS, FUTURE
     -- (LOCKED) · 11 ...). The client font has no bold face, so the header
     -- reads as one through the accent colour, the size step and the rule.
     local function heading(label, count, onToggle)
@@ -1172,7 +1172,7 @@ local function render()
         end
 
         if #stops > 0 then
-            heading("NEXT (ROUTE ORDER)", #stops .. (#stops == 1 and " STOP" or " STOPS"))
+            heading("NEXT (TRAVEL ORDER)", #stops .. (#stops == 1 and " STOP" or " STOPS"))
             for i, stop in ipairs(stops) do
                 local cardTop = y
                 local card = cardFrame(i, false)

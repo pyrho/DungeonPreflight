@@ -1,5 +1,34 @@
 # Quest Route — handoff
 
+> **Latest update, 2026-12-23 00:45 CET (0.8.49-dev: SPF dependency dropped, own travel engine, PathLab optional):**
+> Frozen note: this branch rebased onto master 0.8.48-dev (7ec7fdd). The migration moves QuestRoute off
+> Shortest Path Forever and off the hard PathLab dependency.
+> - Vendored travel data: `QuestRoute/Travel/{Routes,Transports,Taxi,Portals,Teleports,Zones,Walks,TravelSpeeds}.lua`
+>   copied from Shortest Path Forever commit 830175a (GPL-3.0-or-later; `LICENSE`, `THIRD_PARTY.md`; generated
+>   from wago.tools DB2 build 1.60.1.71427, CMaNGOS classic-db, InFlight MIT). 67 taxi nodes, 288 paths,
+>   57 docks, 29 routes, 4121 baked walk pairs.
+> - `Travel/Engine.lua`: own cost oracle (Dijkstra over places; flights gated by faction/class/knownTaxis;
+>   routes wait period/2 + RideTime; portals 5 s; class teleports/hearth bind when ctx supplies spells/bind;
+>   baked walks with water-cost interpolation, straight-line same landmass otherwise). `Nav.TravelSeconds`
+>   is the seam; zone heuristic stays as last resort. `Nav.TravelReady()` for probes.
+> - SPF removed: `Nav.Spf()`, SPF Estimate/PlanRoute branches, `ShortestPathForever` in OptionalDeps, the
+>   SPF zeppelin texture path, SPF wording in probe/chat/loader; README rewritten. `NEXT (TRAVEL ORDER)`.
+> - PathLab optional: with PathLab v3 present the journey is unchanged (SetGoal per stop, hold, arrived
+>   events). Without PathLab `NavigateRoute` sets a native `C_Map.SetUserWaypoint` pin per stop and a 1 s
+>   ticker advances when the player is within 40 yd (2% zone fallback); cancel/finish clears the pin.
+>   Probe on 16001: C_Map.Set/Get/ClearUserWaypoint + GetWorldPosFromMapPos all present; raw
+>   SetUserWaypoint returns true; PathLab reacts (pin source requires super-tracked pin, so PathLab still
+>   wins when installed). TomTom not installed. `GetItemCooldown` is absent on 16001 (BndInfo cooldown nil).
+> - Tests: new `travel_data.lua`, `travel_engine.lua`; `spf_contract.lua` -> `travel_contract.lua`;
+>   `pathlab_nav.lua` covers own engine seam + pin-mode journey. All 16 suites + foreverrules OK.
+> - Zip `QuestRoute-0.8.49-dev.zip` 235,945 bytes, SHA-256
+>   `3d7293764ee0130525ea870191196e251f382091f025b980c95bf4f9578ca554`.
+> **Probe owed**: install `QuestRoute-0.8.49-dev.zip`, `/reload`; `/qr probe` should print `engine=true
+> PathLab=3`; Plan pickups / Go pickups prices with own engine (no SPF installed: disable SPF to test), journey
+> works via PathLab. Then disable PathLab: Go pickups places a map pin on stop 1, walking near it (<=40 yd)
+> advances the pin to stop 2, final stop ends the journey and clears the pin; Cancel mid-journey clears
+> the pin; AutoReplan keeps watching (no "guidance disabled" suspend).
+
 > **Latest update, 2026-12-23 00:45 CET (0.8.48-dev: DONE section collapsible, collapsed by default):**
 > Player: make DONE collapsible and collapsed by default.
 > - `SunkenUI.render`: when `act.completed` is non-empty the heading reads `+ DONE · N` while
