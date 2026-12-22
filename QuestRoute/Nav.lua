@@ -9,9 +9,15 @@ local addonName, ns = ...
 --     over the vendored travel data: flights, boats, zeppelins, tram, lifts,
 --     portals, teleports and baked walks). A zone-distance heuristic is the
 --     last-resort fallback when the engine or C_Map cannot answer;
---   * PathLab (PathlabAPI v3+) drives the journey: QuestRoute keeps the stop
---     list and sets PathLab goals one stop at a time (hold=true), advancing
---     on PathLab's "arrived" event, clearing the goal on cancel/finish.
+--   * PathLab (PathlabAPI v3+) is the preferred journey driver when the
+--     addon is installed: QuestRoute keeps the stop list and sets PathLab
+--     goals one stop at a time (hold=true), advancing on PathLab's "arrived"
+--     event, clearing the goal on cancel/finish.
+--   * Without PathLab the journey falls back to native map pins: one
+--     C_Map.SetUserWaypoint pin per stop (the client pin shows on the map and
+--     minimap), advancing by itself when the player comes within reach of
+--     the stop (PROXIMITY_YARDS), clearing the pin on cancel/finish. No
+--     navigation addon is required for that mode.
 
 local Nav = {}
 ns.Nav = Nav
@@ -165,8 +171,9 @@ local function planRoute(owner, from, to, cb)
 end
 
 -- ---------------------------------------------------------------------------
--- PathLab journey: our stop list, one PathLab goal per stop, held until
--- PathLab says we arrived, then the next goal is set.
+-- Journey: our stop list. With PathLab: one held goal per stop, advanced on
+-- PathLab's "arrived" event. Without PathLab: one native map pin per stop,
+-- advanced when the player reaches the stop (proximity ticker).
 -- ---------------------------------------------------------------------------
 local journey            -- { owner, stops, index, goalID, startedAt } or nil
 local lastEnded, lastEndedAt = nil, "none"
@@ -210,6 +217,92 @@ local function ensureHooked(P)
     end
 end
 
+-- Native map pin fallback (no PathLab): the client pin, proximity arrival.
+local ARRIVE_YARDS = 40
+local ARRIVE_FRACTION = 0.02   -- of the zone, when world yards cannot be computed
+local PIN_TICK_SECONDS = 1
+local pinTicker
+
+local function pinAvailable()
+    return C_Map ~= nil and type(C_Map.SetUserWaypoint) == "function"
+            and type(CreateVector2D) == "function"
+end
+Nav.PinAvailable = pinAvailable
+
+local function setPin(stop)
+    if not pinAvailable() then return false end
+    local map = stop and (stop.map or stop.z)
+    if type(map) ~= "number" or not (isFraction(stop.x) and isFraction(stop.y)) then
+        return false
+    end
+    local ok, res = pcall(C_Map.SetUserWaypoint,
+        { uiMapID = map, position = CreateVector2D(stop.x, stop.y) })
+    return ok and res ~= false
+end
+
+local function clearPin()
+    if C_Map and type(C_Map.ClearUserWaypoint) == "function" then
+        pcall(C_Map.ClearUserWaypoint)
+    end
+end
+
+local function playerNearStop(stop)
+    local spot = ns.PlayerSpot and ns.PlayerSpot()
+    if not (spot and type(spot.z) == "number") then return false end
+    local map = stop.map or stop.z
+    if spot.z ~= map then return false end
+    local sx, sy = spot.x / 100, spot.y / 100
+    local Travel = ns.Travel
+    if Travel and type(Travel.WorldPoint) == "function" then
+        local m1, ax, ay = Travel.WorldPoint(map, sx, sy)
+        local m2, bx, by = Travel.WorldPoint(map, stop.x, stop.y)
+        if m1 and m2 and m1 == m2 then
+            local dx, dy = ax - bx, ay - by
+            return dx * dx + dy * dy <= ARRIVE_YARDS * ARRIVE_YARDS
+        end
+    end
+    local dx, dy = sx - stop.x, sy - stop.y
+    return dx * dx + dy * dy <= ARRIVE_FRACTION * ARRIVE_FRACTION
+end
+
+local function stopPinTicker()
+    if pinTicker then
+        pcall(pinTicker.Cancel, pinTicker)
+        pinTicker = nil
+    end
+end
+
+local function pinTick()
+    if not journey or journey.mode ~= "pin" then
+        stopPinTicker()
+        return
+    end
+    local stop = journey.stops[journey.index]
+    if not stop or not playerNearStop(stop) then return end
+    if journey.index < #journey.stops then
+        journey.index = journey.index + 1
+        setPin(journey.stops[journey.index])
+        notify({ advanced = true, started = true, stop = journey.index })
+    else
+        journey = nil
+        stopPinTicker()
+        clearPin()
+        lastEnded, lastEndedAt = "arrived", now()
+        notify({ ended = true })
+    end
+end
+
+local function startPinTicker()
+    stopPinTicker()
+    if C_Timer and type(C_Timer.NewTicker) == "function" then
+        pinTicker = C_Timer.NewTicker(PIN_TICK_SECONDS, pinTick)
+    end
+end
+
+local function guidanceAvailable()
+    return Nav.PathLab() ~= nil or pinAvailable()
+end
+
 local function goalIsOurs()
     local P = Nav.PathLab()
     if not (P and type(P.GetGoal) == "function") then return nil end
@@ -220,6 +313,7 @@ end
 
 function Nav.OnPathLabEvent(event, id)
     if not journey then return end
+    if journey.mode == "pin" then return end   -- pin journeys ignore PathLab events
     if id ~= nil and journey.goalID ~= nil and id ~= true and id ~= journey.goalID then
         return   -- an older goal of ours (superseded by the next stop)
     end
@@ -265,14 +359,22 @@ local function navigateRoute(owner, stops, options)
     if owner ~= OWNER then return nil, "owner" end
     if type(stops) ~= "table" or #stops == 0 or #stops > MAX_STOPS then return nil, "invalid stop" end
     local P = Nav.PathLab()
-    if not P then return nil, "pathlab_unavailable" end
-    ensureHooked(P)
-    local id, why = sendGoal(P, stops[1])
-    if not id then return nil, why or "refused" end
-    journey = { owner = OWNER, stops = stops, index = 1, goalID = id, startedAt = now() }
+    if P then
+        ensureHooked(P)
+        local id, why = sendGoal(P, stops[1])
+        if not id then return nil, why or "refused" end
+        journey = { owner = OWNER, stops = stops, index = 1, goalID = id, startedAt = now(), mode = "pathlab" }
+        lastEnded, lastEndedAt = nil, "none"
+        notify({ started = true })
+        return true, id
+    end
+    if not pinAvailable() then return nil, "guidance_unavailable" end
+    if not setPin(stops[1]) then return nil, "guidance_unavailable" end
+    journey = { owner = OWNER, stops = stops, index = 1, startedAt = now(), mode = "pin" }
     lastEnded, lastEndedAt = nil, "none"
+    startPinTicker()
     notify({ started = true })
-    return true, id
+    return true
 end
 
 local function cancel(owner)
@@ -280,13 +382,19 @@ local function cancel(owner)
     local P = Nav.PathLab()
     if journey then
         local oldID = journey.goalID
+        local mode = journey.mode
         journey = nil
         lastEnded, lastEndedAt = "cancelled", now()
-        clearGoal(P, oldID)
+        if mode == "pin" then
+            stopPinTicker()
+            clearPin()
+        else
+            clearGoal(P, oldID)
+        end
         notify({ ended = true })
         return true
     end
-    return P ~= nil
+    return P ~= nil or pinAvailable()
 end
 
 local function currentStop(owner)
@@ -299,7 +407,7 @@ local function currentStop(owner)
             title = stop.title, stop = stop,
         }
     end
-    if not Nav.PathLab() then return nil, "loading" end
+    if not guidanceAvailable() then return nil, "loading" end
     return nil, "none"
 end
 
@@ -314,18 +422,18 @@ local function ended(owner)
     if owner ~= OWNER then return nil, "none" end
     if journey then return nil, "none" end
     if lastEnded then return lastEnded, lastEndedAt end
-    if not Nav.PathLab() then return nil, "loading" end
+    if not guidanceAvailable() then return nil, "loading" end
     return nil, "none"
 end
 
 local function guidance()
-    if Nav.PathLab() then return true end
+    if guidanceAvailable() then return true end
     return nil, "disabled"
 end
 
 local function journeyInfo()
     if not journey then return nil end
-    return { owner = OWNER, guided = true, stop = journey.index, stops = #journey.stops }
+    return { owner = OWNER, guided = true, stop = journey.index, stops = #journey.stops, mode = journey.mode }
 end
 
 local function subscribe(cb)
@@ -340,6 +448,7 @@ end
 
 -- Test/reset seam: drop the active journey without touching PathLab.
 function Nav.Reset()
+    stopPinTicker()
     journey = nil
     lastEnded, lastEndedAt = nil, "none"
     hookedPathlab = nil
@@ -349,7 +458,7 @@ end
 local facade = {
     version = 2,
     minor = 18,
-    backend = "Travel engine + PathLab route",
+    backend = "Travel engine + PathLab or map pin route",
     Estimate = estimate,
     PlanRoute = planRoute,
     NavigateRoute = navigateRoute,

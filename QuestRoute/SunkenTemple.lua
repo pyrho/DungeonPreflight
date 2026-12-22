@@ -543,11 +543,11 @@ function Sunken.Begin(phase, sendOnReady, opts)
     end
     if #actions.stops > 64 then
         Sunken.pricing = nil
-        say("More than 64 stops; PathLab journeys allow at most 64.")
+        say("More than 64 stops; journeys allow at most 64.")
         finish(false, "too_many_stops")
         return
     end
-    say("%s %s: planning %d stops (travel estimate, PathLab route)...", dungeonName, phase, #actions.stops)
+    say("%s %s: planning %d stops (travel estimate)...", dungeonName, phase, #actions.stops)
     local function onProgress(mode, doneCount, totalCount)
         if token ~= generation then return end
         local pricing = Sunken.pricing
@@ -685,7 +685,7 @@ function Sunken.Send(automatic, reuse)
         ns.Print("Quest state changed or is unavailable; replan before starting: %s", tostring(err or "changed"))
         return false, "state_changed"
     end
-    if #plan.stops > 64 then ns.Print("PathLab journeys allow at most 64 stops."); return false end
+    if #plan.stops > 64 then ns.Print("Journeys allow at most 64 stops."); return false end
     local api = ns.API()
     if not (api and api.NavigateRoute) then ns.Print("Routing API unavailable."); return false end
     if automatic then
@@ -706,13 +706,18 @@ function Sunken.Send(automatic, reuse)
     end
     local ok, reason = api.NavigateRoute("QuestRoute", stops)
     if ok then
-        ns.Print("Sent %d stops to PathLab.", #stops)
+        local nav = ns.Nav
+        if nav and nav.PathLab and nav.PathLab() then
+            ns.Print("Sent %d stops to PathLab.", #stops)
+        else
+            ns.Print("Sent %d stops: native map pin per stop, advancing nearby.", #stops)
+        end
         if not automatic and ns.AutoReplan then
             local watching, why = startWatch(plan.phase, false)
             if watching then ns.AutoReplan.NoteSent()
             else ns.Print("Automatic replanning unavailable: %s", tostring(why)) end
         end
-    else ns.Print("PathLab refused the journey: %s", tostring(reason or "refused")) end
+    else ns.Print("Journey refused: %s", tostring(reason or "refused")) end
     return ok, reason
 end
 
@@ -741,7 +746,7 @@ function Sunken.Probe()
         ns.Print("QR PROBE routing contract unsupported; Nav facade 2.x needed")
     end
     if not pathlab then
-        ns.Print("QR PROBE PathLab (PathlabAPI v3+) not detected: journeys cannot start")
+        ns.Print("QR PROBE PathLab not detected: journeys use native map pins (auto-advance nearby)")
     end
     if ns.AutoReplan then
         local w = ns.AutoReplan.Status()

@@ -33,17 +33,72 @@ assert(loading == nil and lwhy == "loading", "player origin without a position r
 spot = savedSpot
 print("ok   heuristic estimate: 0-1 contract, same-zone vs cross-zone, player origin")
 
--- 2. No SPF and no PathLab: PlanRoute synthesises one leg; NavigateRoute refuses.
+-- 2. No PathLab and no map pin support (no C_Map.SetUserWaypoint here):
+--    PlanRoute synthesises one leg; NavigateRoute refuses; guidance disabled.
 local legs
 A.PlanRoute("QuestRoute", "player", { map = 2, x = 0.5, y = 0.5 }, function(route) legs = route end)
 assert(legs and #legs.legs == 1 and legs.legs[1].mode == "flight", "cross-zone fallback leg is a flight")
 assert(legs.legs[1].seconds == 300 and legs.legs[1].text:find("Zone Two", 1, true), "fallback leg carries time and zone")
 assert(legs.legs[1].to and legs.legs[1].to.x == 50 and legs.legs[1].to.map == 2, "leg endpoints are percent coords")
 local ok, reason = A.NavigateRoute("QuestRoute", { { map = 1, x = 0.5, y = 0.5 } })
-assert(not ok and reason == "pathlab_unavailable", "without PathLab a journey is refused")
-assert(A.Guidance() == nil and select(2, A.Guidance()) == "disabled", "guidance reports disabled without PathLab")
-assert(A.Ended("QuestRoute") == nil and select(2, A.Ended("QuestRoute")) == "loading", "ended reports loading without PathLab")
-print("ok   no PathLab: fallback legs, refused journey, guidance/ended report it")
+assert(not ok and reason == "guidance_unavailable", "without PathLab or map pins a journey is refused")
+assert(A.Guidance() == nil and select(2, A.Guidance()) == "disabled", "guidance reports disabled without PathLab or pins")
+assert(A.Ended("QuestRoute") == nil and select(2, A.Ended("QuestRoute")) == "loading", "ended reports loading without PathLab or pins")
+print("ok   no PathLab/no pins: fallback legs, refused journey, guidance/ended report it")
+
+
+-- 2b. No PathLab but native map pins: journey sets a pin per stop and
+--     advances when the player comes near the stop; cancel clears the pin.
+CreateVector2D = function(x, y) return { x = x, y = y } end
+local pin, pinWrites, pinCleared, tickerFn, tickerCancelled = nil, {}, 0, nil, false
+C_Map.SetUserWaypoint = function(point)
+    pin = { uiMapID = point.uiMapID, x = point.position.x, y = point.position.y }
+    pinWrites[#pinWrites + 1] = pin
+    return true
+end
+C_Map.ClearUserWaypoint = function() pin = nil; pinCleared = pinCleared + 1 end
+C_Map.GetUserWaypoint = function() return pin end
+C_Timer = { NewTicker = function(seconds, fn)
+    tickerFn = fn
+    return { Cancel = function() tickerCancelled = true end }
+end }
+assert(A.Guidance() == true, "guidance available via native pins without PathLab")
+local pinStops = {
+    { map = 1, x = 0.2, y = 0.2, title = "Pin One" },
+    { map = 1, x = 0.6, y = 0.6, title = "Pin Two" },
+}
+local pinStarted = A.NavigateRoute("QuestRoute", pinStops)
+assert(pinStarted and pin and pin.uiMapID == 1 and math.abs(pin.x - 0.2) < 0.0001, "first stop pinned")
+assert(A.CurrentStop("QuestRoute").index == 1 and A.Active() == true, "pin journey is active")
+assert(A.Journey() and A.Journey().mode == "pin", "journey reports pin mode")
+-- far away: no advance
+spot = { z = 1, x = 90, y = 90 }
+tickerFn()
+assert(A.CurrentStop("QuestRoute").index == 1 and #pinWrites == 1, "far player does not advance")
+-- near stop one: pin moves to stop two
+spot = { z = 1, x = 20.5, y = 20.2 }
+tickerFn()
+assert(A.CurrentStop("QuestRoute").index == 2, "near stop one advances")
+assert(math.abs(pin.x - 0.6) < 0.0001 and pin.uiMapID == 1, "second stop pinned")
+-- near stop two: journey ends arrived and the pin is cleared
+spot = { z = 1, x = 60.2, y = 60.2 }
+tickerFn()
+assert(A.Active() == false and tickerCancelled, "last stop ends the journey and stops the ticker")
+assert(pin == nil and pinCleared >= 1, "pin cleared at the end")
+local pinEnded, pinEndedAt = A.Ended("QuestRoute")
+assert(pinEnded == "arrived" and pinEndedAt == clock, "Ended reports arrived with its timestamp")
+-- cancel mid-journey clears the pin and stops the ticker
+tickerCancelled = false
+C_Timer.NewTicker = function(seconds, fn)
+    tickerFn = fn
+    return { Cancel = function() tickerCancelled = true end }
+end
+assert(A.NavigateRoute("QuestRoute", pinStops) and pin ~= nil, "pin journey restarts")
+tickerCancelled = false
+assert(A.Cancel("QuestRoute") == true and pin == nil and tickerCancelled, "cancel clears the pin and ticker")
+assert(A.Ended("QuestRoute") == "cancelled", "cancel is reported as cancelled")
+spot = savedSpot
+print("ok   no PathLab: native pin per stop, proximity advance, cancel clears pin")
 
 -- 3. Own travel engine: Estimate and PlanRoute use Nav.TravelSeconds with
 --    0-1 fractions; a nil answer falls back to the zone heuristic.

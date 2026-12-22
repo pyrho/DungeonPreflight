@@ -13,9 +13,11 @@ style in the EUI accent colour.
 - Exehn's DungeonJournal (`ForeverDungeonJournal` folder), tested offline against public
   Forever 3.0.14. Its Lua tables are internal, not a documented public API; another version
   may need an adapter update.
-- **PathLab** (`PathlabAPI` version 3 or later) routes every journey: QuestRoute sends PathLab
-  one goal per stop (`SetGoal` with owner "QuestRoute", hold), advances on its "arrived" event and
-  clears the goal on cancel/finish. PathLab is required to press Go.
+- **PathLab** (`PathlabAPI` version 3 or later) is optional and used when installed: QuestRoute
+  sends PathLab one goal per stop (`SetGoal` with owner "QuestRoute", hold), advances on its
+  "arrived" event and clears the goal on cancel/finish. **Without PathLab** QuestRoute sets a
+  native map pin per stop (`C_Map.SetUserWaypoint`), advances when you come near the stop and
+  clears the pin on cancel/finish — no navigation addon is needed.
 - **No SPF or other estimator addon is needed**: QuestRoute prices every stop pair itself
   (`QuestRoute/Travel/Engine.lua`): known faction flight paths, boats, zeppelins, tram, lifts,
   portals, class teleports and hearthstone bind, plus baked walk times between docks, flight

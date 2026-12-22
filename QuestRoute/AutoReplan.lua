@@ -260,7 +260,7 @@ plan = function(w)
     if not A then return suspend(w, "routing API unavailable") end
 
     if guidanceBlocked(A) then
-        return suspend(w, "PathLab is unavailable or its guidance is paused; start QuestRoute again to resume")
+        return suspend(w, "guidance is unavailable or paused; start QuestRoute again to resume")
     end
 
     local stop, reason = A.CurrentStop(OWNER)
