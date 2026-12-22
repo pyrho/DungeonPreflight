@@ -1,0 +1,103 @@
+-- Own travel-cost engine over the vendored SPF data, and its Nav hook.
+-- Run: lua5.1 dev/tests/travel_engine.lua (from the repo root)
+local ns = {}
+local ORDER = {
+    "Travel/Routes.lua", "Travel/Transports.lua", "Travel/Taxi.lua", "Travel/Portals.lua",
+    "Travel/Teleports.lua", "Travel/Zones.lua", "Travel/Walks.lua", "Travel/TravelSpeeds.lua",
+    "Travel/Engine.lua",
+}
+for _, name in ipairs(ORDER) do
+    assert(loadfile("QuestRoute/" .. name))("QuestRoute", ns)
+end
+local T = ns.Travel
+assert(T and T.EstimateWorld and T.Estimate and T.WorldPoint, "Travel engine loaded")
+
+-- 1. Same map, no obstacles in the line: straight-line walking yards / 7 yd/s.
+local walk = T.EstimateWorld(0, -8833, 479, 0, -7833, 479, { faction = "Alliance" })
+assert(math.abs(walk - 1000 / 7) < 0.01, "same-map walk " .. tostring(walk))
+
+-- 2. Cross-continent Alliance route uses the Stormwind harbor boat:
+--    Stormwind flight master -> Auberdine flight master (seconds, not hours).
+local sw, au = ns.TaxiNodes[2], ns.TaxiNodes[26]
+local alliance = T.EstimateWorld(sw.map, sw.x, sw.y, au.map, au.x, au.y, { faction = "Alliance" })
+assert(type(alliance) == "number" and alliance > 240 and alliance < 600, "Stormwind->Auberdine Alliance " .. tostring(alliance))
+-- Horde cannot use the Alliance boats; it must walk to a Horde zeppelin and fly.
+local horde = T.EstimateWorld(sw.map, sw.x, sw.y, au.map, au.x, au.y, { faction = "Horde" })
+assert(type(horde) == "number" and horde > alliance + 300, "Horde must be slower: " .. tostring(horde))
+
+-- 3. Deeprun Tram: Ironforge -> Stormwind (walk to tram, wait, ride, walk).
+local iron = ns.TaxiNodes[6]
+local tram = T.EstimateWorld(iron.map, iron.x, iron.y, sw.map, sw.x, sw.y, { faction = "Alliance" })
+assert(type(tram) == "number" and tram > 120 and tram < 360, "Ironforge->Stormwind tram " .. tostring(tram))
+
+-- 4. Known flight nodes gate flight edges: a character who knows only Stormwind
+--    can still take boats/tram but not fly from Ironforge, so one pair slows.
+local knownAll, knownOne = {}, { [2] = true }
+for id in pairs(ns.TaxiNodes) do knownAll[id] = true end
+local ironToBB = ns.TaxiNodes[66]   -- Booty Bay (Alliance side)
+assert(ironToBB, "Booty Bay node present")
+local withAll = T.EstimateWorld(iron.map, iron.x, iron.y, ironToBB.map, ironToBB.x, ironToBB.y,
+    { faction = "Alliance", knownTaxis = knownAll })
+local withOne = T.EstimateWorld(iron.map, iron.x, iron.y, ironToBB.map, ironToBB.x, ironToBB.y,
+    { faction = "Alliance", knownTaxis = knownOne })
+assert(withAll and withOne and withAll < withOne - 60,
+    "known flight nodes must matter: " .. tostring(withAll) .. " vs " .. tostring(withOne))
+
+-- 5. Hearthstone to the bind point: a far-away origin gets quicker with a bind
+--    near the goal (Stormwind) when the stone is ready.
+local darnassus = ns.TaxiNodes[26]
+local far = { map = 1, x = 9664.14, y = 2526.36 }   -- Darnassus
+local noBind = T.EstimateWorld(far.map, far.x, far.y, sw.map, sw.x, sw.y, { faction = "Alliance" })
+local bind = T.EstimateWorld(far.map, far.x, far.y, sw.map, sw.x, sw.y,
+    { faction = "Alliance", bind = { map = sw.map, x = sw.x, y = sw.y } })
+assert(noBind and bind and bind < noBind, "hearthstone bind must shorten: " .. tostring(noBind) .. " -> " .. tostring(bind))
+
+-- 6. Unreachable is reported, not guessed: a map outside the data.
+T.Reset()
+assert(T.EstimateWorld(0, 0, 0, 999, 0, 0, { faction = "Alliance" }) == nil, "unknown map is unreachable")
+assert(select(2, T.EstimateWorld(0, 0, 0, 999, 0, 0, { faction = "Alliance" })) == "unreachable", "reason")
+
+-- 7. UI map fractions -> world yards via C_Map, and Nav uses the engine when
+--    SPF is absent (no claim to play-time accuracy: only that the oracle is ours).
+local ZONES = {
+    [1429] = { map = 0, minX = -10254, minY = -1935, maxX = -7940, maxY = 1535 },   -- Elwynn
+    [1439] = { map = 1, minX = 3967, minY = -3608, maxX = 8333, maxY = 2942 },     -- Darkshore
+}
+CreateVector2D = function(x, y) return { GetXY = function() return x, y end } end
+C_Map = {
+    GetWorldPosFromMapPos = function(uiMap, v)
+        local z = assert(ZONES[uiMap], "no zone fixture " .. tostring(uiMap))
+        local u, vv = v:GetXY()
+        return z.map, { GetXY = function()
+            return z.minX + u * (z.maxX - z.minX), z.maxY - vv * (z.maxY - z.minY)
+        end }
+    end,
+    GetMapInfo = function(id) return { mapID = id, mapType = id == 947 and 4 or 2, parentMapID = 947 } end,
+}
+UnitFactionGroup = function() return "Alliance" end
+UnitClass = function() return "Hunter", "HUNTER" end
+local map, wx, wy = T.WorldPoint(1429, 0.6142, 0.3047)
+assert(map == 0 and math.abs(wx - (-8833)) < 3 and math.abs(wy - (479)) < 3, "WorldPoint " .. tostring(wx) .. "," .. tostring(wy))
+T.Reset()
+local ui = T.Estimate(1429, 0.6142, 0.3047, 1439, 0.5437, 0.3640, { faction = "Alliance" })
+assert(type(ui) == "number" and math.abs(ui - alliance) < 15, "ui estimate " .. tostring(ui) .. " vs " .. tostring(alliance))
+
+ns.API = function() return nil end
+ns.PlayerSpot = function() return { z = 1429, x = 61.42, y = 30.47 } end
+assert(loadfile("QuestRoute/Nav.lua"))("QuestRoute", ns)
+local facade = ns.Nav.Facade()
+local navSec = facade.Estimate(1429, 0.6142, 0.3047, 1439, 0.5437, 0.3640)
+assert(type(navSec) == "number" and navSec > 240 and navSec < 600, "Nav own oracle " .. tostring(navSec))
+local firstLeg = facade.Estimate("player", nil, nil, 1439, 0.5437, 0.3640)
+assert(type(firstLeg) == "number" and firstLeg > 240 and firstLeg < 600, "Nav player origin " .. tostring(firstLeg))
+-- SPF still wins when present.
+ShortestPathForever = { API = { version = 2, Estimate = function() return 42 end } }
+assert(facade.Estimate(1429, 0.6142, 0.3047, 1439, 0.5437, 0.3640) == 42, "SPF preferred when installed")
+-- SPF refusal keeps its reason instead of falling to our oracle.
+ShortestPathForever = { API = { version = 2, Estimate = function() return nil, "combat" end } }
+local refused, why = facade.Estimate(1429, 0.6142, 0.3047, 1439, 0.5437, 0.3640)
+assert(refused == nil and why == "combat", "SPF combat refusal passes through")
+ShortestPathForever = nil
+
+print(string.format("ok   travel engine: Alliance SW->Aub %.0fs, Horde %.0fs, IF->SW tram %.0fs, bind %.0fs, ui %.0fs",
+    alliance, horde, tram, bind, ui))

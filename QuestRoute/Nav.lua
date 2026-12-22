@@ -20,6 +20,23 @@ ns.Nav = Nav
 local OWNER = "QuestRoute"
 Nav.OWNER = OWNER
 
+-- Own cost oracle (QuestRoute/Travel/Engine.lua over the vendored travel
+-- data): used whenever SPF is absent or cannot answer, before the zone
+-- heuristic. Falls back silently when the travel data or C_Map is missing.
+local function travelSeconds(from, to)
+    local Travel = ns.Travel
+    if not (Travel and type(Travel.WorldPoint) == "function" and type(Travel.Context) == "function") then
+        return nil
+    end
+    local mapA, ax, ay = Travel.WorldPoint(from.z, from.x, from.y)
+    local mapB, bx, by = Travel.WorldPoint(to.z, to.x, to.y)
+    if not (mapA and mapB) then return nil end
+    local ok, secs = pcall(Travel.EstimateWorld, mapA, ax, ay, mapB, bx, by, Travel.Context())
+    if ok and type(secs) == "number" then return secs end
+    return nil
+end
+Nav.TravelSeconds = travelSeconds
+
 local FALLBACK_IN_ZONE = 240
 local FALLBACK_CROSS = 300
 local FALLBACK_CROSS_CONTINENT = 600
@@ -96,7 +113,10 @@ local function estimate(mapOrPlayer, x, y, toMap, tx, ty)
         end
         local spot = ns.PlayerSpot and ns.PlayerSpot()
         if not (spot and type(spot.z) == "number") then return nil, "loading" end
-        return heuristicSeconds({ z = spot.z, x = spot.x / 100, y = spot.y / 100 }, to)
+        local from = { z = spot.z, x = spot.x / 100, y = spot.y / 100 }
+        local own = travelSeconds(from, to)
+        if own then return own end
+        return heuristicSeconds(from, to)
     end
     if type(mapOrPlayer) ~= "number" or not (isFraction(x) and isFraction(y)) then
         return nil, "invalid"
@@ -105,9 +125,12 @@ local function estimate(mapOrPlayer, x, y, toMap, tx, ty)
         local ok, sec, why = pcall(S.Estimate, mapOrPlayer, x, y, toMap, tx, ty)
         if ok and type(sec) == "number" then return sec end
         if ok and (why == "combat" or why == "loading" or why == "invalid") then return nil, why end
-        -- "unreachable" or a refused call: fall through to the heuristic
+        -- "unreachable" or a refused call: fall through to our own oracle
     end
-    return heuristicSeconds({ z = mapOrPlayer, x = x, y = y }, to)
+    local from = { z = mapOrPlayer, x = x, y = y }
+    local own = travelSeconds(from, to)
+    if own then return own end
+    return heuristicSeconds(from, to)
 end
 
 local function zoneLabel(target)
@@ -153,8 +176,12 @@ local function planRoute(owner, from, to, cb)
         return true
     end
     local sameZone = fromTbl.map == toMap
-    local secs = heuristicSeconds({ z = fromTbl.map, x = fromTbl.x, y = fromTbl.y },
+    local secs = travelSeconds({ z = fromTbl.map, x = fromTbl.x, y = fromTbl.y },
         { z = toMap, x = tx, y = ty })
+    if not secs then
+        secs = heuristicSeconds({ z = fromTbl.map, x = fromTbl.x, y = fromTbl.y },
+            { z = toMap, x = tx, y = ty })
+    end
     local leg = { mode = sameZone and "walk" or "flight", seconds = secs }
     leg.text = (sameZone and "Travel to " or "Fly to ") .. zoneLabel(to)
     leg.from = { map = fromTbl.map, x = fromTbl.x * 100, y = fromTbl.y * 100 }

@@ -20,6 +20,7 @@ lua5.1 dev/tests/sunken_ui.lua | tail -1
 lua5.1 dev/tests/hearth_hint.lua | tail -1
 lua5.1 dev/tests/pathlab_nav.lua | tail -1
 lua5.1 dev/tests/travel_data.lua | tail -1
+lua5.1 dev/tests/travel_engine.lua | tail -1
 for f in QuestRoute/*.lua QuestRoute/Travel/*.lua dev/tests/*.lua; do luac5.1 -p "$f"; done
 bash /home/pyrho/projects/facteur/tools/harness/foreverrules.sh QuestRoute | tail -1
 echo "== zip $ver"
