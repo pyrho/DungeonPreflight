@@ -23,7 +23,7 @@ local function cost(a, b)
     if not a or not b then return 0, false end
     local A = API()
     if A and A.Estimate then
-        local s = A.Estimate(a.z, a.x, a.y, b.z, b.x, b.y)
+        local s = A.Estimate(a.z, a.x / 100, a.y / 100, b.z, b.x / 100, b.y / 100)
         if type(s) == "number" then return s, true end
     end
     if a.z == b.z then
@@ -38,7 +38,7 @@ end
 local function costFromPlayer(b)
     local A = API()
     if A and A.Estimate and b then
-        local s = A.Estimate("player", nil, nil, b.z, b.x, b.y)
+        local s = A.Estimate("player", nil, nil, b.z, b.x / 100, b.y / 100)
         if type(s) == "number" then return s end
     end
     return nil
@@ -441,8 +441,8 @@ end
 function ns.Clear()
     local A = API()
     if A and A.Cancel then
-        A.Cancel("QuestRoute")
-        ns.Print("Journey cancelled.")
+        if A.Cancel("QuestRoute") then ns.Print("Journey cancelled.")
+        else ns.Print("No active QuestRoute journey was cancelled.") end
     else
         ns.Print("Shortest Path Forever's addon API is not answering.")
     end

@@ -1,0 +1,231 @@
+-- Live SPF matrix: contract and ordering tests, with a deterministic timer queue.
+-- Run: lua5.1 dev/tests/live_route.lua
+local ns = {}
+local pending, calls, answer = {}, {}, nil
+C_Timer = { After = function(_, fn) pending[#pending + 1] = fn end }
+local function pump()
+    local count = 0
+    while #pending > 0 do
+        count = count + 1
+        assert(count < 1000, "timer queue did not finish")
+        local fn = table.remove(pending, 1)
+        fn()
+    end
+end
+local ids = { [0.1] = "A", [0.2] = "B", [0.3] = "E" }
+local costs = { player = { A = 1, B = 2, E = 10 }, A = { B = 100, E = 1 }, B = { A = 1, E = 5 } }
+local failReason
+ns.API = function() return { version = 2, minor = 18, Estimate = function(map, x, y, target, tx, ty)
+    assert(type(tx) == "number" and tx >= 0 and tx <= 1 and ty >= 0 and ty <= 1, "target not normalized")
+    if map ~= "player" then assert(x >= 0 and x <= 1 and y >= 0 and y <= 1, "origin not normalized") end
+    local from, to = map == "player" and "player" or ids[x], ids[tx]
+    calls[#calls + 1] = from .. ">" .. to
+    if failReason then return nil, failReason end
+    return assert(costs[from][to], "unexpected edge " .. from .. ">" .. to)
+end } end
+assert(loadfile("QuestRoute/LiveRoute.lua"))("QuestRoute", ns)
+local stops = { { z = 1, x = 10, y = 50, npc = "A" }, { z = 1, x = 20, y = 50, npc = "B" } }
+local entrance = { z = 1, x = 30, y = 50, entrance = true }
+local cancel = ns.LiveRoute.Start(stops, entrance, function(result, reason) answer = {result, reason} end)
+assert(type(cancel) == "function", "must return cancellation function")
+assert(#calls <= 1, "must not synchronously request a full matrix")
+pump()
+assert(answer and answer[1], "route was not returned")
+assert(answer[1].stops[1] == stops[2] and answer[1].stops[2] == stops[1] and answer[1].stops[3] == entrance,
+       "must use directed costs and include entrance as final stop")
+assert(answer[1].seconds == 4, "incorrect total")
+assert(#calls == 6, "each directed edge should be estimated once")
+print("ok   directed live matrix, normalized coords, entrance last")
+
+answer, failReason, calls = nil, "loading", {}
+ns.LiveRoute.Start(stops, entrance, function(result, reason) answer = {result, reason} end)
+pump()
+assert(answer and answer[1] == nil and answer[2] == "loading", "loading must fail closed without fake costs")
+print("ok   SPF refusal is propagated")
+
+answer, failReason, calls = nil, nil, {}
+cancel = ns.LiveRoute.Start(stops, entrance, function(result, reason) answer = {result, reason} end)
+cancel(); cancel(); pump()
+assert(answer == nil, "cancel must suppress callback")
+print("ok   pending estimate job is cancellable")
+
+answer = nil
+cancel = ns.LiveRoute.Start({ stops[2] }, nil, function(result, reason) answer = {result, reason} end)
+pump()
+assert(answer and answer[1] and answer[1].seconds == 2 and #answer[1].stops == 1,
+       "hand-in phase must start from the current player without an entrance")
+print("ok   hand-ins start from the player")
+
+answer = nil
+ns.LiveRoute.Start({}, entrance, function(result, reason) answer = {result, reason} end)
+pump()
+assert(answer and answer[1] and answer[1].stops[1] == entrance, "entrance-only route must be supported")
+print("ok   entrance-only pickup route")
+
+answer = nil
+local oldAPI = ns.API
+ns.API = function() return { version = 2, minor = 12, Estimate = function() error("unsupported API was called") end } end
+ns.LiveRoute.Start(stops, entrance, function(result, reason) answer = {result, reason} end)
+assert(answer and answer[1] == nil and answer[2]:find("2.13"), "unsupported player origin must fail closed")
+ns.API = oldAPI
+print("ok   unsupported SPF versions are rejected")
+
+answer = nil
+local originalAfter, timerJobs = C_Timer.After, {}
+C_Timer.After = function(_, fn) timerJobs[#timerJobs + 1] = fn end
+local oldCallback = false
+ns.LiveRoute.Start({ stops[1] }, entrance, function() oldCallback = true end)
+local firstTick = table.remove(timerJobs, 1)
+firstTick()
+ns.LiveRoute.Start({ stops[2] }, nil, function(result, reason) answer = {result, reason} end)
+while #timerJobs > 0 do table.remove(timerJobs, 1)() end
+C_Timer.After = originalAfter
+assert(not oldCallback and answer and answer[1] and answer[1].stops[1] == stops[2] and #answer[1].stops == 1,
+       "starting a new plan must cancel the old plan")
+print("ok   newer planning jobs replace older jobs")
+
+answer = nil
+local oldEstimate = ns.API
+ns.API = function() return { version = 2, minor = 18, Estimate = function(map, x, y, target, tx)
+    local from, to = map == "player" and "player" or ids[x], ids[tx]
+    if from == "A" and to == "B" then return nil, "unreachable" end
+    return costs[from][to]
+end } end
+ns.LiveRoute.Start(stops, entrance, function(result, reason) answer = {result, reason} end)
+pump()
+assert(answer and answer[1] and answer[1].stops[1] == stops[2], "one unreachable edge must not invalidate another legal route")
+ns.API = oldEstimate
+print("ok   unreachable edges are excluded without losing reachable routes")
+
+answer = nil
+ns.API = function() return { version = 2, minor = 18, Estimate = function() return nil, "unreachable" end } end
+ns.LiveRoute.Start({}, entrance, function(result, reason) answer = {result, reason} end)
+pump()
+assert(answer and answer[1] == nil and answer[2] == "unreachable", "unreachable sole entrance is not a valid journey")
+ns.API = oldEstimate
+print("ok   unreachable sole entrance is reported")
+
+answer = nil
+ns.API = function() return { version = 2, minor = 18, Estimate = function(map, x, y, target, tx)
+    if map == "player" then return nil, "unreachable" end
+    return 3
+end } end
+ns.LiveRoute.Start({stops[1]}, entrance, function(result, reason) answer = {result, reason} end)
+pump()
+assert(answer and not answer[1] and answer[2]=="unreachable",
+    "an unreachable origin must not be added to a finite exit cost")
+ns.API=oldEstimate
+print("ok   unreachable initial leg is never added to exit cost")
+
+answer = nil
+ns.API = function() return { version = 2, minor = 18, Estimate = function(map, x, y, target, tx)
+    local from, to = map == "player" and "player" or ids[x], ids[tx]
+    if to == "E" then return nil, "unreachable" end
+    return costs[from][to]
+end } end
+ns.LiveRoute.Start(stops, entrance, function(result, reason) answer = {result, reason} end)
+pump()
+assert(answer and not answer[1] and answer[2]=="unreachable",
+    "an unreachable final leg must not be added or silently omitted")
+ns.API=oldEstimate
+print("ok   unreachable final legs are reported")
+
+answer = nil
+local planCalls = {}
+ns.API = function() return { version = 2, minor = 18,
+    Estimate = function(map, x, y, target, tx, ty)
+        local from, to = map == "player" and "player" or ids[x], ids[tx]
+        return costs[from][to]
+    end,
+    PlanRoute = function(owner, from, to, cb)
+        planCalls[#planCalls + 1] = { owner = owner, from = from, to = to }
+        local dest = ids[to.x]
+        C_Timer.After(0, function()
+            if dest == "B" then
+                cb({ seconds = 30, legs = {
+                    { mode = "flight", text = "Fly to B", seconds = 25,
+                      from = { map = 2, x = 0.1, y = 0.5 }, to = { map = 2, x = 0.2, y = 0.5 } },
+                    { mode = "walk", text = "Walk to the flight master", seconds = 5 } } })
+            elseif dest == "A" then
+                cb({ seconds = 12, legs = { { mode = "teleport", text = "Use Hearthstone", seconds = 12,
+                    from = { map = 2, x = 0.2, y = 0.5 }, to = { map = 1, x = 10, y = 50 } } } })
+            else
+                cb(nil, "unreachable")
+            end
+        end)
+        return function() end
+    end } end
+ns.LiveRoute.Start(stops, entrance, function(result, reason) answer = { result, reason } end)
+pump()
+assert(answer and answer[1], "route with travel legs was returned")
+assert(#planCalls == 3, "one PlanRoute call per hop")
+assert(planCalls[1].from == "player" and ids[planCalls[1].to.x] == "B", "first hop starts at the player")
+assert(ids[planCalls[2].from.x] == "B" and ids[planCalls[2].to.x] == "A", "second hop chains from the first stop")
+assert(ids[planCalls[3].from.x] == "A" and ids[planCalls[3].to.x] == "E", "third hop ends at the entrance")
+local travel = answer[1].travel
+assert(travel and travel[1] and travel[1][1].mode == "flight" and travel[1][1].text == "Fly to B"
+    and travel[1][2].text == "Walk to the flight master", "first hop legs collected in order")
+assert(travel[2] and travel[2][1].mode == "teleport" and travel[2][1].seconds == 12, "second hop legs collected")
+assert(travel[1][1].from and travel[1][1].from.z == 2 and travel[1][1].from.x == 10
+    and travel[1][1].to and travel[1][1].to.z == 2 and travel[1][1].to.y == 50,
+    "leg endpoints are retained in normalised point form")
+assert(travel[2][1].to and travel[2][1].to.z == 1 and travel[2][1].to.x == 10,
+    "teleport destination endpoint retained")
+assert(travel[3] == nil, "a failed hop leaves no travel lines but the route still returns")
+ns.API = oldEstimate
+print("ok   travel legs are collected sequentially per hop")
+
+answer = nil
+local exactStops = { { z = 1, x = 10, y = 10, npc = "A" }, { z = 1, x = 20, y = 10, npc = "B" },
+    { z = 1, x = 30, y = 10, npc = "E" }, { z = 1, x = 40, y = 10, npc = "D" } }
+ids[0.4] = "D"
+local exactPlayer = { A = 1, B = 40, E = 32, D = 30 }
+local exactDist = { A = { B = 16, E = 29, D = 49 }, B = { A = 40, E = 50, D = 53 },
+    E = { A = 30, B = 54, D = 12 }, D = { A = 52, B = 31, E = 26 } }
+ns.API = function() return { version = 2, minor = 18, Estimate = function(map, x, y, target, tx, ty)
+    local from, to = map == "player" and "player" or ids[x], ids[tx]
+    if from == "player" then return exactPlayer[to] end
+    return exactDist[from][to]
+end } end
+ns.LiveRoute.Start(exactStops, nil, function(result, reason) answer = { result, reason } end)
+pump()
+assert(answer and answer[1], "exact route returned")
+assert(answer[1].stops[1] == exactStops[1] and answer[1].stops[2] == exactStops[3]
+    and answer[1].stops[3] == exactStops[4] and answer[1].stops[4] == exactStops[2],
+    "exact optimum starts at the closest stop")
+assert(answer[1].seconds == 73, "exact optimum beats greedy nearest-neighbour (79)")
+ns.API = oldEstimate
+print("ok   exact ordering beats greedy nearest-neighbour")
+
+answer = nil
+local loadingCalls = 0
+ns.API = function() return { version = 2, minor = 18, Estimate = function(map, x, y, target, tx, ty)
+    loadingCalls = loadingCalls + 1
+    if loadingCalls <= 3 then return nil, "loading" end
+    local from, to = map == "player" and "player" or ids[x], ids[tx]
+    return costs[from][to]
+end } end
+ns.LiveRoute.Start(stops, entrance, function(result, reason) answer = { result, reason } end)
+pump()
+assert(answer and answer[1] and answer[1].seconds == 4, "loading estimates are retried until SPF answers")
+assert(loadingCalls >= 4, "the refused estimates were actually retried")
+ns.API = oldEstimate
+print("ok   loading estimates are retried instead of aborting pricing")
+
+answer = nil
+local progressEvents = {}
+ns.LiveRoute.Start(stops, entrance, function(result, reason) answer = { result, reason } end,
+    function(mode, doneCount, totalCount)
+        progressEvents[#progressEvents + 1] = { mode, doneCount, totalCount }
+    end)
+pump()
+assert(answer and answer[1], "progress route returned")
+local estimateEvents = 0
+for _, e in ipairs(progressEvents) do
+    if e[1] == "estimate" then estimateEvents = estimateEvents + 1 end
+end
+assert(estimateEvents == 6, "one progress event per estimate job")
+local lastEvent = progressEvents[#progressEvents]
+assert(lastEvent and lastEvent[1] == "estimate" and lastEvent[2] == 6 and lastEvent[3] == 6,
+    "final progress reports completion")
+print("ok   pricing progress is reported per job")

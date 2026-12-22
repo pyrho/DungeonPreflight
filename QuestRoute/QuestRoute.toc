@@ -1,13 +1,20 @@
 ## Interface: 16001
 ## Title: Quest Route
-## Notes: Plans the fastest order to take and hand in a dungeon's quests, then guides it with Shortest Path Forever.
+## Notes: DungeonJournal quest routing companion — route any journal dungeon's quests with Shortest Path Forever.
 ## Author: Dinesh
-## Version: 0.5.2
+## Version: 0.8.34-dev
 ## SavedVariables: QuestRouteDB
-## OptionalDeps: ShortestPathForever
+## Dependencies: ForeverDungeonJournal
+## OptionalDeps: ShortestPathForever, QuestieDB, EllesmereUI
 ## X-Category: Quests
 
 Core.lua
-UI.lua
 Planner.lua
-Data.lua
+LiveRoute.lua
+AutoReplan.lua
+JournalData.lua
+CharacterState.lua
+ChainPlanner.lua
+HearthHint.lua
+SunkenTemple.lua
+SunkenUI.lua

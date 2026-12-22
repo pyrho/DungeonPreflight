@@ -1,0 +1,717 @@
+-- Panel contract: backdrop window, buttons, DungeonJournal header button,
+-- route/completed rendering and the single continent map, against a fake
+-- frame API plus EllesmereUI Skinning and C_Map stubs.
+local ns = { SunkenTemple = {} }
+local calls = {}
+for _, name in ipairs({ "Begin", "Send", "Cancel", "ReplanAndGo" }) do
+    ns.SunkenTemple[name] = function(...) calls[#calls + 1] = { name, ... } end
+end
+ns.SunkenTemple.currentDungeon = "Sunken Temple"
+ns.SunkenTemple.DungeonName = function() return ns.SunkenTemple.currentDungeon end
+ns.SunkenTemple.DungeonList = function() return { "Blackrock Depths", "Deadmines", "Sunken Temple" } end
+ns.SunkenTemple.SetDungeon = function(name)
+    calls[#calls + 1] = { "SetDungeon", name }
+    ns.SunkenTemple.currentDungeon = name
+    ns.SunkenTemple.lastPlan, ns.SunkenTemple.lastActions, ns.SunkenTemple.lastForecast = nil, nil, nil
+    return true
+end
+ns.Clear = function() calls[#calls + 1] = { "Clear" } end
+ns.ZoneName = function(z)
+    return ({ [1444] = "Stormwind City", [1425] = "The Hinterlands" })[z] or ("Zone " .. tostring(z))
+end
+ns.fmtTime = function(s)
+    local m = math.floor(s / 60)
+    return string.format("%dm%02ds", m, math.floor(s - m * 60 + 0.5))
+end
+ns.ZoneName = function(z)
+    return ({ [1444] = "Stormwind City", [1425] = "The Hinterlands", [1446] = "Tanaris" })[z]
+        or ("Zone " .. tostring(z))
+end
+
+-- EllesmereUI Skinning API stub: records every primitive call so the test
+-- proves the panel registers and paints through S, in the live accent.
+local skinCalls, fontCalls = {}, {}
+local S = {
+    apiVersion = 4,
+    Shell = function() skinCalls[#skinCalls + 1] = "Shell" end,
+    Panel = function() skinCalls[#skinCalls + 1] = "Panel" end,
+    Button = function() skinCalls[#skinCalls + 1] = "Button" end,
+    CloseButton = function() skinCalls[#skinCalls + 1] = "CloseButton" end,
+    Font = function(fs, r, g, b)
+        skinCalls[#skinCalls + 1] = "Font"
+        fontCalls[#fontCalls + 1] = { fs = fs, r = r, g = g, b = b }
+    end,
+    GetAccentColor = function() return 0.22, 0.85, 0.97 end,
+    GetPanelColor = function() return 0.09, 0.09, 0.11, 0.92 end,
+    GetFont = function() return "Interface\\AddOns\\EllesmereUI\\Media\\font.ttf", "" end,
+    OnLooksChanged = function() skinCalls[#skinCalls + 1] = "OnLooksChanged" end,
+    IsEnabled = function() return true end,
+}
+EllesmereUI = {
+    RegisterSkin = function(name, fn)
+        skinCalls[#skinCalls + 1] = "RegisterSkin:" .. name
+        fn(S)
+    end,
+    GetAccentColor = S.GetAccentColor,
+}
+
+-- C_Map stub: two continents under one world, zone rects on the continent,
+-- and one art layer of 8 tiles for the continent map.
+Enum = { UIMapType = { World = 0, Continent = 1, Zone = 2, Dungeon = 3 } }
+local mapInfos = {
+    [1444] = { mapID = 1444, name = "Stormwind City", mapType = 2, parentMapID = 1450 },
+    [1425] = { mapID = 1425, name = "The Hinterlands", mapType = 2, parentMapID = 1450 },
+    [1446] = { mapID = 1446, name = "Tanaris", mapType = 2, parentMapID = 1452 },
+    [1450] = { mapID = 1450, name = "Eastern Kingdoms", mapType = 1, parentMapID = 1451 },
+    [1452] = { mapID = 1452, name = "Kalimdor", mapType = 1, parentMapID = 1451 },
+    [1451] = { mapID = 1451, name = "Azeroth", mapType = 0, parentMapID = 0 },
+}
+local mapRects = { -- rects on the zone's own continent
+    [1444] = { 0.08, 0.24, 0.28, 0.50 },
+    [1425] = { 0.52, 0.70, 0.04, 0.24 },
+    [1446] = { 0.45, 0.60, 0.30, 0.45 },
+}
+local worldRects = { -- direct rects on the world map; 1446 deliberately absent
+    [1444] = { 0.30, 0.34, 0.40, 0.48 }, -- on Azeroth
+    [1425] = { 0.42, 0.47, 0.30, 0.38 },
+    [1450] = { 0.28, 0.50, 0.25, 0.55 }, -- Eastern Kingdoms on Azeroth
+    [1452] = { 0.08, 0.20, 0.50, 0.72 }, -- Kalimdor on Azeroth
+}
+C_Map = {
+    GetMapInfo = function(id) return mapInfos[id] end,
+    GetMapRectOnMap = function(id, top)
+        local r
+        if top == 1451 then r = worldRects[id]
+        elseif top == 1450 or top == 1452 then r = mapRects[id]
+        else r = mapRects[id] or worldRects[id] end
+        if r then return r[1], r[2], r[3], r[4] end
+        return nil
+    end,
+    GetMapArtLayers = function()
+        return { { layerWidth = 1000, layerHeight = 500, tileWidth = 250, tileHeight = 250 } }
+    end,
+    GetMapArtLayerTextures = function() return { 11, 12, 13, 14, 15, 16, 17, 18 } end,
+}
+QuestRouteDB = {}
+UIParent = {}
+UISpecialFrames = {}
+
+local frames, fontStrings, textureCount, setTextureCount, maskCount = {}, {}, 0, 0, 0
+local atlasSets, stringSetCount, hearthSets, markerSets = 0, 0, 0, 0
+local cursorX, cursorY = 100, 100
+local fakeTime = 100
+local facingStub = nil
+local ctrlDown = false
+IsControlKeyDown = function() return ctrlDown end
+GetPlayerFacing = function() return facingStub end
+issecretvalue = function(v) return v == 999 end
+GetCursorPosition = function() return cursorX, cursorY end
+GetTime = function() return fakeTime end
+C_Texture = { GetAtlasInfo = function(name)
+    if type(name) == "string" then return { width = 16, height = 16 } end
+end }
+ForeverCore = { Art = { Marker = function(n)
+    if type(n) == "number" and n >= 1 and n <= 25 then
+        return "Interface\\AddOns\\ForeverCore\\Marker"
+    end
+end } }
+local function newObject(kind, template)
+    local f = { kind = kind, template = template, scripts = {}, children = {}, shown = false }
+    f.SetSize = function(_, w, h) f._w, f._h = w, h end
+    f.SetWidth = function() end
+    f.SetHeight = function() end
+    f.SetPoint = function(_, ...) f._point = { ... } end
+    f.GetPoint = function() return "CENTER", nil, nil, 3, 44 end
+    f.SetFrameStrata = function() end
+    f.EnableMouse = function() end
+    f.SetMovable = function() end
+    f.RegisterForDrag = function() end
+    f.SetScript = function(_, name, fn)
+        if f.kind == "Frame" and (name == "OnDoubleClick" or name == "OnEscapePressed") then
+            error("script type not supported by this object")
+        end
+        f.scripts[name] = fn
+    end
+    f.RegisterEvent = function() end
+    f.StartMoving = function() end
+    f.StopMovingOrSizing = function() end
+    f.SetJustifyH = function() end
+    f.SetNonSpaceWrap = function() end
+    f.SetTextColor = function(_, r, g, b, a) f._color = { r, g, b, a } end
+    f.SetVertexColor = function(_, r, g, b, a) f._vcolor = { r, g, b, a } end
+    f.SetRotation = function(_, rad) f._rot = rad end
+    f.SetAllPoints = function() end
+    f.SetColorTexture = function(_, r, g, b, a)
+        textureCount = textureCount + 1
+        assert(type(r) == "number" and type(g) == "number" and type(b) == "number")
+    end
+    f.SetTexCoord = function() end
+    f.SetTexture = function(_, fileID)
+        assert(type(fileID) == "number" or type(fileID) == "string")
+        f._texturePath = fileID
+        if type(fileID) == "string" then
+            stringSetCount = stringSetCount + 1
+            if fileID:find("INV_Misc_Rune", 1, true) then hearthSets = hearthSets + 1 end
+            if fileID:find("Marker", 1, true) then markerSets = markerSets + 1 end
+        else
+            setTextureCount = setTextureCount + 1
+        end
+        return true
+    end
+    f.SetAtlas = function(_, name)
+        assert(type(name) == "string")
+        atlasSets = atlasSets + 1
+        f._atlas = name
+    end
+    f.SetMask = function(_, path)
+        assert(type(path) == "string")
+        maskCount = maskCount + 1
+        f._mask = path
+    end
+    f.CreateMaskTexture = function(self)
+        local m = newObject("MaskTexture")
+        if self.children then self.children[#self.children + 1] = m end
+        return m
+    end
+    f.AddMaskTexture = function() maskCount = maskCount + 1 end
+    f.SetScrollChild = function() end
+    f.SetVerticalScroll = function() end
+    f.GetVerticalScroll = function() return 0 end
+    f.GetNumChildren = function() return #f.children end
+    f.GetChild = function(_, i) return f.children[i] end
+    f.Show = function() f.shown = true end
+    f.Hide = function() f.shown = false end
+    f.IsShown = function() return f.shown end
+    f.SetText = function(_, text)
+        f.text = text
+        if kind == "FontString" then
+            local seen = false
+            for _, fs in ipairs(fontStrings) do if fs == f then seen = true break end end
+            if not seen then fontStrings[#fontStrings + 1] = f end
+        end
+    end
+    f.GetText = function() return f.text end
+    if template == "BackdropTemplate" then
+        f.SetBackdrop = function(_, t) f._bdEdge = t and t.edgeSize or nil end
+        f.SetBackdropColor = function(_, r, g, b, a)
+            assert(type(r) == "number" and type(g) == "number" and type(b) == "number")
+            f._bdColor = { r, g, b, a }
+        end
+        f.SetBackdropBorderColor = function(_, r, g, b, a)
+            assert(type(r) == "number" and type(g) == "number" and type(b) == "number")
+            f._bdBorder = { r, g, b, a }
+        end
+    end
+    f.CreateFontString = function(self)
+        local fs = newObject("FontString")
+        self.children[#self.children + 1] = fs
+        fontStrings[#fontStrings + 1] = fs
+        return fs
+    end
+    f.CreateTexture = function(self)
+        local tex = newObject("Texture")
+        tex._owner = self
+        self.children[#self.children + 1] = tex
+        return tex
+    end
+    return f
+end
+CreateFrame = function(kind, name, parent, template)
+    local f = newObject(kind, template)
+    f.name = name
+    f.parent = parent
+    if type(parent) == "table" and parent.children then
+        parent.children[#parent.children + 1] = f
+    end
+    frames[#frames + 1] = f
+    return f
+end
+
+local function panelFrame()
+    for _, f in ipairs(frames) do
+        if f.name == "QuestRouteSunkenFrame" then return f end
+    end
+end
+
+local function buttonLabel(f)
+    return f.qrText or f.text
+end
+local function buttonsByText()
+    local out = {}
+    for _, f in ipairs(frames) do
+        local label = f.kind == "Button" and buttonLabel(f) or nil
+        if label then out[label] = f end
+    end
+    return out
+end
+local function findButton(substr, excludeText)
+    for _, f in ipairs(frames) do
+        local label = f.kind == "Button" and buttonLabel(f) or nil
+        if label and label:find(substr, 1, true) and label ~= excludeText then
+            return f
+        end
+    end
+end
+local function allFontText()
+    local parts = {}
+    for _, fs in ipairs(fontStrings) do
+        if type(fs.text) == "string" and fs.text ~= "" then parts[#parts + 1] = fs.text end
+    end
+    return table.concat(parts, "\n")
+end
+
+Minimap = newObject("Frame")
+Minimap.GetWidth = function() return 160 end
+Minimap.GetCenter = function() return 400, 400 end
+Minimap.GetFrameLevel = function() return 5 end
+assert(loadfile("QuestRoute/HearthHint.lua"))("QuestRoute", ns)
+assert(loadfile("QuestRoute/SunkenUI.lua"))("QuestRoute", ns)
+ns.SunkenTemple.Open()
+assert(panelFrame() and panelFrame().shown and panelFrame().template == "BackdropTemplate", "window must open with backdrop mixin")
+assert(UISpecialFrames[1] == "QuestRouteSunkenFrame", "escape close registration")
+
+local buttons = buttonsByText()
+assert(buttons["Plan pickups"] and buttons["Go pickups"] and buttons["Go hand-ins"]
+    and buttons["Cancel journey"] and buttons.Close, "action buttons exist")
+assert(not buttons["Dungeon: Sunken Temple"], "panel has no dungeon picker button")
+buttons["Plan pickups"].scripts.OnClick()
+assert(calls[#calls][1] == "Begin" and calls[#calls][2] == "before", "Plan pickups action")
+buttons["Go pickups"].scripts.OnClick()
+assert(calls[#calls][1] == "ReplanAndGo", "Go pickups action")
+buttons["Go hand-ins"].scripts.OnClick()
+assert(calls[#calls][1] == "Begin" and calls[#calls][2] == "after" and calls[#calls][3] == true, "Go hand-ins action")
+buttons["Cancel journey"].scripts.OnClick()
+assert(calls[#calls][1] == "Clear", "Cancel journey clears the journey")
+print("ok   panel window and buttons (no picker)")
+
+local function skinCallCount(name)
+    local n = 0
+    for _, c in ipairs(skinCalls) do if c == name then n = n + 1 end end
+    return n
+end
+assert(skinCallCount("RegisterSkin:QuestRoute") == 1, "panel registers with the EUI skinning API")
+assert(skinCallCount("Shell") == 0, "main frame uses the explicit 90% backdrop, not the themed Shell")
+assert(skinCallCount("Button") >= 5, "buttons are skinned through EUI, not Blizzard templates")
+assert(skinCallCount("CloseButton") == 0, "close button draws its own X; skin glyph unused")
+assert(skinCallCount("OnLooksChanged") == 1, "live accent changes are hooked")
+print("ok   EllesmereUI skinning API registration and primitives")
+
+-- Solid 90% background, thin 1px border, padded header.
+local pf = panelFrame()
+assert(pf._w == 960, "panel widened to maximise the map")
+assert(pf._bdColor and pf._bdColor[4] == 0.90, "panel background is solid 90% opacity")
+assert(pf._bdEdge == 1, "panel border is 1px")
+assert(pf.scripts.OnHide ~= nil, "open state syncs via OnHide (OnEscapePressed unsupported on Frames)")
+assert(pf.scripts.OnEscapePressed == nil, "no unsupported OnEscapePressed handler on the panel Frame")
+local hairlineFound = false
+for _, child in ipairs(pf.children) do
+    if child._w == 936 and child._h == 1 then hairlineFound = true end
+end
+assert(hairlineFound, "accent hairline below the header")
+assert(pf._bdBorder and pf._bdBorder[1] == 0 and pf._bdBorder[2] == 0 and pf._bdBorder[3] == 0,
+    "panel border is black")
+for _, fs in ipairs(fontStrings) do
+    assert(fs.text ~= "x", "close button carries no competing x label")
+end
+local titlePadded = false
+for _, fs in ipairs(fontStrings) do
+    if type(fs.text) == "string" and fs.text:find("QuestRoute -", 1, true) == 1
+        and fs._point and fs._point[5] == -18 then
+        titlePadded = true
+    end
+end
+assert(titlePadded, "title sits 14px below the top border")
+print("ok   solid 90% background, 1px border and header padding")
+
+-- Drag position persists to the saved ui slot.
+assert(panelFrame().scripts.OnDragStop, "drag stop handler exists")
+panelFrame().scripts.OnDragStop(panelFrame())
+assert(QuestRouteDB.ui and QuestRouteDB.ui.x == 3 and QuestRouteDB.ui.y == 44, "drag position saved")
+print("ok   drag position is saved")
+
+-- DungeonJournal header button: injected into the journal's header panel
+-- on PLAYER_LOGIN, selects the journal's current dungeon, opens the panel.
+local djHeader = CreateFrame("Frame", nil, panelFrame())
+local djRouteBtn = CreateFrame("Button", nil, djHeader, "UIPanelButtonTemplate")
+djRouteBtn.qrText = "ROUTE"
+local djTitle = djHeader:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+djTitle:SetText("|cffffd000Deadmines|r")
+ForeverDungeonJournalFrame = {
+    headerPanel = djHeader,
+    dungeonRouteButton = djRouteBtn,
+    dungeonTitle = djTitle,
+}
+local ownFontsCalls = 0
+ForeverDungeonJournal_NS = {
+    GetSelectedDungeon = function() return "Deadmines" end,
+    OwnFonts = function() ownFontsCalls = ownFontsCalls + 1 end,
+}
+local djEvents
+for _, f in ipairs(frames) do
+    if f.scripts and f.scripts.OnEvent then djEvents = f break end
+end
+assert(djEvents, "QuestRoute registers a DungeonJournal injection event frame")
+djEvents.scripts.OnEvent(djEvents, "PLAYER_LOGIN")
+local djBtn = findButton("QuestRoute")
+assert(djBtn, "QuestRoute button injected into DungeonJournal header")
+assert(djBtn.parent == djHeader, "button parented to the journal header panel")
+assert(ownFontsCalls >= 1, "journal OwnFonts applied to the injected button")
+djBtn.scripts.OnClick()
+assert(calls[#calls][1] == "SetDungeon" and calls[#calls][2] == "Deadmines",
+    "button selects the journal's current dungeon")
+assert(ns.SunkenTemple.currentDungeon == "Deadmines", "panel dungeon follows the journal")
+assert(panelFrame().shown, "button opens the QuestRoute panel")
+djEvents.scripts.OnEvent(djEvents, "PLAYER_LOGIN")
+local djCount = 0
+for _, f in ipairs(frames) do
+    if f.kind == "Button" and buttonLabel(f) == "QuestRoute" then djCount = djCount + 1 end
+end
+assert(djCount == 1, "header injection is idempotent")
+ForeverDungeonJournal_NS.GetSelectedDungeon = nil
+ns.SunkenTemple.currentDungeon = "Sunken Temple"
+djBtn.scripts.OnClick()
+assert(calls[#calls][1] == "SetDungeon" and calls[#calls][2] == "Deadmines",
+    "title text fallback selects the dungeon when the getter is absent")
+print("ok   DungeonJournal header button injects, selects and opens")
+local mmb = ns.SunkenUI.MinimapButton()
+assert(mmb, "minimap button created")
+mmb.scripts.OnClick(mmb)
+assert(not panelFrame().shown, "minimap click closes the open panel")
+mmb.scripts.OnClick(mmb)
+assert(panelFrame().shown, "minimap click reopens the panel")
+cursorX, cursorY = 500, 400
+mmb.scripts.OnDragStart(mmb)
+mmb.scripts.OnUpdate(mmb)
+mmb.scripts.OnDragStop(mmb)
+assert(math.abs((_G.QuestRouteDB or {}).minimapAngle or 99) < 0.001, "minimap drag persists the angle")
+print("ok   minimap button toggles the panel and drags with persisted angle")
+
+-- Render a priced plan: SPF order wins over planner order, and every
+-- section (future, in-progress, inside, item steps, completed, warnings)
+-- plus the per-zone map is populated.
+local eggStop = { z = 1425, x = 57.6, y = 86.8, npc = "Ancient Egg",
+    actions = { "objective: The Ancient Egg" }, questIDs = { 3447 } }
+local graysonStop = { z = 1444, x = 48.4, y = 50.2, npc = "Lord Grayson Shadowbreaker",
+    actions = { "take Chillwind Point" }, questIDs = { 9001 } }
+ns.SunkenTemple.lastActions = {
+    dungeonName = "Sunken Temple",
+    stops = { graysonStop, eggStop },
+    completed = { { id = 1, name = "Muigin and Larion" }, { id = 2, name = "A Finished Task" } },
+    inProgress = {
+        { id = 3, name = "Jammal'an the Prophet", code = "objective_unknown", routable = false },
+        { id = 3447, name = "The Ancient Egg", code = "objective_outside", routable = true },
+    },
+    inside = { { id = 4, name = "The Essence of Eraniku", kind = "take" } },
+    itemSteps = { { id = 9101, name = "Token Step", item = { id = 555, name = "Quest token" },
+        forQuest = 9102, inside = true } },
+    snapshotWarnings = { "quest 3447: turn-in text differs from inside pin" },
+    counts = { completed = 2, unavailable = 16, blocked = 12, inProgress = 4, stops = 2, quests = 25 },
+    notes = {},
+}
+ns.SunkenTemple.lastForecast = { steps = {
+    { id = 5, name = "To The Hinterlands", kind = "take", future = true,
+        location = { kind = "outside", z = 1444, x = 69.5, y = 40.4, npc = "Brohann Caskbelly" } },
+    { id = 3447, name = "The Ancient Egg", kind = "objective", future = false,
+        location = { kind = "outside", z = 1425, x = 57.6, y = 86.8, npc = "Ancient Egg" } },
+    { id = 6, name = "The Stone Circle", kind = "take", future = true,
+        location = { kind = "outside", z = 1446, x = 52.6, y = 45.8, npc = "Marvon Rivetseeker" } },
+} }
+ns.SunkenTemple.lastPlan = { seconds = 1622, origin = { z = 1444, x = 45.144, y = 25.366 },
+    stops = { eggStop, graysonStop },
+    travel = {
+        [1] = { { mode = "flight", text = "Fly to Stormwind City", seconds = 125,
+                  from = { z = 1425, x = 50, y = 50 }, to = { z = 1444, x = 20, y = 40 } } },
+        [2] = { { mode = "walk", text = "Walk to the Ancient Egg", seconds = 65 },
+                { mode = "boat", text = "Boat to Menethil Harbor", seconds = 180,
+                  from = { z = 1425, x = 55, y = 55 }, to = { z = 1444, x = 15, y = 45 } },
+                { mode = "teleport", text = "Use Hearthstone", seconds = 5,
+                  from = { z = 1425, x = 50, y = 50 }, to = { z = 1444, x = 20, y = 40 } } },
+    } }
+facingStub = math.pi / 2   -- facing west: arrow rotates counter-clockwise from north
+-- Hearthstone hint shown above the step list (no BindInfo/API here: the
+-- module falls back to the stored hint and prints no cooldown).
+ns.SunkenTemple.lastHearth = { action = "bind", zone = 1444, zoneName = "Stormwind City",
+    stopIndex = 2, npc = "Brohann Caskbelly", when = "stop", dungeon = "Sunken Temple",
+    sameZoneHands = 1, saving = 600, priced = true, stopCount = 2 }
+fontStrings = {}
+local texBefore, tilesBefore, masksBefore = textureCount, setTextureCount, maskCount
+local atlasBefore, stringBefore, hearthBefore = atlasSets, stringSetCount, hearthSets
+local markerBefore, framesBefore = markerSets, #frames
+ns.SunkenUI.Refresh()
+local text = allFontText()
+assert(text:find("NEXT (SPF ORDER)", 1, true), "next heading rendered")
+assert(text:find("HEARTHSTONE", 1, true), "hearthstone heading rendered")
+assert(text:find("Set your hearthstone in Stormwind City at stop 2 (Brohann Caskbelly)", 1, true),
+    "hearthstone hint says where and when")
+assert(text:find("about 10m00s saved", 1, true), "hearthstone hint quotes the saving")
+assert(text:find("HEARTHSTONE", 1, true) and text:find("NEXT (SPF ORDER)", 1, true)
+    and text:find("HEARTHSTONE", 1, true) < text:find("DONE", 1, true), "hint sits above the step list")
+local eggPos = text:find("Ancient Egg", 1, true)
+local graysonPos = text:find("Lord Grayson Shadowbreaker", 1, true)
+assert(eggPos and graysonPos and eggPos < graysonPos, "route list follows SPF order, not planner order")
+local function hasExactFontText(wanted)
+    for _, fs in ipairs(fontStrings) do
+        if fs.text == wanted then return true end
+    end
+    return false
+end
+assert(hasExactFontText("1") and hasExactFontText("2"), "next steps carry numbered circle labels")
+assert(not hasExactFontText("3"), "future numbering lives in marker art, not font labels")
+assert(not hasExactFontText("OK"), "done steps are muted bullet lines without disc labels")
+-- Text colours are written on the FontString, no inline |cff codes (which a
+-- tinting skin multiplies down to grey).
+local function exactFont(textWanted)
+    for _, fs in ipairs(fontStrings) do
+        if fs.text == textWanted then return fs end
+    end
+end
+local function colorIs(fs, r, g, b)
+    return fs and fs._color and math.abs(fs._color[1] - r) < 0.01
+        and math.abs(fs._color[2] - g) < 0.01 and math.abs(fs._color[3] - b) < 0.01
+        and fs._color[4] == 1
+end
+assert(colorIs(exactFont("NEXT (SPF ORDER)"), 0.22, 0.85, 0.97),
+    "section headings use the live EUI accent")
+assert(colorIs(exactFont("1"), 1, 1, 1) and colorIs(exactFont("2"), 1, 1, 1),
+    "map stop badge numbers are pure white")
+local nextTitleFs, nextLegFs, nextActionFs
+for _, fs in ipairs(fontStrings) do
+    if type(fs.text) == "string" then
+        if fs.text:find("Lord Grayson Shadowbreaker", 1, true) then nextTitleFs = fs end
+        if fs.text:find("Fly to Stormwind City", 1, true) then nextLegFs = fs end
+        if fs.text == "Take Chillwind Point" then nextActionFs = fs end
+    end
+end
+assert(nextTitleFs and not nextTitleFs.text:find("|cff", 1, true) and colorIs(nextTitleFs, 1, 1, 1),
+    "NEXT card title is white")
+assert(nextLegFs and not nextLegFs.text:find("|cff", 1, true) and colorIs(nextLegFs, 1, 1, 1),
+    "NEXT card travel legs are white")
+assert(nextActionFs and not nextActionFs.text:find("|cff", 1, true) and colorIs(nextActionFs, 1, 1, 1),
+    "NEXT card action lines are white")
+assert(text:find("Take Chillwind Point", 1, true), "stop actions rendered")
+assert(text:find("FUTURE (LOCKED)", 1, true) and text:find("To The Hinterlands", 1, true), "locked future steps rendered")
+assert(text:find("Jammal'an the Prophet - objective location unknown", 1, true), "unroutable in-progress quest explained")
+assert(not text:find("The Ancient Egg - objective location unknown", 1, true), "routed in-progress quest not duplicated")
+assert(text:find("INSIDE SUNKEN TEMPLE", 1, true) and text:find("The Essence of Eraniku", 1, true), "inside quests rendered")
+assert(text:find("Acquire Quest token for quest 9102 (inside)", 1, true), "item steps rendered")
+assert(text:find("DONE", 1, true) and text:find("Muigin and Larion", 1, true)
+    and text:find("A Finished Task", 1, true), "completed quests rendered in the done timeline")
+assert(text:find("quest 3447: turn-in text differs from inside pin", 1, true), "warnings rendered")
+assert(text:find("27m02s", 1, true), "SPF estimate in the subtitle")
+assert(text:find("Azeroth - route overview", 1, true), "single world map titled")
+assert(not text:find("Off this map: Tanaris", 1, true), "Tanaris plots on the world map via its continent rect")
+assert(not text:find("Numbers = route stops", 1, true), "map legend removed")
+assert(not text:find("ROUTE ORDER", 1, true), "route order chips removed")
+assert(setTextureCount - tilesBefore == 8, "world art drawn as 8 layer tiles")
+local canvasSized, canvasBorderCleared = false, false
+for _, f in ipairs(frames) do
+    if f._w == 538 and f._h == 309 then
+        canvasSized = true
+        if not f._bdBorder then canvasBorderCleared = true end
+    end
+end
+assert(canvasSized, "map canvas sized to the world art aspect ratio (518x259 plot)")
+assert(canvasBorderCleared, "map canvas border removed")
+assert(textureCount - texBefore >= 15, "timeline discs, connectors and map pins drawn")
+-- 4 list glyphs (2 done bullets + 2 action discs) + 2 stop badges x 2 discs
+-- + 2 locked future markers x 2 discs
+assert(maskCount - masksBefore == 12, "list glyphs and map pins masked (delta " .. tostring(maskCount - masksBefore) .. ")")
+assert(markerSets - markerBefore == 0, "numbered marker badges replaced by card number tabs")
+local flyPos = text:find("Fly to Stormwind City (2m05s)", 1, true)
+assert(flyPos and eggPos < flyPos and flyPos < graysonPos, "travel legs render inside their destination card, under its title")
+local walkPos = text:find("Walk to the Ancient Egg (1m05s)", 1, true)
+assert(walkPos and graysonPos < walkPos, "second hop legs render inside the second card")
+assert(text:find("Use Hearthstone (0m05s)", 1, true), "teleport travel legs render with duration")
+assert(atlasSets - atlasBefore == 7, "flight, walk and ferry glyph icons in cards and on the map")
+assert(hearthSets - hearthBefore == 2, "hearthstone glyph in the card and icon on the map")
+-- Hovering a step highlights its journey part on the map.
+local function shownSegs(obj)
+    local n = 0
+    if obj.qrHighlight and obj.shown then n = n + 1 end
+    for _, c in ipairs(obj.children or {}) do n = n + shownSegs(c) end
+    return n
+end
+local zone
+for i = framesBefore + 1, #frames do
+    if frames[i].scripts.OnEnter and not zone then zone = frames[i] end
+end
+assert(zone, "step hover zones exist")
+assert(shownSegs(panelFrame()) == 0, "no journey highlight before hover")
+zone.scripts.OnEnter(zone)
+assert(shownSegs(panelFrame()) >= 1, "hover shows the journey highlight on the map")
+zone.scripts.OnLeave(zone)
+assert(shownSegs(panelFrame()) == 0, "leaving the step hides the journey highlight")
+-- While pricing runs, no steps are shown at all - only the loader.
+ns.SunkenTemple.lastHearth = nil
+ns.SunkenTemple.pricing = { mode = "estimate", done = 12, total = 25 }
+fontStrings = {}
+ns.SunkenUI.Refresh()
+local pricingText = allFontText()
+assert(pricingText:find("Pricing routes via SPF... 12/25", 1, true), "pricing loader shows phase and progress while computing")
+assert(pricingText:find("Planning route via Shortest Path Forever", 1, true), "pricing placeholder shown instead of steps")
+assert(not pricingText:find("Brohann Caskbelly", 1, true), "no interim steps shown while pricing")
+ns.SunkenTemple.pricing = nil
+local accentFontSeen = false
+for _, fc in ipairs(fontCalls) do
+    if fc.r == 0.22 and fc.g == 0.85 and fc.b == 0.97 then accentFontSeen = true end
+end
+assert(accentFontSeen, "title is set in the live EUI accent colour through S.Font")
+-- Solid map lines: the bowed bezier drawn as short rotated segments (not a
+-- dotted grid, not one straight chord); the player is the classic minimap
+-- arrow; stop badges and locked markers are round.
+local rotatedLines, arrowMarker, arrowRot, roundBadges = 0, false, nil, 0
+local hiRots, longSeg = {}, 0
+local function walkRegions(obj)
+    for _, c in ipairs(obj.children or {}) do
+        if c._rot and c._h and c._h <= 4 then
+            rotatedLines = rotatedLines + 1
+            if c._w and c._w > 18 then longSeg = longSeg + 1 end
+            if c.qrHighlight then hiRots[#hiRots + 1] = c._rot end
+        end
+        if c._texturePath == "Interface\\Minimap\\MinimapArrow" then
+            arrowMarker = true
+            arrowRot = c._rot
+        end
+        if c.kind == "Texture" and c._w == 17 and c._h == 17 then roundBadges = roundBadges + 1 end
+        walkRegions(c)
+    end
+end
+walkRegions(panelFrame())
+assert(rotatedLines >= 8, "map route lines are solid rotated curve segments, not dots")
+assert(longSeg == 0, "curve segments are short pieces, not one straight chord")
+local minRot, maxRot = math.huge, -math.huge
+for _, rot in ipairs(hiRots) do
+    if rot < minRot then minRot = rot end
+    if rot > maxRot then maxRot = rot end
+end
+assert(#hiRots >= 2 and maxRot - minRot > 0.02, "hover highlight follows the bowed bezier (rotations vary)")
+assert(arrowMarker, "player marker is the classic minimap arrow")
+assert(type(arrowRot) == "number" and math.abs(arrowRot - math.pi / 2) < 1e-9,
+    "player arrow points along GetPlayerFacing (counter-clockwise from north)")
+assert(roundBadges == 2, "each route stop is a round badge")
+-- Card ground sits on the scroll holder (BACKGROUND), never on the card
+-- Button: Button is a child frame, so its textures paint over the holder's
+-- OVERLAY fontstrings and grey out every card line whatever the text colour.
+local cardGrounds, cardBars = 0, 0
+for _, f in ipairs(frames) do
+    if f._qrBg then
+        assert(f._qrBg._owner ~= f, "card ground is on the holder, not over the text")
+        assert(f._qrBg._w == 338 and f._qrBg._h and f._qrBg._h > 1, "card ground sized to the finished card")
+        cardGrounds = cardGrounds + 1
+        if f._qrBar then
+            assert(f._qrBar._owner ~= f, "card accent bar is on the holder too")
+            cardBars = cardBars + 1
+        end
+    end
+end
+assert(cardGrounds >= 4, "card grounds drawn for stops and locked cards")
+assert(cardBars >= 2, "live stop cards carry the accent bar on the holder")
+-- Secret or missing facing never rotates (no arithmetic on a secret value).
+local function arrowRotsAfterRefresh()
+    local rots = 0
+    local function walk(o)
+        for _, c in ipairs(o.children or {}) do
+            if c._texturePath == "Interface\\Minimap\\MinimapArrow" and c._rot then rots = rots + 1 end
+            walk(c)
+        end
+    end
+    walk(panelFrame())
+    return rots
+end
+facingStub = 999   -- issecretvalue(999) is true in this fake
+local rotsBefore = arrowRotsAfterRefresh()
+ns.SunkenUI.Refresh()
+assert(arrowRotsAfterRefresh() == rotsBefore, "secret GetPlayerFacing rotates nothing")
+facingStub = nil
+ns.SunkenUI.Refresh()
+assert(arrowRotsAfterRefresh() == rotsBefore, "missing GetPlayerFacing rotates nothing")
+print("ok   route order, sections, completed quests and single continent map render from a priced plan")
+
+-- Map view: wheel zooms, left-drag pans (art follows cursor), double-click resets.
+local mapCanvasFrame
+for _, f in ipairs(frames) do
+    if f._w == 538 then mapCanvasFrame = f end
+end
+assert(mapCanvasFrame and mapCanvasFrame.scripts.OnMouseWheel, "map canvas handles wheel zoom")
+assert(mapCanvasFrame.scripts.OnMouseDown and mapCanvasFrame.scripts.OnMouseUp, "map canvas handles drag pan")
+local mv0 = ns.SunkenTemple.MapView()
+mapCanvasFrame.scripts.OnMouseWheel(mapCanvasFrame, 1)
+local mv1 = ns.SunkenTemple.MapView()
+assert(mv1 > mv0, "scroll wheel zooms the map in")
+mapCanvasFrame.scripts.OnMouseWheel(mapCanvasFrame, 1)
+local _z, panX0 = ns.SunkenTemple.MapView()
+cursorX, cursorY = 100, 100
+mapCanvasFrame.scripts.OnMouseDown(mapCanvasFrame, "LeftButton")
+cursorX = 150
+mapCanvasFrame.scripts.OnUpdate(mapCanvasFrame)
+mapCanvasFrame.scripts.OnMouseUp(mapCanvasFrame, "LeftButton")
+local _z2, panX1 = ns.SunkenTemple.MapView()
+assert(panX1 < panX0, "dragging right pans the map right")
+assert(mapCanvasFrame.scripts.OnDoubleClick == nil, "no OnDoubleClick handler on a plain Frame")
+-- Manual double-click: two rapid left presses reset the view.
+fakeTime = fakeTime + 1
+mapCanvasFrame.scripts.OnMouseDown(mapCanvasFrame, "LeftButton")
+mapCanvasFrame.scripts.OnMouseUp(mapCanvasFrame, "LeftButton")
+fakeTime = fakeTime + 0.2
+mapCanvasFrame.scripts.OnMouseDown(mapCanvasFrame, "LeftButton")
+local mvR = ns.SunkenTemple.MapView()
+assert(mvR == 1, "double-click (rapid pair) resets map zoom")
+mapCanvasFrame.scripts.OnMouseUp(mapCanvasFrame, "LeftButton")
+-- Cursor-anchored zoom: the map point under the cursor stays put. Canvas at
+-- screen (0..538, 1000..691); cursor at canvas (200, 150); art 1000x500 in
+-- the 518x259 plot at zoom 1 gives art 518x259 -> zoom 1.25 art 647.5x323.75.
+mapCanvasFrame.GetLeft = function() return 0 end
+mapCanvasFrame.GetTop = function() return 1000 end
+mapCanvasFrame.GetEffectiveScale = function() return 1 end
+cursorX, cursorY = 200, 850
+mapCanvasFrame.scripts.OnMouseWheel(mapCanvasFrame, 1)
+local zc, panXc, panYc = ns.SunkenTemple.MapView()
+assert(math.abs(zc - 1.25) < 1e-9, "cursor zoom still zooms in")
+assert(math.abs(panXc - 0.473359) < 1e-3 and math.abs(panYc - 0.497297) < 1e-3,
+    "wheel zoom keeps the point under the cursor fixed (pan " .. tostring(panXc) .. ", " .. tostring(panYc) .. ")")
+mapCanvasFrame.scripts.OnMouseWheel(mapCanvasFrame, -1)
+local zo = ns.SunkenTemple.MapView()
+assert(math.abs(zo - 1) < 1e-9, "wheel out returns to zoom 1")
+print("ok   map wheel zoom, drag pan and double-click reset (zoom anchored at cursor)")
+
+-- Minimized mode: map only + Maximize; Ctrl+wheel resizes the window.
+local miniBtn = buttonsByText()["-"]
+assert(miniBtn, "minimize button exists in full mode")
+miniBtn.scripts.OnClick()
+assert(ns.SunkenUI.Minimized(), "minimized state set")
+assert(panelFrame()._w == 554, "minimized frame wraps the map column (538 + 16)")
+assert(buttonsByText()["Close"].shown == false, "close button hidden while minimized")
+assert(buttonsByText()["Plan pickups"].shown == false, "action buttons hidden while minimized")
+assert(buttonsByText()["Maximize"].shown == true, "maximize button shown while minimized")
+local mvMini = ns.SunkenTemple.MapView()
+ctrlDown = true
+local widthBefore = panelFrame()._w
+mapCanvasFrame.scripts.OnMouseWheel(mapCanvasFrame, 1)
+assert(panelFrame()._w == widthBefore + 40, "Ctrl+wheel grows the minimized window by 40px")
+assert(ns.SunkenTemple.MapView() == mvMini, "Ctrl+wheel resizes instead of zooming the map")
+mapCanvasFrame.scripts.OnMouseWheel(mapCanvasFrame, -1)
+assert(panelFrame()._w == widthBefore, "Ctrl+wheel shrinks back")
+ctrlDown = false
+buttonsByText()["Maximize"].scripts.OnClick()
+assert(not ns.SunkenUI.Minimized(), "maximize leaves minimized mode")
+assert(panelFrame()._w == 960 and panelFrame()._h == 560, "full panel size restored")
+assert(buttonsByText()["Close"].shown == true and buttonsByText()["Maximize"].shown == false,
+    "full-mode chrome restored, maximize hidden")
+assert(buttonsByText()["Plan pickups"].shown == true, "action buttons restored")
+print("ok   minimized mode: map only, Maximize restores, Ctrl+wheel resizes")
+
+-- Empty state renders guidance instead of erroring, close/escape hide.
+ns.SunkenTemple.lastPlan, ns.SunkenTemple.lastActions, ns.SunkenTemple.lastForecast = nil, nil, nil
+fontStrings = {}
+ns.SunkenUI.Refresh()
+assert(allFontText():find("No plan yet.", 1, true), "empty state guidance rendered")
+buttonsByText()["Close"].scripts.OnClick()
+assert(not panelFrame().shown, "close button hides the panel")
+ns.SunkenTemple.Open()
+assert(panelFrame().shown, "reopen shows the panel")
+-- ESC closes via UISpecialFrames (client hides the frame, OnHide syncs state);
+-- plain Frames have no OnEscapePressed handler on this client.
+panelFrame():Hide()
+panelFrame().scripts.OnHide(panelFrame())
+assert(not panelFrame().shown, "escape hides the panel")
+print("ok   empty state, close and escape")

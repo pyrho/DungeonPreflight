@@ -1,0 +1,171 @@
+-- End-to-end journal companion: all fixture names, IDs and places are synthetic.
+local ns, messages, sent = {}, {}, nil
+DEFAULT_CHAT_FRAME = {AddMessage=function(_, s) messages[#messages+1]=s end}
+UnitLevel=function() return 50 end
+UnitFactionGroup=function() return 'Alliance' end
+UnitClass=function() return 'Test', 'HUNTER', 3 end
+GetTime=function() return 0 end
+C_AddOns={GetAddOnMetadata=function() return '3.0.14' end}
+C_Map={GetBestMapForUnit=function() return 101 end,
+ GetPlayerMapPosition=function() return {GetXY=function() return .1,.2 end} end,
+ GetMapInfo=function(id) return {name='Map '..id} end}
+local done, active = {}, {}
+C_QuestLog={IsQuestFlaggedCompleted=function(id) return done[id] or false end,
+ GetNumQuestLogEntries=function() return #active end,GetInfo=function(i) return active[i] end}
+local frame={RegisterEvent=function() end,SetScript=function() end}
+CreateFrame=function() return frame end
+SlashCmdList={}
+local queue={}
+C_Timer={After=function(_,fn) queue[#queue+1]=fn end}
+local function pump() while #queue>0 do table.remove(queue,1)() end end
+local requested={}
+ShortestPathForever={API={version=2,minor=18,
+ Estimate=function(from,x,y,to,tx,ty) assert(tx>=0 and tx<=1 and ty>=0 and ty<=1); requested[#requested+1]={from,to,tx,ty};return 20 end,
+ NavigateRoute=function(owner,stops) sent={owner=owner,stops=stops};return true end,Cancel=function() return true end}}
+_G.ForeverDungeonJournal_NS={DB={['Sunken Temple']={entrance={mapID=103,x=.4,y=.5,label='Entrance'},quests={
+ {id=1001,name='Destination',faction='Alliance',requires=40,pickup='Giver, Zone',turnin='Giver, Zone'},
+}}},QUEST_PREREQ_CHAINS={[1001]={{id=1000,name='First'}}},
+ QUEST_PREREQ_DETAILS={[1000]={name='First',requires=40,pickup='Starter, Zone',turnin='Starter, Zone'}},
+ QUEST_START_MAPS={[1000]={mapID=102,x=.3,y=.4,label='Starter',targetName='Starter'},[1001]={mapID=104,x=.6,y=.7,label='Giver',targetName='Giver'}},MAP_QUEST_PINS={}}
+local toc=assert(io.open('QuestRoute/QuestRoute.toc','r'))
+for line in toc:lines() do
+    line=line:match('^%s*(.-)%s*$')
+    if line~='' and line:sub(1,1)~='#' then assert(loadfile('QuestRoute/'..line))('QuestRoute',ns) end
+end
+toc:close()
+SlashCmdList.QUESTROUTE('st'); pump()
+assert(ns.SunkenTemple.lastPlan, 'journal-backed preview must produce a plan')
+local first=ns.SunkenTemple.lastPlan.stops[1]
+assert(first and first.npc=='Starter' and first.questIDs[1]==1000, 'route must use journal chain root rather than legacy candidates')
+assert(#ns.SunkenTemple.lastPlan.stops==1, 'do not append the entrance before prerequisites are completed')
+SlashCmdList.QUESTROUTE('go')
+assert(sent and sent.owner=='QuestRoute' and #sent.stops==1 and sent.stops[1].map==102, 'send journal action to SPF')
+print('ok   live DJ chain frontier is sent to SPF from the player')
+
+done[1000] = true
+active = {}
+sent=nil
+SlashCmdList.QUESTROUTE('st'); pump()
+assert(ns.SunkenTemple.lastPlan and ns.SunkenTemple.lastPlan.stops[1].questIDs[1] == 1001,
+ 'after a turn-in, the next quest in the chain becomes the pickup')
+active = {{questID=1001,isHeader=false,isComplete=true}}
+SlashCmdList.QUESTROUTE('go')
+assert(sent == nil, 'changing quest state must invalidate a preview')
+print('ok   replanning advances chain; a changed quest log prevents stale journeys')
+
+sent=nil
+SlashCmdList.QUESTROUTE('back'); pump()
+assert(sent and #sent.stops==1 and sent.stops[1].map==104 and sent.stops[1].handins[1]==1001,
+ 'after-run plan sends a completed same-location hand-in to SPF')
+print('ok   completed hand-in is recomputed from the actual current player position')
+
+active={}
+done[1001] = true
+sent=nil
+SlashCmdList.QUESTROUTE('st'); pump()
+SlashCmdList.QUESTROUTE('go')
+assert(sent==nil, 'a completed chain must not silently send an entrance-only journey')
+print('ok   zero actionable steps do not send a guessed entrance')
+
+_G.ForeverDungeonJournal_NS=nil
+sent=nil
+SlashCmdList.QUESTROUTE('st'); pump()
+assert(not ns.SunkenTemple.lastPlan and not sent, 'missing journal fails closed')
+print('ok   missing DungeonJournal fails closed')
+
+local availableJournal = {DB={['Sunken Temple']={quests={
+ {id=2001,name='Quest A',faction='Both',requires=1,pickup='Alpha',turnin='Alpha'},
+ {id=2002,name='Quest B',faction='Both',requires=1,pickup='Beta',turnin='Beta'},
+}}},QUEST_PREREQ_CHAINS={},QUEST_PREREQ_DETAILS={},QUEST_START_MAPS={
+ [2001]={mapID=102,x=.2,y=.3,label='Alpha',targetName='Alpha'}, [2002]={mapID=103,x=.4,y=.5,label='Beta'}},MAP_QUEST_PINS={}}
+_G.ForeverDungeonJournal_NS=availableJournal
+local validSpot = C_Map.GetPlayerMapPosition
+local calls=0
+ShortestPathForever.API.Estimate=function() calls=calls+1; if calls==1 then C_Map.GetPlayerMapPosition=function() return nil end end; return 10 end
+SlashCmdList.QUESTROUTE('st'); pump()
+assert(not ns.SunkenTemple.lastPlan, 'moving or losing position during estimates must invalidate the plan')
+C_Map.GetPlayerMapPosition=validSpot
+print('ok   mixed or unavailable player origins are rejected')
+
+ShortestPathForever.API.Estimate=function() return nil,'loading' end
+messages={}
+SlashCmdList.QUESTROUTE('st'); pump()
+assert(not ns.SunkenTemple.lastPlan and table.concat(messages,'\n'):find('loading',1,true), 'SPF refusal must propagate')
+print('ok   SPF estimate refusals are reported')
+
+ShortestPathForever.API.Estimate=function() return 10 end
+SlashCmdList.QUESTROUTE('st')
+ns.SunkenTemple.Cancel(); pump()
+assert(not ns.SunkenTemple.lastPlan, 'cancelled jobs cannot overwrite state')
+print('ok   cancellation suppresses asynchronous result')
+
+local available = {[2001]=true,[2002]=true}
+C_QuestLog.IsQuestFlaggedCompleted=function(id) return not available[id] end
+SlashCmdList.QUESTROUTE('st'); pump()
+assert(ns.SunkenTemple.lastPlan, 'two reachable independent steps are planned')
+available[2002]=false
+sent=nil
+SlashCmdList.QUESTROUTE('go')
+assert(sent==nil, 'the completed quest must not survive the saved preview')
+print('ok   completing an independent quest invalidates the plan')
+
+available[2002]=true
+SlashCmdList.QUESTROUTE('st'); pump()
+_G.ForeverDungeonJournal_NS.DB['Sunken Temple'].quests[1].faction='Horde'
+sent=nil
+SlashCmdList.QUESTROUTE('go')
+assert(sent==nil, 'a changed journal eligibility must invalidate the plan')
+print('ok   changed journal eligibility invalidates the plan')
+
+_G.ForeverDungeonJournal_NS.DB['Sunken Temple'].quests[1].faction='Both'
+SlashCmdList.QUESTROUTE('st'); pump()
+_G.ForeverDungeonJournal_NS.DB['Sunken Temple'].quests[1].requires=99
+sent=nil
+SlashCmdList.QUESTROUTE('go')
+assert(sent==nil, 'a level change in the journal invalidates the old route')
+print('ok   changed minimum level invalidates the plan')
+
+_G.ForeverDungeonJournal_NS.DB['Sunken Temple'].quests[1].requires=1
+messages={}
+SlashCmdList.QUESTROUTE('st'); pump()
+local text=table.concat(messages,'\n')
+assert(text:find('not a complete',1,true) or text:find('incomplete',1,true), 'current frontier must not masquerade as full journey')
+print('ok   the frontier is identified as a partial plan')
+
+_G.ForeverDungeonJournal_NS.DB['Sunken Temple'].quests[1].pickup='Another location'
+sent=nil
+SlashCmdList.QUESTROUTE('go')
+assert(sent==nil, 'changing the journal pickup label must invalidate a preview')
+print('ok   a changed journal pickup invalidates the plan')
+
+-- Dungeon selection: the picker list comes from the journal, switching
+-- clears any Sunken Temple plan, and planning follows the new dungeon.
+_G.ForeverDungeonJournal_NS.DB['Sunken Temple'].quests[1].pickup = 'Alpha'
+_G.ForeverDungeonJournal_NS.DB['Deadmines'] = { quests = {
+    { id = 3001, name = 'Mine Quest', faction = 'Both', requires = 1, pickup = 'Mine Giver', turnin = 'Mine Giver' },
+} }
+_G.ForeverDungeonJournal_NS.QUEST_START_MAPS[3001] = { mapID = 105, x = .25, y = .35, label = 'Mine Giver', targetName = 'Mine Giver' }
+C_QuestLog.IsQuestFlaggedCompleted = function(id) return done[id] or false end
+active = {}
+local dungeonList = ns.SunkenTemple.DungeonList()
+assert(#dungeonList == 2 and dungeonList[1] == 'Deadmines' and dungeonList[2] == 'Sunken Temple',
+    'dungeon list must come from the journal DB, sorted')
+SlashCmdList.QUESTROUTE('st'); pump()
+assert(ns.SunkenTemple.lastPlan, 'Sunken Temple plan exists before switching')
+assert(ns.SunkenTemple.SetDungeon('Deadmines'), 'switching dungeon succeeds')
+assert(ns.SunkenTemple.DungeonName() == 'Deadmines', 'selected dungeon is reported')
+assert(not ns.SunkenTemple.lastPlan and not ns.SunkenTemple.lastActions,
+    'switching dungeon clears the previous plan')
+messages = {}
+SlashCmdList.QUESTROUTE('st'); pump()
+assert(ns.SunkenTemple.lastPlan and ns.SunkenTemple.lastPlan.stops[1]
+    and ns.SunkenTemple.lastPlan.stops[1].questIDs[1] == 3001,
+    'plan must follow the selected dungeon, not Sunken Temple')
+assert(table.concat(messages, '\n'):find('Deadmines before: pricing', 1, true),
+    'chat plan header must name the selected dungeon')
+assert(ns.SunkenTemple.SetDungeon('Sunken Temple'), 'switching back succeeds')
+assert(not ns.SunkenTemple.lastPlan, 'switching back clears the Deadmines plan')
+SlashCmdList.QUESTROUTE('st'); pump()
+assert(ns.SunkenTemple.lastPlan and #ns.SunkenTemple.lastPlan.stops == 2,
+    'Sunken Temple planning works again after switching back')
+print('ok   dungeon switching replans against the selected dungeon only')

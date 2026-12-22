@@ -1,5 +1,905 @@
 # Quest Route — handoff
 
+> **Latest update, 2026-12-22 01:54 CET (0.8.34-dev: minimized "map only" mode, Ctrl+wheel resize):**
+> Player asked for (1) a more visually appealing left section — PROPOSAL ONLY, awaiting green light,
+> not implemented — and (2) a minimized mode showing only the map + a Maximize button, resizable
+> with Ctrl+wheel.
+> Minimized mode: `U.state = { minimized = false, minW = 538 }` on the existing `U` table (no new
+> render upvalues — Lua 5.1 cap). `setMinimized(on)` hides title/subtitle/hairline/listScroll/
+> divider/close/minimize/action buttons and shows `minBar` (24px drag strip, "QuestRoute - <dungeon>"
+> label, drags the frame, saves position) + `maximizeBtn`; re-anchors `mapScroll` to TOPLEFT 8,-30
+> and, when maximizing, restores 396,-60 / 552x454 and the 960x560 frame. `render()` now takes
+> `viewW = U.state.minimized and U.state.minW or CANVAS_W`, sizes mapCanvas to viewW, and in
+> minimized mode sets frame = viewW+16 x 30+canvasH+8, mapScroll/mapHolder/minBar width = viewW.
+> The loader is suppressed while minimized (render checks `not U.state.minimized`). Wheel handler:
+> in minimized mode with `IsControlKeyDown()` the wheel changes `minW` by +-40 clamped 320..820,
+> persists `QuestRouteDB.ui.minW` (read back on first Open) and refreshes; without Ctrl it still
+> zooms. New buttons via flatButton: `-` (24x24, TOPRIGHT -38,-10) to minimize; `Maximize`
+> (84x22, TOPRIGHT -8,-3). `ns.SunkenUI.Minimized()` / `ToggleMinimized()` exported for tests.
+> Test (`sunken_ui.lua`): minimize click -> frame 554 wide, chrome hidden, Maximize shown;
+> Ctrl+wheel grows/shrinks 40px without zooming; Maximize restores 960x560 and full chrome.
+> `release.sh` passed (13 suites, foreverrules OK); zip `QuestRoute-0.8.34-dev.zip` SHA-256
+> `f52181b72690495c006d639302a9bac97d73d77f871b0fc1f5ace70bd7a7da49`.
+> **Probe owed**: install `QuestRoute-0.8.34-dev.zip`, `/reload`: click `-` near the close X ->
+> panel collapses to the map with a Maximize button and a thin drag strip; Ctrl+wheel over the
+> map grows/shrinks it; plain wheel still zooms the map; Maximize restores the full panel; drag
+> the strip moves the window.
+
+> **Latest update, 2026-12-22 01:48 CET (0.8.33-dev: player arrow points along the player's facing):**
+> Player: the "you" marker moved correctly but the arrow always pointed north.
+> `U.facing()` reads `GetPlayerFacing()` (client doc in the wowlua index: radians COUNTER-CLOCKWISE
+> from north, no event), pcall-guarded, returns nil on non-number or `issecretvalue` (EUI notes
+> GetPlayerFacing is restricted in instanced content) — nothing does arithmetic on it.
+> `U.aimArrow(tex)` sets `SetRotation(facing)` directly: the MinimapArrow art points north at
+> rotation 0 and WoW rotation is counter-clockwise in y-up frame space, so facing is the angle.
+> `U.plotPlayerMarker` aims the arrow at creation and stores `marker._qrArrow` / `marker._qrAim`;
+> the 0.5s live ticker re-aims `liveDot._qrArrow` on every tick (no new upvalues in Open/render).
+> Test: `sunken_ui.lua` fake gets `GetPlayerFacing` returning pi/2 for the priced render and
+> asserts the arrow texture `_rot` == pi/2; secret (issecretvalue true) and nil facing render an
+> unrotated arrow. `release.sh` passed (13 suites, foreverrules OK); zip `QuestRoute-0.8.33-dev.zip`
+> SHA-256 `c0ee328677055580ca067f287fcad2d45a1bd1820221f1106c5c89c0ab0897ed`.
+> **Probe owed**: install `QuestRoute-0.8.33-dev.zip`, `/reload`, open the panel and turn the
+> character — the map arrow swings to match the facing (west -> pointing left); standing still it
+> keeps its heading; in an instance where facing is restricted it stays pointing north.
+
+> **Latest update, 2026-12-22 01:44 CET (0.8.32-dev: hearthstone hint — where and when; cursor-anchored map zoom):**
+> Player asked for a hearthstone suggestion (best place + when to set it) and, mid-task, that the
+> map wheel zoom centre on the cursor.
+> (1) **HearthHint module** (`QuestRoute/HearthHint.lua`, loaded after ChainPlanner in the toc):
+> the pickups route ends at the dungeon (the last leg is into the instance), so the bind is judged
+> by the OUTSIDE hand-ins of the quests this plan picks up (`snapshot.quests[id].hand`, kind
+> `outside`, deduped points). `HearthHint.Compute(snapshot, plan)`:
+> - candidates = zones the route already stands in (origin first -> `stopIndex 0`, then each stop,
+>   one candidate per zone) — binding there is free;
+> - if `snapshot.entrance` is present and SPF `Estimate` answers, saving(cand) = sum over outside
+>   hand-ins of max(0, Estimate(entrance -> hand) - Estimate(cand -> hand)); else fallback score =
+>   count of hand-ins in the candidate's zone;
+> - `action = "bind"` when priced saving >= 150s (or unpriced with a same-zone hand-in match),
+>   else `"keep"` (`bound_there` when `GetBindLocation` name loosely contains the zone name,
+>   `small_saving`, `unpriced`); `"none"` when there is nothing to hand in outside;
+> - `when`: `"now"` (player already in the bind zone), `"stop"` (index N), `"last_stop"` (the final
+>   pickup — the next leg is the dungeon).
+> `HearthHint.Lines(hint)` builds panel/chat lines, reading live `ns.BindInfo()` so the
+> hearthstone cooldown ("ready in Xm") counts down between renders; the saving is quoted when
+> priced, else the line says no SPF estimate is available.
+> Wiring: `SunkenTemple.Begin` computes it when pricing completes for phase ~= "after", stores it
+> in `Sunken.lastHearth`, persists it in `SavedVariables.savedState.hearth` (RestoreSaved/Cancel
+> handle it), prints "Hearthstone: <line>" + indented rest to chat after the stops list, and
+> `SunkenUI.render` draws a HEARTHSTONE section (accent heading, hint lines) above the step list.
+> (2) **Cursor-anchored wheel zoom** (`SunkenUI` OnMouseWheel): reads the cursor in canvas pixels
+> (`GetCursorPosition / GetEffectiveScale - GetLeft/GetTop`), turns it into a fraction of the art
+> at the current pan/zoom, then solves the pan for the new zoom so that same art fraction stays
+> under the cursor; `clampMapPan` now clamps against `curBaseArtW * mapZoom` (base art dims
+> stored per render) so the clamp is right before the next paint. Falls back to centre zoom when
+> frame/cursor geometry is unavailable (offline fake).
+> Tests: new `dev/tests/hearth_hint.lua` (bind-at-stop, bind-now, last-stop-before-dungeon,
+> keep-already-bound, keep-small-saving, none-without-outside-handins, unpriced fallback, lines
+> incl. cooldown); `sunken_ui.lua` loads HearthHint and asserts the HEARTHSTONE section above DONE
+> and the cursor-anchored zoom numbers (zoom 1.25 at canvas 200,150 -> pan 0.473359/0.497297);
+> `release.sh` runs 13 suites, foreverrules OK. zip `QuestRoute-0.8.32-dev.zip` SHA-256
+> `8d39970c59da469f997b8378671320ee4696f94b104cb5bfa6722e1403cb3588`.
+> **Probe owed**: install `QuestRoute-0.8.32-dev.zip`, `/reload`, Plan pickups: HEARTHSTONE section
+> appears above DONE with a bind suggestion, zone, stop number or "now", saving and current
+> bind/cooldown; wheel-zooming over a spot on the world map keeps that spot under the cursor;
+> zooming out returns to the fitted view; double-click still resets.
+
+> **Latest update, 2026-12-22 01:34 CET (0.8.31-dev: card text greyed by the card ground painting OVER it — fixed):**
+> Player screenshot of 0.8.30 (curves/badges/arrow all good, card text still dim grey). Real root cause:
+> the card ground texture (`card:CreateTexture`) lived on the card Button, a CHILD frame of `listHolder`
+> at frame level +1 — child-frame regions always draw above the parent frame's regions, so the
+> 0.16,0.17,0.20 @0.85 wash painted OVER every fontstring and glyph inside the card, dimming white to
+> slate no matter what colour the text carried (so the 0.8.26 vertex-colour theory and the 0.8.29/30
+> numeric SetTextColor work could not help; they stay — numeric colour is still correct). Fix:
+> `cardFrame` creates bg (BACKGROUND, sublevel -1) and accent bar (ARTWORK) textures on `listHolder`
+> itself at CARD_X/-y, sized in `finishCard` (338 x card height; bar 2 x height); the Button child is
+> now a pure hover target (scripts only). Hover lift + hop highlight scripts unchanged, still act on
+> `card._qrBg`.
+> Test: `sunken_ui.lua` fake records `_owner` on created textures; asserts every card ground/bar is
+> owned by the holder (not the Button), ground is 338 wide and taller than 1, >=4 grounds and >=2
+> accent bars exist. `release.sh` passed (12 suites, foreverrules OK); zip `QuestRoute-0.8.31-dev.zip`
+> SHA-256 `13b7584d8e01e324aae6378b9aaf4056fe9778e6c829fa77054ae267379042ae`.
+> **Probe owed**: install `QuestRoute-0.8.31-dev.zip`, `/reload`, open the panel: NEXT card titles,
+> travel legs and action lines render crisp white on the slate card ground; done/locked stay dim by
+> design; hover still lifts the card and highlights the bowed curve on the map.
+
+> **Latest update, 2026-12-22 01:08 CET (0.8.30-dev: bowed bezier restored, drawn solid; hover follows it):**
+> Player probe of 0.8.29: the straight-line `U.drawLine` straightened the route — the bowed bezier
+> shape is what the curves were, so straight chords "broke" both the route lines and the hover
+> highlight. Fix: `U.drawCurve` restores the exact quadratic bezier geometry of the old drawCurve
+> (control point off the midpoint by `min(48, 16% of distance)`, same perpendicular side) and samples
+> it every ~8px into short `solidSeg` stretched rotated textures (length+1.5 overlap so joints close);
+> route connectors 2px, hover highlight 4px through the same `U.drawCurve` (identical path per leg
+> piece: prev->leg.from and leg.from->leg.to, shown/hidden by the card OnEnter/OnLeave). Rotation sign
+> confirmed from Polestar's own nav tests (W target -> +pi/2, E -> -pi/2 on an up-pointing arrow):
+> CCW-positive, so `atan2(-dy_down, dx)` is correct. Offline fake fallback (no SetRotation) draws
+> overlapping squares along each piece. `U.drawLine` removed (no callers).
+> Text stays white from 0.8.29 (`U.paintText` numeric SetTextColor after S.Font; no inline |cff) —
+> unchanged by this build.
+> Test: `sunken_ui.lua` now also asserts >=8 rotated curve segments, no rotated segment longer than
+> 18px (short pieces, not one chord), and highlight rotations vary (>0.02 rad spread = bowed, not
+> straight). `release.sh` passed (12 suites, foreverrules OK); zip `QuestRoute-0.8.30-dev.zip`
+> SHA-256 `bf368061b22ff3edafb64eedfe406392ef650afed22caa9ff71e712ef93f1d26`.
+> **Probe owed**: install `QuestRoute-0.8.30-dev.zip`, `/reload`: route lines bow exactly like before
+> but solid (no dots); hovering a step thickens the same bowed curve; white NEXT text, round stop
+> badges and the minimap-arrow player marker from 0.8.29 still in place.
+
+> **Latest update, 2026-12-22 00:46 CET (0.8.29-dev: white NEXT card text, solid map lines, round pins, classic player arrow):**
+> From the player's screenshot (0.8.25-era install: grey NEXT cards, dotted route chains, square stop pins):
+> (1) **White text.** Card sub-lines and all other FontStrings no longer rely on inline `|cff` codes
+> (which multiply by the FontString vertex colour and come out grey). New `U.paintText` /
+> `U.hexRGB` helper parses the palette hex to numeric r,g,b, passes it to EUI's `S.Font(fs, r, g, b)`
+> AND calls `SetTextColor` (else `SetVertexColor`) right after. Inline codes removed from subtitle,
+> section headings, `line()`, map title/caption, off-map line, badge numbers and the "you" label;
+> NEXT card travel legs and action lines switched from `C.muted` to pure white `C.text`. Done/Future
+> stay dim by design.
+> (2) **Solid map lines.** `drawCurve` (bezier sampled as 2px squares every 3px = dotted chain)
+> replaced by `U.drawLine`: one stretched, rotated colour texture per segment via
+> `Texture:SetRotation(math.atan2(-dy, dx))` (WoW rotation is CCW-positive in y-up frame space;
+> confirmed against Polestar Nav/edge pointer: edge.tga apex points up and Polestar rotates it by
+> `atan2(y,x) - pi/2`). Route connectors 2px @0.5-0.65 alpha, hover highlight 4px @0.95; straight
+> segments, no bow. Offline fakes without `SetRotation` fall back to overlapping squares.
+> (3) **Map glyphs.** Stop squares -> `U.plotBadge`: 23px dark rim disc + 17px accent disc (both
+> portrait-masked circles, square fallback) + white 12px route number on OVERLAY sublevel 8. Locked
+> future dots -> 11px dark rim + 7px dim accent disc; mode-icon fallback dot now a masked disc too.
+> Player marker -> `U.plotPlayerMarker`: 20px `Interface\Minimap\MinimapArrow` (the classic minimap
+> arrow), white vertex tint, "you" label at +10px; live 0.5s ticker anchors the marker CENTER.
+> (4) **Lua 5.1 upvalue ceiling.** First compile failed: `render()` line 663 "more than 60
+> upvalues". New shared helpers were grouped onto one module table `U` (render references only `U`),
+> removing plotDot (dead after badges) to stay at the cap — do not add new top-level module locals
+> referenced by render without checking `luac5.1 -p`.
+> Harness: `dev/tests/sunken_ui.lua` fake gains `SetRotation`/`SetVertexColor` (recorded) and
+> `SetTextColor` records `_color`; `SetTexture` records `_texturePath`; mask delta 4 -> 12
+> (4 list glyphs + 2 badges x 2 discs + 2 future markers x 2 discs); hover highlight counted via
+> `qrHighlight` flag instead of a 4x4 size probe; new asserts: NEXT heading accent colour numerically,
+> badge numbers / card title / travel leg / action line pure white with no `|cff`, >=3 rotated solid
+> line segments, MinimapArrow texture present, exactly 2 round badge discs.
+> `release.sh` passed (12 suites, foreverrules OK, WARN 10 expected); zip `QuestRoute-0.8.29-dev.zip`
+> SHA-256 `b82bfd9eb6cf9c876365128875dacbc0af4d25e8543af2f5daa5ceada3615fd3`.
+> **Probe owed**: install `QuestRoute-0.8.29-dev.zip` (backup folder outside AddOns first), `/reload`,
+> open the panel: NEXT card titles and sub-lines render bright white on the slate card ground;
+> route lines on the world map are continuous solid lines (no dots), hover fattens the same line;
+> each stop is a round accent badge with dark rim and white number; the player is the classic
+> arrow pointing up with the "you" label beside it.
+
+> **Latest update, 2026-12-21 ~23:59 CET (0.8.28-dev: minimap button):**
+> Player asked for a minimap icon opening the panel directly. Added a self-contained
+> draggable minimap button (no LibDBIcon dependency): 31x31 button parented to Minimap at
+> frame level +2, map item icon (INV_Misc_Map_01, accent-colour fallback if the texture
+> fails), tooltip "QuestRoute - Click to open or close the panel", click toggles via new
+> ns.SunkenUI.Toggle() (also sets isOpen=false explicitly before Hide; real-client OnHide
+> syncs the same flag). Dragging around the rim works like classic minimap buttons:
+> angle from cursor vs minimap centre, radius from minimap width, persisted angle in
+> QuestRouteDB.minimapAngle, restored on placement. Created at file load when Minimap
+> exists and re-checked on PLAYER_LOGIN/ENTERING_WORLD (idempotent). Tests: fake Minimap
+> stub; asserts button exists, click closes/reopens panel, scripted drag due east persists
+> angle 0. `release.sh` passed (zip SHA in release message).
+> **Probe owed**: minimap rim shows the map icon bottom-left by default; click toggles the
+> panel; drag it around the rim and /reload - it stays where left.
+>
+> **Latest update, 2026-12-21 ~23:59 CET (0.8.27-dev: plan persists across reloads, live player marker):**
+> Player: an active Go journey should remain checkable by reopening the window later, and
+> the player icon on the world map should update live once the route has started.
+> (1) Persistence: SunkenTemple now mirrors lastPlan/lastActions/lastForecast into
+> QuestRouteDB.savedState on every store (Begin actions/forecast, pricing completion) and
+> clears it in Cancel; Core's ADDON_LOADED handler calls RestoreSaved() (fills only empty
+> fields). SPF resumes its own journey across reloads independently; the restored panel
+> state lets the window show progress again, and Go-reuse guards (nearOrigin, actionKey,
+> GetTime expiry) still protect dispatch after a reload. (2) Live player marker: the "you"
+> dot now prefers the live PlayerSpot over the pricing origin, and a 0.5s ticker created
+> once at Open repositions dot+label through the last render's projector while the panel
+> is open (hides when the spot cannot be plotted). Tests: auto_flow persistence scenario
+> (Begin persists, manual clear + RestoreSaved brings the identical plan back).
+> `release.sh` passed (zip SHA in release message).
+> **Probe owed**: Go a journey, close panel, /reload, reopen via DJ button - plan/cards
+> restored without repricing and SPF journey still active; while following the route with
+> the panel open, the "you" marker moves with you (and vanishes appropriately in other zones).
+>
+> **Latest update, 2026-12-21 ~23:59 CET (0.8.26-dev: Next text white, not greyed):**
+> Player: Next steps still look greyed out; keep the card ground colour, make the text
+> white in the foreground. Root cause: EUI's Font primitive (skinFont -> S.Font) sets the
+> fontstring vertex colour, and WoW multiplies inline |cff codes by it - near-white hex x
+> slate vertex rendered as slate grey (saturated accent headers survived, which masked it).
+> Fix: line() and heading() reset vertex colour to white (1,1,1,1) immediately after
+> skinFont so inline hex renders true; C.text is now pure ffffff and C.muted f5f5f7, atlas
+> glyph tint removed (1,1,1). Card wash/background unchanged per player instruction; Done
+> and Future intentionally stay dim (C.dim). `release.sh` passed (zip SHA in message).
+> **Probe owed**: screenshot - Next card titles and travel/action lines render bright white
+> on the unchanged slate card ground; Done/Future still visibly dimmer by design.
+>
+> **Latest update, 2026-12-21 ~23:59 CET (0.8.25-dev: scrollbar fixes - none on map, distinct thumb on list):**
+> Player screenshot of 0.8.24: both custom scrollbars render as full-height solid accent
+> bars fused with the divider/panel edge (track and thumb same accent family, thumb sized
+> full-height when range read 0, sitting 2px from the edge), and the map column should have
+> no scrollbar at all. Fixes: makeScroll gains showBar=false for the map column (stock bar
+> still hidden, wheel scrolling retained, no track/thumb created); list column gets a faint
+> white 7% track inset 6px from the edge with a distinct 5px accent thumb (95% alpha) that
+> hides entirely when content fits (range 0), sizes/positions from scroll range, and is
+> refreshed after every render via scrollThumbUpdaters in addition to scroll events.
+> Dragging still supported. `release.sh` passed (zip SHA in release message).
+> **Probe owed**: screenshot - no scrollbar anywhere on the map column; left column shows a
+> faint track with a distinct proportional thumb (hidden when the list fits), inset from the
+> divider, thumb moves on wheel/drag.
+>
+> **Latest update, 2026-12-21 ~23:59 CET (0.8.24-dev: glyph centring, custom scrollbar, contrast, verb casing):**
+> Fixes from the 0.8.22 probe diagnosis: (1) Glyph/bullet centres moved from lineTop+9 to
+> lineTop+7 (travel glyphs, action discs, done bullets) to sit on the text optical centre
+> instead of hanging below the baseline. (2) Stock ScrollFrameTemplate scrollbar replaced
+> with a custom slim accent scrollbar on both columns: template bar hidden, 4px track +
+> draggable thumb driven by OnVerticalScroll/OnScrollRangeChanged and cursor drag with
+> full method/numeric guards (fake-safe). (3) Muted tier brightened again (muted d8d3e6,
+> dim a49db3) for card-ground contrast. (4) Panel action lines capitalise their verbs
+> (Take/Objective/...) at display time to match SPF travel-line casing; chat/planner
+> strings unchanged. Tests: sunken_ui action assert updated to capitalised form.
+> `release.sh` passed (zip SHA in release message).
+> **Probe owed**: screenshot - glyphs centred on their lines, slim accent scrollbars with
+> draggable thumbs (both columns), brighter readable sub-steps, capitalised action verbs.
+>
+> **Latest update, 2026-12-21 ~23:59 CET (0.8.23-dev: Go pickups reuses an existing plan):**
+> Player: Go pickups should not recompute when a plan already exists and the player is
+> roughly at its origin. ReplanAndGo now, before Begin, checks: lastPlan with phase
+> "before", no pricing in flight, player within 3 zone-units of plan.origin on the same
+> map (nearOrigin helper), and quest state recheck matching plan.actionKey - then Sends
+> with reuse=true instead of repricing. Send's reuse mode relaxes only its own guards:
+> expiry 30s -> 1800s, exact-position -> nearOrigin; quest-state recheck and all other
+> guards unchanged. Any failed reuse condition (moved away, state changed, send refused,
+> already-active journey) falls through to the previous Begin recompute. Chat confirms
+> "Starting journey from the existing plan; no recomputation."
+> Test: auto_flow scenario counts Estimate calls across preview -> Go (unchanged: reuse)
+> and after moving the stubbed player position far away (recomputes, fresh submission).
+> `release.sh` passed (zip SHA in release message).
+> **Probe owed**: Plan pickups, walk a few steps, Go pickups - journey starts immediately
+> with the no-recomputation message and no loader; walk far away and Go again - full
+> pricing with loader as before.
+>
+> **Latest update, 2026-12-21 ~23:59 CET (0.8.22-dev: card hierarchy + contrast + scrollbars):**
+> From player screenshot of 0.8.21 cards: (1) sub-step text (C.muted 9c98ad) washes out on
+> the card ground - muted brightened to c4bed4, dim to 8d869c. (2) Travel legs sat ABOVE the
+> card title (inverted hierarchy vs Polestar tab-first cards) - card order is now title tab,
+> then its travel legs, then actions; hover still whole-card. (3) Glyph colours inconsistent
+> (yellow ferry vs dull flight/walk atlases) - atlas glyphs now vertex-tinted uniform
+> (0.85,0.87,0.90); hearthstone file icon keeps its colour. (4) No visible scrollbar on either
+> column (ScrollFrames created without template) - makeScroll now uses ScrollFrameTemplate.
+> (5) Line budget loosened 18->19px (11px) / 19->20px (12px). Card 3 "clipping" in the shot is
+> normal scroll behaviour, now discoverable via the scrollbar. Tests: travel-text order asserts
+> updated for title-first cards. `release.sh` passed (zip SHA in release message).
+> **Probe owed**: screenshot - readable sub-step text, title first in each card with travel
+> legs under it, uniform glyph tint, visible scrollbars on both columns.
+>
+> **Latest update, 2026-12-21 ~23:59 CET (0.8.21-dev: Polestar-style card timeline):**
+> Player asked to emulate Polestar's UI (github.com/Polestar-Guides/polestar), whose
+> StepList (addon/Polestar/UI/StepList.lua, studied this session) renders steps as cards:
+> soft wash ground, 2px accent bar + lifted ground on the live step, "N · Title" tab,
+> 13px verb glyph per goal line at PX+GLYPH+6 text column, measured line heights,
+> done steps folded to one muted line, 4px card gaps, PX8/PT6/PB7 padding.
+> QuestRoute's list rebuilt on those proportions (adapted, not copied code/assets):
+> Done = muted lines with small grey disc bullets (no line, no OK labels); Next = one
+> card per stop containing its incoming travel legs (mode glyph icons: flight/boat/
+> walk/hearth/teleport client atlases + hearthstone item icon), an "N · NPC - Zone
+> coords" title at 12px, then action lines with disc glyphs; Future = muted cards with
+> continuing numbers. The card itself is the hover zone (ground lifts on hover, hop
+> highlight on map unchanged). Removed: vertical timeline link, gold marker badges,
+> ring/pill bullets, timeline()/vlink()/badgeNumber()/discLabel()/makeZone().
+> Tests updated: no marker badges (tab numbers), mask count 4 (2 done bullets + 2 action
+> discs), atlas glyphs+map icons = 7, hearthstone glyph+icon = 2, hover via card button.
+> `release.sh` passed (zip SHA in release message).
+> **Probe owed**: screenshot - cards read like Polestar's step list: soft grounds, accent
+> bar, N · titles, glyph-aligned sub-lines, muted done lines, no badges/pills/line.
+>
+> **Latest update, 2026-12-21 ~23:59 CET (0.8.20-dev: ring bullets instead of stretched pills, top link segment):**
+> Player screenshot: sub-step pills (14x8 stretched masked circles) looked like squashed
+> capsules with harsh edges and read as swellings in the line; also the travel bullets before
+> Stop 1 floated with no vertical line behind them (vlinks only ran badge-centre to badge-centre).
+> Fixes: (1) subPill is now a two-part ring bullet - 11px masked accent circle with a 5px dark
+> masked centre (hollow node look), strip-disc fallback if masking fails, still on the OVERLAY
+> layer above the link. (2) timeline() takes an optional linkFromY: NEXT passes the first
+> travel lines' top, and a link segment is drawn from there to the first badge centre so the
+> pre-Stop-1 travel pills sit on the line like the rest. Tests: mask count updated (2 done
+> discs + 6 fixture ring bullets x2 textures = 14). `release.sh` passed (zip SHA in message).
+> **Probe owed**: screenshot - small clean ring bullets on every sub-step (including the ones
+> above Stop 1, now on the line), no stretched capsules.
+>
+> **Latest update, 2026-12-21 ~23:59 CET (0.8.19-dev: no steps during pricing, nicer spinner):**
+> Player: do not show any steps until loading is done; the rotating-bar spinner is bad.
+> (1) While Sunken.pricing is active the panel shows only the loader plus a "Planning route
+> via Shortest Path Forever..." placeholder - Done/Next/Future/inside/warning sections are
+> suppressed entirely, and the map draws no stop dots, future dots, connectors, travel icons
+> or highlights (base art, title and the "you" dot remain). Interim planner-order heading is
+> therefore unreachable and inert. (2) Spinner rebuilt as a ring of 8 dots orbiting with a
+> fading trail (OnUpdate repositions/recolours them; static ring positions set at creation),
+> replacing the single rotating bar. Tests: pricing fixture moved to its own mini-render
+> asserting loader text, placeholder, and absence of interim step names while pricing.
+> `release.sh` passed (zip SHA in release message).
+> **Probe owed**: Plan pickups - header dot-ring spins with counts, list area shows only the
+> planning placeholder (no steps anywhere, bare map), then the full final plan appears at once.
+>
+> **Latest update, 2026-12-21 ~23:59 CET (0.8.18-dev: centred step text, phantom blank lines, sub-step pills):**
+> From player screenshot: (1) badge centre was fixed at stepTop+12 regardless of block height,
+> so multi-line steps sat off-centre - timeline() now computes each badge centre after drawing
+> the step as top + max(9, textHeight/2), vertically centring the badge on its text block.
+> (2) "Random blank lines" were phantom wrap budget: line() reserved two-line height (34px)
+> for any line over 48 chars even when it fit on one rendered line (e.g. the Grayson title,
+> tram walk lines). Line height now uses the real measured width (FontString:GetStringWidth
+> vs the line width, wraps clamped 1..4), falling back to the old char heuristic only when
+> measurement is unavailable. (3) Sub-steps (travel leg lines and action lines) now carry a
+> small pill bullet on the timeline axis - 14x8 masked oval at TL_X, vertically centred on
+> its line, drawn above the link like badges (shared applyMask/topLayer helpers; disc()
+> refactored onto applyMask). Test asserts updated mask count (2 done discs + 6 fixture pills).
+> `release.sh` passed (zip SHA in release message).
+> **Probe owed**: screenshot - badges centred on their text blocks, no phantom gaps after
+> long one-line titles/legs, pill bullets on every travel/action sub-step line.
+>
+> **Latest update, 2026-12-21 ~23:59 CET (0.8.17-dev: solid bezier route lines instead of dotted):**
+> Player screenshot of 0.8.16: map icons now visible on top (0.8.15 fix confirmed), but route
+> lines were straight chains of dotted squares (3px every 12px). Replaced connector rendering
+> with drawCurve(): quadratic bezier per segment (control point offset perpendicular to the
+> midpoint by min(48, 16% of length)), sampled every 3px with 2px segments so they merge into
+> a slim solid line; line alphas raised (travel 0.35->0.5, stop-to-stop 0.55->0.65) so the
+> slimmer line still reads. Hover highlight hiSegment now reuses drawCurve (4px every 4px,
+> same curve) so hover overlays the normal line exactly. Plot-rect clipping unchanged.
+> `release.sh` passed (zip SHA in release message).
+> **Probe owed**: screenshot - smooth slim curved lines across the ocean/hops, no dotted
+> chains, icons/badges still on top, hover fattens the same curve.
+>
+> **Latest update, 2026-12-21 ~23:59 CET (0.8.16-dev: step badges sometimes under the timeline link):**
+> Player: step numbers sometimes draw beneath the vertical timeline line, flipping between
+> loads. Same class as 0.8.15: badges (marker art / masked discs / strip fallback) and the
+> vlink connectors were all plain ARTWORK siblings, so stacking relied on creation/hide-show
+> order rather than anything explicit. Fix: badge textures get an explicit draw layer via a
+> topLayer helper - SetDrawLayer("OVERLAY", 3), pcall-guarded - applied in badgeNumber(),
+> disc() and every discStrips() strip. Vlinks stay ARTWORK, so badges are deterministically
+> on top in every load. `release.sh` passed (zip SHA in release message).
+> **Probe owed**: a few reloads / reopenings - badges consistently above the vertical line
+> in Done/Next/Future every time.
+>
+> **Latest update, 2026-12-21 ~23:59 CET (0.8.15-dev: map icons drawn behind tiles):**
+> Player screenshot shows a flight icon peeking out from behind the map canvas edge - leg
+> endpoints ARE arriving (0.8.13 suspicion of absent endpoints was wrong; the icons were
+> occluded by the map tiles, which are opaque ARTWORK textures created in the same parent).
+> Fix: all map overlay textures (route connectors, hover highlight segments, destination
+> ring bars, mode icons) now use an overlayTex helper creating them on the OVERLAY layer with
+> SetDrawLayer sublevels (lines/highlights/rings 5, mode icons 7), well above the ARTWORK
+> tiles; successful mode icons also get an explicit Show(). Tiles stay ARTWORK.
+> `release.sh` passed (zip SHA in release message).
+> **Probe owed**: priced plan screenshot - flight/boat/hearthstone icons fully visible on
+> top of the map at leg ends, route lines visible, hover highlight on top as well.
+>
+> **Latest update, 2026-12-21 ~23:59 CET (0.8.14-dev: pricing loader, interim results labelled):**
+> Player: computation is two-step (planner, then SPF pricing) but the panel showed step-1
+> results as if final, with no indication work was ongoing. Fix: `LiveRoute.Start` takes an
+> optional progress callback (estimate jobs done/total, loading retries, travel-leg hops);
+> `Sunken.Begin` records `Sunken.pricing {phase, stops, mode, done, total}` (set before the
+> immediate planner-order render, refreshed on mode change / every 5 jobs / completion,
+> cleared on success, failure, position-change, no-stops, too-many-stops and Cancel).
+> Panel: spinning loader bar (OnUpdate rotation, active only while pricing) plus right-aligned
+> status text "Pricing routes via SPF... N/M" / "Waiting for SPF... N/M" / "Planning travel
+> legs... N/M" in the header; interim list heading reads "NEXT (PLANNER ORDER - PRICING...)"
+> until a priced plan exists. Tests: live_route progress scenario (one event per estimate job,
+> final event complete); sunken_ui pricing fixture asserts loader text "12/25" while computing.
+> `release.sh` passed (zip SHA in release message).
+> **Probe owed**: Plan pickups - loader spins with live counts, interim heading says planner
+> order, then flips to SPF order/estimate with loader gone, no reopening needed. (Icons probe
+> from 0.8.13 still owed if still missing: paste the PlanRoute /run output.)
+>
+> **Latest update, 2026-12-21 ~23:59 CET (0.8.13-dev: hover junk, map border, and missing icons):**
+> From player screenshot of 0.8.12: hover showed random translucent squares, travel icons
+> gone, map border still present. Diagnoses: (1) Junk = the filled-square halos (30px color
+> textures at leg points + 34px at destination) - removed entirely. Highlight is now a denser
+> fat polyline (4px segments every 6px) plus a hollow 4-bar ring around the destination stop;
+> per hop, lines/highlights are drawn first and mode icons second so icons sit on top.
+> (2) Border: clearing border colour did nothing against EUI Panel's framed backdrop - the
+> canvas is no longer skinned at all and its backdrop is removed outright (SetBackdrop(nil),
+> pcall-guarded) in all cases. (3) Icons: SPF leg from/to are documented fractions 0..1 but
+> "absent when this client cannot place it" (Input.Place projects via
+> C_Map.GetMapPosFromWorldPos, which may fail on Forever) - the icons seen in the 0.8.10
+> screenshot were most likely SPF's own journey pins, not ours. LiveRoute normPlace now also
+> accepts percent-format endpoints (1..100) as a robustness measure, and the release message
+> carries a /run PlanRoute probe for the player to paste back if icons are still missing, to
+> settle the actual leg endpoint format on the client.
+> Tests: sunken_ui hover assert now counts shown 4x4 highlight segments; canvas border assert
+> expects no backdrop border record; live_route teleport leg endpoint switched to percent
+> format (normalisation asserted unchanged). `release.sh` passed (zip SHA in release message).
+> **Probe owed**: screenshot - no junk boxes on hover (clean fat line + ring), no map border
+> line, icons present at flight/boat/hearth endpoints; if icons still absent, paste the
+> PlanRoute probe output from the release message.
+>
+> **Latest update, 2026-12-21 ~23:59 CET (0.8.12-dev: marker badges, hover highlight, thinner hairline, map border/legend/chips removed):**
+> From player screenshot + follow-ups: font-number badges still rendered as stretched pills
+> with off-centre numbers; header cramped against its hairline; redundant clutter on map.
+> (1) **Badges**: numbered Next/Future badges now use ForeverCore's own marker art
+> (`ForeverCore.Art.Marker(n)`, the gold numbered rings SPF draws for its stops; future
+> tinted grey via SetVertexColor), falling back to masked disc + font number when the art
+> is unavailable or returns nil (>25). Done keeps masked grey disc + OK (size re-asserted
+> after masking). (2) **Header**: title y-18, subtitle y-42, hairline 1px at y-57, columns
+> start y-60 (scrolls/divider adjusted, bottoms unchanged). (3) **Hover highlight**: invisible
+> Button zones over each Next step block and its travel-leg lines toggle pre-built highlight
+> textures (fat accent polyline segments + halos at leg icons and the destination stop) for
+> that hop on the map - no re-render on hover, so no enter/leave loops; zones are pooled and
+> rebuilt each render, highlights live in mapPool. (4) **Removals (player request)**: map
+> canvas border gone (skin.Panel border cleared to alpha 0; no-skin fallback now borderless
+> transparent backdrop), in-canvas legend caption removed (only no-stops/art-unavailable
+> states keep a caption), route-order chips and the >12 "Route: 1 -> 2" fallback deleted
+> along with routeChips(). Off-this-map list remains.
+> Tests: sunken_ui fake gains ForeverCore.Marker stub + marker counting; asserts 4 marker
+> badges, 2 masked done discs, 1px hairline, title y-18, legend/chips text absent, canvas
+> border alpha 0, and scripted zone hover showing/hiding halos. `release.sh` passed (zip
+> SHA in release message).
+> **Probe owed**: screenshot - gold marker badges round/centred?, hairline thinner with air
+> below header?, no map border/legend/chips, hover a step (title and its travel lines) and
+> confirm that hop lights up on the map and unlights on mouse-out.
+>
+> **Latest update, 2026-12-21 ~23:59 CET (0.8.11-dev: first Plan from DJ button showed nothing until reopen):**
+> Player: DJ > dungeon > QuestRoute > Plan pickups never shows the plan; closing/reopening
+> the panel reveals it. Root causes found in code + SPF source: (1) SPF `Estimate` refusal
+> vocabulary is combat/invalid/unreachable/loading/unavailable (types/API.lua), and
+> `LiveRoute.tick` aborted ALL pricing on any non-unreachable refusal - first pricing of a
+> session can answer "loading" while SPF builds its data, killing the plan at job 1.
+> (2) `Sunken.Begin` stored lastActions/lastForecast synchronously but only refreshed the
+> panel on success (or the no-stops path); failure/position-changed paths never refreshed,
+> so the panel stayed at its pre-Plan render and only a reopen (Open renders stored
+> actions/forecast, planner order, no SPF estimate) appeared to "fix" it.
+> Fix: tick retries loading/combat/nil-reason estimates every 0.25s up to 40 times per job
+> (~10s) before failing; Begin refreshes the panel immediately after storing
+> actions/forecast (planner order instantly, SPF order+estimate+travel on completion) and
+> also refreshes on pricing-failure and position-changed paths.
+> Tests: live_route loading scenario (first 3 estimates refuse "loading", route still
+> returns seconds==4); journal/auto flows unaffected (SunkenUI nil-guarded there).
+> `release.sh` passed (zip SHA in release message).
+> **Probe owed**: fresh login -> DJ button -> Plan pickups: panel fills immediately with
+> planner-order steps, then updates to SPF order/estimate without reopening; chat should
+> no longer show "Could not plan: loading" on first use.
+>
+> **Latest update, 2026-12-21 ~23:59 CET (0.8.10-dev: travel mode icons on the map):**
+> Player asked for Flight Master / Boat / Hearthstone icons on the panel map where the
+> route legs use them. SPF leg vocabulary confirmed from its source: modes flight, boat,
+> zeppelin, lift, tram, teleport, walk; `JourneyLegDetails` from/to are the leg's outer
+> LegPoints projected to API places (docks, flight masters, teleport destinations).
+> Changes: (1) `LiveRoute.collectTravel` now retains normalised leg endpoints
+> (`{z,x*100,y*100}`, fractions validated 0..1) alongside mode/text/seconds.
+> (2) Panel map draws, per hop, a faint polyline through the legs' real intermediate
+> places (replacing the straight stop-to-stop connector for hops that have travel), with
+> mode icons at leg ends - flight masters at BOTH flight ends, ferry/zeppelin docks at
+> both ends, lift/tram arrows, hearthstone icon (INV_Misc_Rune_01) at a hearthstone
+> teleport's destination, TaxiNode atlas for other teleports; walk legs get no icon.
+> Icons are deduped per kind+pixel and respect zoom/pan via plotPoint.
+> (3) Icon art is SPF's own client-proven choice: atlases taxinode_alliance/horde/neutral
+> (by player faction), flightmasterferry, poi-door-arrow-up/down - each checked with
+> C_Texture.GetAtlasInfo before SetAtlas; zeppelin uses SPF's bundled media file;
+> anything unavailable falls back to a small mode-coloured dot.
+> Tests: live_route asserts endpoint retention/normalisation; sunken_ui fixture legs gain
+> endpoints + a boat leg, fake gains SetAtlas/C_Texture/string-path counting; asserts 4
+> atlas icons (2 flight + 2 boat) and 1 hearthstone icon per render. `release.sh` passed
+> (zip SHA in release message).
+> **Probe owed**: priced plan screenshot - flight/boat/hearth icons visible at the right
+> places (atlas names are SPF-proven on this client, INV_Misc_Rune_01 is the standard
+> hearthstone item icon; SetTexture/SetAtlas failures fall back to coloured dots, so a
+> dot where an icon was expected names the missing asset), plus still-pending badge
+> roundness and zoom/pan checks.
+>
+> **Latest update, 2026-12-21 ~23:59 CET (0.8.9-dev: HOTFIX 2 - OnEscapePressed on plain Frame):**
+> Same class as 0.8.8: first open from the DJ button threw
+> `QuestRouteSunkenFrame:SetScript(): Cannot assign script handler for 'onescapepressed'`
+> at SunkenUI Open line 1107. Plain Frames reject OnEscapePressed on this client too.
+> ESC-close is actually provided by UISpecialFrames registration (already present); the
+> handler only synced the `isOpen` flag. Fix: assignment pcall-guarded, and `isOpen` now
+> syncs via pcall-guarded OnHide instead. Full SetScript audit done: OnEvent (event
+> frames), OnEnter/OnLeave/OnClick (buttons), OnMouseWheel (ScrollFrame + canvas),
+> OnDragStart/Stop + OnMouseDown/Up + OnUpdate (main Frame/canvas) are all supported and
+> already proven in game; only OnDoubleClick and OnEscapePressed were unsupported. Dead
+> `UI.lua:170` has the same pattern but is not in the TOC load list / release zip.
+> Test fake now mimics the client: SetScript errors for OnDoubleClick/OnEscapePressed on
+> plain Frames; asserts OnHide present and OnEscapePressed absent on the panel; empty-state
+> ESC simulation updated to Hide + OnHide. `release.sh` passed (zip SHA in release message).
+> Probe owed: first DJ-button open is error-free, ESC still closes, plus pending badge/
+> zoom checks from 0.8.7-0.8.8.
+>
+> **Latest update, 2026-12-21 ~23:59 CET (0.8.8-dev: HOTFIX for 0.8.7's broken panel creation):**
+> 0.8.7 errored in game: `Frame:SetScript(): Cannot assign script handler for
+> 'ondoubleclick'` at SunkenUI Open. Plain Frames do not support OnDoubleClick (buttons
+> only). The error aborted the creation block at the map-handler assignments, so the
+> divider and ALL footer buttons were never built; frame local was already set, so later
+> opens showed the half-built panel (player screenshot confirms: hairline/X/header fine,
+> footer empty, map blank because Plan could not be pressed). Fix: OnDoubleClick removed;
+> double-click reset now detected manually in OnMouseDown (two Left presses <0.35s apart
+> via GetTime); OnMouseWheel/OnMouseDown/OnMouseUp assignments pcall-guarded so an
+> unsupported handler can never abort creation again. Test updated: fake GetTime, rapid-
+> pair reset asserted, OnDoubleClick script asserted absent. **0.8.7 zip is broken - do
+> not use; 0.8.8 supersedes it.** Probe owed: panel builds with buttons, zoom/pan/reset
+> work, badges round (still unverified - player's screenshots so far had no priced plan).
+>
+> **Latest update, 2026-12-21 ~23:59 CET (0.8.7-dev: map zoom/pan, real masked circles, drawn X, hairline, spacing):**
+> From player screenshot of 0.8.6-era panel: badges rendered as SQUARES (the 0.8.5
+> `tex:SetMask` shortcut silently fails on Forever), X missing/doubled, check glyphs as "?",
+> header cramped, map letterboxed. Changes:
+> (1) **Badges**: proper MaskTexture API - `listHolder:CreateMaskTexture()` +
+> `SetAllPoints(badge)` + `SetTexture(TempPortraitAlphaMask, CLAMPTOBLACKADDITIVE x2)` +
+> `tex:AddMaskTexture(mask)`, pcall-guarded; `SetMask` shortcut as second try; square-disc
+> pixel strips as final fallback. Number label nudged 1px down for optical centring.
+> (2) **Close X**: drawn from two rotated bar textures (SetRotation ±45°) on a dark bg with
+> accent hover - no font glyph, no skin CloseButton (both failed in game: glyph missing,
+> text label off-centre/doubled). Skin CloseButton no longer called.
+> (3) **Hairline**: 936x2 accent texture at y=-50 under the subtitle, recoloured from live
+> accent every render.
+> (4) **Map zoom/pan**: canvas mouse-enabled + SetClipChildren (pcall-guarded). Wheel zooms
+> 1.25x/notch around view centre (1x..8x); left-drag pans with art following cursor
+> (GetCursorPosition deltas / effective scale, clamped so art covers plot); double-click
+> resets. View resets on dungeon change. Tiles now cropped to the plot rect with adjusted
+> texcoords; dots/connectors outside the view are skipped (not counted as off-map -
+> plotPoint returns "view" vs "top"). Pan refreshes throttled to 50ms and preserve both
+> scroll columns. Wheel over the map zooms instead of scrolling that column.
+> (5) **Spacing**: title y-16, subtitle y-38, 5px extra before section headings (except
+> first), line heights 18/34, timeline min step height 28, action lines indented 30 vs
+> title 26.
+> Tests: sunken_ui fake gains CreateMaskTexture/AddMaskTexture + GetCursorPosition; asserts
+> hairline texture, CloseButton never called, and scripted wheel-zoom/drag-pan/double-click
+> via the real canvas scripts. `release.sh` passed (see release message for zip SHA).
+> **Probe owed (0.8.7 screenshot)**: badges actually round now?, X single+centred?, hairline
+> accent line visible?, wheel zoom/drag pan behave + no leak outside canvas border,
+> spacing, plus still-owed DJ button/world-map checks from 0.8.2-0.8.6.
+>
+> **Latest update, 2026-12-21 ~23:55 CET (0.8.6-dev: exact tour ordering):**
+> Player reported the Tanaris stop placed last although closest. Root cause candidate:
+> `LiveRoute` ordered stops with greedy nearest-neighbour seeded from each first stop only
+> (n candidate tours), which can miss the optimum even when the optimal tour starts at the
+> closest stop (greedy second choice is a trap; proven with a directed-matrix
+> counterexample: NN 79 vs exact 73, both starting at the closest stop). Fix: exact
+> Held-Karp DP over the directed SPF estimate matrix for n<=12 (runs after NN, replaces it
+> only on a strictly cheaper tour, so tie behaviour and all existing flow tests are
+> unchanged; also rescues cases where every greedy seed dead-ends). >12 stops keep NN.
+> Regression test in `live_route.lua` encodes the counterexample matrix. Note SPF costs are
+> travel times over the known flight/boat network, not geographic distance, and later
+> fixed-origin legs exclude hearthstone/teleports, so an exact optimum can still end at a
+> geographically close stop if returning from it is expensive - the travel legs now shown
+> in the timeline make that visible. `release.sh` passed; `QuestRoute-0.8.6-dev.zip`
+> SHA-256 in the release message. Supersedes 0.8.5-dev (itself unprobed in game; one 0.8.6
+> screenshot now covers DJ button, world map, header/90%, timeline badges, travel legs,
+> and whether Tanaris ordering changed).
+>
+> **Latest update, 2026-12-21 ~23:50 CET (0.8.5-dev: map-maximised layout, masked badges, travel legs, black border, X fix):**
+> Player screenshot of 0.8.4 showed: strip-built timeline discs jagged with off-centre
+> numbers, done checks rendering as "?" in the EUI font, cyan 1px border, X glyph doubled
+> and off-centre, world map letterboxed tiny in a near-square canvas. All fixed here (these
+> badge/border/X/travel changes were implemented after the 0.8.4 screenshot but never
+> released - 0.8.5 is the first zip containing them):
+> (1) **Layout maximises the map**: panel 960x560 (clamped to screen), timeline column 364px,
+> map column 552px, canvas 538px wide with height computed per render from the world art
+> layer's own aspect ratio (`plotH = plotW * layerHeight/layerWidth`, clamped 170..420;
+> canvas resized only when the computed height changes). No more letterboxed square.
+> (2) **Badges**: strip discs replaced by one colour texture per disc clipped with the
+> client's built-in circular alpha mask (`SetMask("Interface\\CharacterFrame\\TempPortraitAlphaMask")`,
+> pcall-guarded, square fallback); done label is now "OK" not a check glyph.
+> (3) **Border black** (0,0,0,1) on main frame and map canvas fallback.
+> (4) **Close X**: dedicated button - EUI `S.CloseButton` glyph alone when skinning is on
+> (no competing "x" label; label hidden if skin arrives later), plain centred x otherwise.
+> (5) **Travel steps**: `LiveRoute` now collects SPF `PlanRoute` legs sequentially per hop
+> after ordering (player->stop1->...->finish if any), stored as `plan.travel[destIndex]`
+> {mode,text,seconds}; NEXT timeline renders player legs above step 1 and hop legs between
+> stops, each as SPF's own leg text plus duration. Absent/failing PlanRoute = no travel lines.
+> Tests: live_route travel scenario (sequential calls, chained places, failed hop tolerated),
+> sunken_ui asserts (960 panel, 538x309 aspect-sized canvas in fixture, 6 masks, black
+> border recorded, no "x" label, travel text positions/durations). `release.sh` passed;
+> `QuestRoute-0.8.5-dev.zip` 61,613 bytes, SHA-256
+> `69adba2ddb8f874badc59d814fb959139e0a986beab096f7b52de5da60ce7b65`. Supersedes 0.8.4-dev.
+> **Probe owed (one screenshot of 0.8.5 covers all)**: masked badge roundness/number
+> centring, black border, X glyph single and centred, travel legs present between stops,
+> map fills canvas width without letterbox, both continents' art present (world-layer
+> caveat from 0.8.3 still applies), DJ header button from 0.8.2.
+>
+> **Latest update, 2026-12-21 ~23:35 CET (0.8.4-dev: Done/Next/Future timeline steps):**
+> Left panel route steps are now a graphic timeline, fully in-code (no image assets):
+> filled discs built from 2px horizontal texture strips. Sections: DONE (completed quests,
+> grey discs with check label, solid grey connector), NEXT (SPF-order stops, accent-filled
+> numbered discs in the live EUI accent, solid accent connector, dark number text), FUTURE
+> (locked steps continuing the numbering, dim discs, dashed grey connector). Connectors are
+> drawn before discs so lines pass behind them. The old COMPLETED text section is gone
+> (merged into DONE); IN PROGRESS/INSIDE/ITEM STEPS/WARNINGS remain as compact lists below.
+> DONE only renders when completed quests exist. Watch for: the check glyph rendering in
+> the EUI font (tofu = swap labelText to "OK"), disc strip edges at small size.
+> Tests: circle labels 1/2/3/check asserted, >=40 disc/connector textures in the fixture
+> render, headings DONE/NEXT. `release.sh` passed; `QuestRoute-0.8.4-dev.zip` 60,433 bytes,
+> SHA-256 `24e84b1a18119cd6ac7db22c8feb7cc50b90b8154d915232ef272cedf879c256`. Supersedes
+> 0.8.3-dev. Still owed: in-game probes for 0.8.2 DJ button, 0.8.3 world map/header/90%,
+> and now the timeline rendering - one screenshot of 0.8.4 covers all three.
+>
+> **Latest update, 2026-12-21 ~23:20 CET (0.8.3-dev: world map both continents, header padding, solid 90%):**
+> Player screenshot of 0.8.1 in game confirmed: Marvon stop #1 present (started-chain fix
+> works), EK pins correctly placed, but Tanaris off-map, title clipped to top border,
+> duplicated map title/caption, border thick/dark. 0.8.3 changes: (1) map is now the single
+> top-level **world** map (e.g. Azeroth) so both continents show; stops plot via direct
+> `GetMapRectOnMap(zone, world)`, falling back to composed zone->continent->world rects,
+> schematic only as last resort (caption says so); tile cap raised 64->128 for world art.
+> Caption is now a legend, not a repeated title. (2) Header padding: title -14, subtitle
+> -35, close X 24px at -9 (centred on the title row). (3) Main frame backdrop is explicit:
+> solid panel colour at **0.90 alpha, 1px accent border** - `S.Shell` no longer called on
+> the main frame (buttons/fonts still EUI-skinned). Tests cover: no Shell call, backdrop
+> alpha/edge recorded by the fake, title point -14, Azeroth title, Tanaris plotted via
+> composed rect (direct world rect deliberately absent in fixture), legend caption.
+> `release.sh` passed; `QuestRoute-0.8.3-dev.zip` 59,538 bytes, SHA-256
+> `304c9e3aaca0002d3542c20de3524a90ab4e83f0d43eebe6019c3bad9a7a44d0`. Supersedes 0.8.2-dev.
+> **Probe owed**: install 0.8.3, screenshot panel - verify both continents render on the
+> world art (world layer may be continent-assembled; if only one continent's art appears,
+> fall back to tiling each continent into its world rect), Tanaris pin #1 on land, header
+> spacing and 90%/1px border look right. Also still owed from 0.8.2: DJ header button probe.
+>
+> **Latest update, 2026-12-21 ~23:05 CET (0.8.2-dev: DungeonJournal header button replaces panel picker):**
+> The panel dungeon picker is removed. QuestRoute now injects a "QuestRoute" button into
+> DungeonJournal's own dungeon header at runtime (no DJ files modified): parented to
+> `ForeverDungeonJournalFrame.headerPanel`, anchored LEFT of `dungeonRouteButton` RIGHT
+> (+6px, falling back to lfg/location buttons), UIPanelButtonTemplate + `FDJ.OwnFonts` +
+> DJ gold label, skinned via EUI `S.Button` when available. Source-derived from DJ 3.0.14
+> (`Core/Journal.lua`: named main frame created in its PLAYER_LOGIN handler, headerPanel
+> inside the content panel that hides on the home view, `FDJ.GetSelectedDungeon()` public
+> getter at line 16705). Injection runs on PLAYER_LOGIN/PLAYER_ENTERING_WORLD with bounded
+> C_Timer retries (20 x 1s) and again on panel Open; idempotent (one button). Click reads
+> `GetSelectedDungeon()` (fallback: stripped dungeonTitle text), calls `SetDungeon(name)`
+> then `Open()`. `/qr` still opens the panel for the last selected dungeon (default Sunken
+> Temple). Tests: `sunken_ui.lua` now asserts no picker button and covers injection
+> (parent, OwnFonts, select+open, idempotence, title fallback); journal_flow/auto_flow
+> still pass with the event-frame registration. `release.sh` passed;
+> `QuestRoute-0.8.2-dev.zip` 59,260 bytes, SHA-256
+> `9e11fd061be4ec14f583929a8056d14953ab8a0903970291fd2d327a10897f32`. Supersedes 0.8.1-dev
+> (which itself is unprobed in game). **Probe owed**: install 0.8.2, open any dungeon in
+> DungeonJournal, confirm the QuestRoute header button appears right of Route, click it,
+> confirm panel opens for that dungeon; screenshot welcome. If the button is missing,
+> paste `/qr probe` output (DJ version/frame creation order may differ in the installed build).
+>
+> **Latest update, 2026-12-21 ~22:50 CET (0.8.1-dev: EUI skinning, single continent map, started-chain fix):**
+> Player screenshots of 0.8.0 showed the panel renders in game but looked stock Blizzard
+> (template buttons, Blizzard fonts, purple palette) with empty per-zone pseudo-maps.
+> 0.8.1 fixes all three complaints plus a chain bug found from the same session:
+> (1) **EUI Skinning API**: panel registers `EllesmereUI.RegisterSkin("QuestRoute", ...)`
+> (apiVersion 4, github.com/EllesmereGaming/EllesmereUI SKINNING_API.md) and paints via
+> `S.Shell/S.Panel/S.Button/S.CloseButton/S.Font`; headings, dots and chips use the live
+> accent (`S.GetAccentColor()`, re-read every render, `OnLooksChanged` re-renders);
+> fallback without EUI/skin is flat dark buttons + Forever-default bronze accent #DCA77F
+> and EUI global font path when available. TOC OptionalDeps now includes EllesmereUI.
+> (2) **Single continent map** replaces per-zone boxes: continent chosen by stop majority,
+> art tiled via `C_Map.GetMapArtLayers/GetMapArtLayerTextures` (same contract as Blizzard's
+> map canvas; cf. dungeon-questie's Artwork.lua on the same client family), stops plotted
+> through `C_Map.GetMapRectOnMap(zone, continent)`, route line in SPF order, dim future
+> dots, white "you" dot; other-continent stops listed as "Off this map", never plotted at
+> invented positions; schematic fallback with caption if art/rects unavailable.
+> (3) **Started-chain objectives**: quest 3445 (The Sunken Temple, "Find Marvon Rivetseeker
+> in Tanaris.") produced no stop because `JournalData.buildObjective`'s talk-to fallback
+> only accepted speak/talk prefixes. It now also accepts find/report to/return to/go to/
+> seek/meet (+ hand-in NPC name immediately after, so collect/delivery text still refuses).
+> Verified against real DJ 3.0.14 scratch data (`dj/repro_3445.lua`): objective resolves to
+> Marvon, Tanaris 1446 52.6,45.8 and the planner emits the stop. journal_data now 111 checks.
+> `release.sh` passed; `QuestRoute-0.8.1-dev.zip` 58,688 bytes, SHA-256
+> `634dcf6c6e517ac3ee2e2db7262a163acea13b672c5efca5b74d23324c1bd285`. Supersedes 0.8.0-dev.
+> **Probe owed for 0.8.1**: install manually, screenshot panel (style + continent map dots -
+> check for Y-flip), Plan Sunken Temple and confirm Marvon Broken Pillar stop appears.
+> Residual: Jammal'an/Haze of Evil objectives remain unstructured in DJ (inside-dungeon
+> steps, shown as in-progress/no-stop, not routed outside).
+>
+> **Latest update, 2026-12-21 ~22:40 CET (panel UI + all dungeons, 0.8.0-dev):**
+> `SunkenUI.lua` is now a full panel in the 0.5 EllesmereUI-style palette (theme borrowed via
+> `EllesmereUI.GetThemeColor` when present): left column lists the route in SPF order, future
+> locked steps, in-progress quests with no routable stop, inside-only steps, item steps,
+> completed quests and journal warnings; right column is a per-zone map (numbered stop dots
+> in route order with same-zone connectors, dim dots for locked future takes, white "you"
+> dot at the priced origin, route-order chips). Zones are plotted in separate boxes because
+> coordinates are per-zone. Position persists in `QuestRouteDB.ui`. `SunkenTemple` now stores
+> `lastActions`/`lastForecast` and refreshes the panel when pricing completes.
+> Dungeon selection: `JournalData.Dungeons()` returns sorted canonical DJ dungeon names with
+> quest lists; `Sunken.currentDungeon` (default Sunken Temple) drives `Read()`/prints, and
+> `SetDungeon()` cancels the watch/journey and clears stored plans. The picker button
+> (top-right) lists all such dungeons. Chat prints use the selected dungeon name. The module
+> name `SunkenTemple` is now historical only.
+> Tests: `sunken_ui.lua` rewritten with a capable fake (buttons, picker selection, drag save,
+> SPF-order rendering incl. completed section, map dots, empty state); `journal_data.lua` 108
+> checks (Dungeons); `journal_flow.lua` gains a switch-to-Deadmines-and-back flow.
+> `bash dev/tools/release.sh` passed (journal_data 108, chain_planner 200, auto_replan 96,
+> foreverrules OK) and built `QuestRoute-0.8.0-dev.zip` (55,716 bytes, SHA-256
+> `ac9af065d1e7818164c96469cb38a57f8e9c89631f37749cc5dcbc5ba488170f`).
+> **Not in-game verified:** panel rendering, picker, and any non-Sunken-Temple dungeon need a
+> player probe of 0.8.0-dev (install manually, `/qr probe`, open panel, Plan for Sunken Temple
+> and one other dungeon, paste output). The 0.7.0-dev zip from the item-step fix is superseded.
+>
+> **Latest update, 2026-12-21 ~22:04 CET (pickup after previous agent stopped in flight):**
+> Item-step satisfaction is implemented and the full release gate passes. `CharacterState.Read`
+> now reads bag counts for `item`-mode `preGroups`/`chainGroups` (and pseudo item records)
+> regardless of the dependent quest's active state, each item queried once per read; an
+> unreadable count stays absent, never zero. `ChainPlanner`'s view builder now carries
+> `state.itemCounts` (it was silently dropped by the field whitelist — `planObjective` read
+> counts from `state`, but prerequisite grouping only sees the view), `normalizeGroups`
+> preserves an explicit item `count`, and an item group is satisfied by possession
+> (`have >= required`, default 1; journal `quality` is never treated as a quantity).
+> Tests: `chain_planner.lua` 200 checks (5 new), `character_state.lua` new item-step section,
+> `auto_flow.lua`'s final scenario ("item acquisition unlocks a journal prerequisite") passes.
+> `bash dev/tools/release.sh` passed end to end (all suites, `luac5.1 -p` on every lua file,
+> `foreverrules: OK`) and rebuilt `QuestRoute-0.7.0-dev.zip` (50,402 bytes, SHA-256
+> `2eca82daed9c08d8f1c899e9b4545763fc2100ca078a4a77ed5f8becae58c68f`, TOC files only).
+> Player's in-game probe of this build (2026-12-21, client 1.60.1/71542, interface 16001):
+> SPF 2.18 with Estimate/NavigateRoute present and no "player origin unsupported" line;
+> DungeonJournal 3.0.14 resolved with candidates=25, expanded=62, missing=0, warnings=1
+> (count only — warning text prints on Plan); level 50 Alliance, position 1444 45.144,25.366.
+> This verifies the probe path only, not any journey. Next: player's Plan pickups output.
+> Plan pickups output (player-reported, same session, standing at 1444 45.144,25.366):
+> SPF priced 4 frontier stops live in 27m02s — Lord Grayson Shadowbreaker, Stormwind City
+> 48.4,50.2 (take Chillwind Point); Brohann Caskbelly, Stormwind City 69.5,40.4 (take
+> In Search of The Temple); Commander Ashlam Valorfist, Western Plaguelands 42.8,84.0
+> (take Dispelling Evil); Ancient Egg, The Hinterlands 57.6,86.8 (objective). The single
+> warning is quest 3447: turn-in text "Altar of Hakkar, Sunken Temple" differs from inside
+> pin "Idol of Hakkar" (inside hand-in; no outside stop affected). Forecast lists 12 locked
+> future takes in coherent chains (Brohann 6-deep to Into The Temple of Atal'Hakkar; Marvon
+> Tanaris Stone Circle chain; Ashlam WPL chain; Yeh'kinya's The God Hakkar behind Ancient
+> Egg). Wrong-faction (2) and wrong-class (14) notes filter correctly for a level-50
+> Alliance Hunter. Three in-progress quests get no objective stop because DJ structured
+> data has no objective location — Jammal'an the Prophet, The Sunken Temple, Haze of Evil —
+> correctly not invented, but the tour does not guide those objectives. The Essence of
+> Eranikus item take is inside, also no outside stop. Muigin and Larion appears nowhere:
+> consistent with already completed (completed quests print nothing), unconfirmed — if it
+> is still in the player's log, that is a coverage gap. Journey dispatch (Go) not yet
+> player-confirmed.
+> Still **not in-game verified** beyond the probe and Plan pricing and no independent second-agent review of this fix: next step
+> is the player's manual install + `/qr probe` + Plan inspection. `QuestieSupplement` remains
+> unintegrated (110 checks, not in TOC/release zip); the whole-chain pre-dungeon itinerary is
+> still not built (forecast only). The sections below predate this fix; where they say
+> `chain_planner` was incomplete at 155 checks or the 20:07 zip was current, this block wins.
+>
+> **Latest update, 2026-12-21 ~20:00 CET:** The QuestieDB supplement remains **unintegrated**:
+> it is not in the TOC, release gate, or planner. Its reviewer/implementer corrected objective
+> tuple interpretation, reputation and kill-credit entries, item starts, instance/sentinel handling,
+> and QuestieDB-vs-client objective indices. Parent added a regression and a conservative guard:
+> multiple different starter/finisher NPCs or objects are not arbitrarily selected without faction
+> or player-choice knowledge; they are retained as alternatives. `lua5.1 dev/tests/questie_supplement.lua`
+> passed **105 checks**. Real QuestieDB 1.1.15 emulator smoke passed with 12 fixture quests, 1066
+> areas, 11 pickups, 8 hand-ins, 3 objective applications, 3 points and 1 conflict. Run it from
+> `~/.hermes/profiles/van-cleef/cache/scratch/qdb-v1.1.15` with `lua5.1 ../dj/smoke_supplement.lua`;
+> its relative emulator paths fail from the QuestRoute repository. The smoke uses fabricated blank
+> quest snapshots and does not validate client behavior or journal/planner integration. Item starts,
+> multiple alternatives, extra objectives, progress matching and QuestieDB map provenance still
+> require end-to-end decisions. Do not present this as shipped or fully safe.
+>
+> The DungeonJournal chain changes were left incomplete at one worker's iteration cap: OR-group,
+> breadcrumb, item-step and done-by modeling changed, but new tests were missing and the old
+> `journal_data.lua` fixture failed. A continuation was dispatched as `deleg_fafa0d02` to complete
+> these and test them. Recheck the live worker status and files before editing its assigned modules;
+> if it did not finish, continue from the diff rather than assuming success. No release gate has
+> passed since its changes. The old 0.7.0-dev zip is stale and must not be used.
+>
+> **Additional WIP, 2026-12-21 (after 19:40 section below):** Independent reviews found real DJ
+> `choice` groups mis-modeled as AND, breadcrumb/item pseudo-step issues, `QUEST_DONE_BY` ignored,
+> QuestieDB supplement's objective tuple/index/item-start interpretation errors, and other genuine
+> coverage gaps. At that time two workers were fixing `JournalData`/`ChainPlanner`/
+> `CharacterState` and `QuestieSupplement` respectively. **Do not ship or use the old zip.**
+> The earlier 19:40 summary is historical while those files are being edited.
+>
+> Parent improved `AutoReplan`/`SunkenTemple`: genuine async completion instead of polling an old
+> SPF stop; held-stop pause distinguished via `Journey().guided`; combat and loading retries;
+> a foreign journey takeover stops the watch; coalesced ownership races and stale/empty signatures
+> covered; permanent errors clear QuestRoute's stale route; duplicate Go does not rewind; preview
+> refuses while a journey is watched rather than silently disabling it. `PLAYER_ENTERING_WORLD` and
+> `PLAYER_CONTROL_GAINED` retry work after missing positions. `Core.PlayerSpot` rejects `(0,0)` and
+> nonnumeric/secret/out-of-range coordinates. 2026-12-21 host commands `lua5.1 dev/tests/auto_flow.lua`,
+> `auto_replan.lua` (96 checks), `live_route.lua`, `spf_contract.lua` passed; `git diff --check` passed.
+> A review report suggested arithmetic on false in `LiveRoute`: explicit unreachable-first and
+> unreachable-final regression tests pass on the existing implementation; no crash was reproduced.
+> All event/ownership tests use a fake SPF/client; in-game behavior is still unverified.
+>
+> **Current WIP, 2026-12-21 ~19:40 CET — NOT SHIPPABLE / NOT IN-GAME VERIFIED.** The player
+> rejected manual replanning and asked for DungeonJournal information to be used fully; do not
+> present 0.7.0-dev as satisfying that request. He also explicitly requested this handoff. Branch
+> `master`, base `88df287`, working tree dirty with many untracked modules/tests: run `git status`
+> before touching anything. `QuestRoute-0.7.0-dev.zip` is OLD; do not deploy, claim it contains the
+> new changes, or overwrite the user's Windows install. Product direction below still applies.
+>
+> **Integrated since 0.7.0-dev:** `AutoReplan.lua` is in the TOC. A manually started Sunken route
+> watches quest/log, level and bag events, replans with debounce, retries combat/loading/state/motion,
+> checks SPF ownership immediately before dispatch and does not replace paused/foreign guidance.
+> Empty-frontier route is cancelled by QuestRoute but its watch remains active. Synthetic
+> `dev/tests/auto_flow.lua` exercises these cases; `auto_replan.lua` checks state handling. Player
+> has not tested this in-game and known caveats remain below.
+>
+> `JournalData.lua` now resolves pickup/hand-ins across DJ `QUEST_PREREQ_DETAILS`,
+> `QUEST_START_MAPS`, and `TURNIN_SPOTS`, rejecting contradictory names/locations; reads structured
+> `routeGoals` for multiple outside objective areas; uses instance evidence; stops treating routing
+> hint `routeAsk` and objective `requiredItems` as universal pickup gates. `CharacterState.lua` reads
+> goal item counts, and `ChainPlanner.lua` routes each remaining goal and limits prerequisite work
+> to eligible candidate closures. `Forecast` exposes some locked pickups in chat, **not an optimised
+> whole-chain tour**. It is not sufficient to satisfy the player's whole-chain routing request.
+>
+> **Offline proof:** on 2026-12-21 `journal_data.lua` 91 checks; `chain_planner.lua` 155 checks;
+> `auto_replan.lua` 91 checks; `auto_flow.lua` passes; `character_state.lua` and `journal_flow.lua`
+> pass. The scratch `dj/smoke_integrated.lua` loaded published DJ 3.0.14 and, with a **synthetic**
+> level-50 Alliance Hunter and 3 assumed active quest IDs, found 4 current stops (previously 3),
+> including the journal's `routeGoals` for Muigin and Larion; SPF was a stub, not the live client.
+> Last comprehensive release run predates these edits. A release must run all current tests,
+> static Forever rules and packaged-zip tests; no new candidate artifact is endorsed yet.
+>
+> **Not wired:** `QuestieSupplement.lua` + `dev/tests/questie_supplement.lua` (70 synthetic
+> checks) are exploratory: not in TOC or release. Review its assumptions before integrating,
+> especially item-start drop locations vs actual pickup actions, faction-specific trainer choice,
+> inside/outside disambiguation, multi-objective alternatives, and QuestieDB's partial objective
+> progress. A real QDB 1.1.15 emulator smoke exists in profile scratch `dj/smoke_supplement.lua`;
+> its 12 records are synthetic blank snapshot fields, not the real DJ snapshot. Runtime data is
+> read from addons; do not copy DungeonJournal's All Rights Reserved source/data into this repo.
+>
+> **Immediate work:** (1) integrate a safe QuestieDB supplement or equivalent and cover every DJ
+> chain objective/pickup/hand-in, including multi-target goals and alternatives, missing gates,
+> item-start mechanics, prior visits/choice chains and conflicts. `Data/QuestUpdates.lua` around
+> 9008–9194 contains useful `routeGoals` currently missed by the old version. `QUEST_DONE_BY`
+> and `choice` semantics require explicit handling: current chain adjacency assumes AND. (2) Build
+> a true pre-dungeon whole-chain itinerary using live, directional SPF estimates, precedence and
+> predicted future steps; current forecast only prints later pickups, not all objectives/hand-ins,
+> and SPF receives only actionable frontier. Avoid claiming global optimality. (3) Resolve remaining
+> auto-replan failure/retry cases and static review issues; `AutoReplan` still has a legacy default
+> polling job not used by Sunken integration, and event/combat/arrival semantics need live checks.
+> (4) Generalize dungeon selection after Sunken validation, as originally requested.
+>
+> **Live probe owed:** user reported DJ 3.0.14, Forever client `1.60.1/71542` (Dec 16 2026), SPF
+> API 2.18 and QuestieDB 1.1.15 contract 6. These are player-reported/probe results for the *old*
+> build, not proof this WIP works in-game. After code, tests, independent review and new package,
+> ask player to install manually (backup folder outside `AddOns`), run `/qr probe`, use Plan and
+> inspect output before Go; obtain actual quest state and route observations. Do not invent it.
+>
+> **0.7.0-dev prototype, 2026-12-21:** Player explicitly asked to build the DungeonJournal companion.
+> `JournalData.lua`, `CharacterState.lua`, `ChainPlanner.lua` and `LiveRoute.lua` are wired into the TOC
+> and Sunken Temple UI. They read the installed journal, evaluate the player's live quest state, and send
+> currently actionable outside frontiers to SPF. Unknowns block unsafe assumptions; no entrance is sent.
+> Host fixtures and a scratch smoke against published DungeonJournal 3.0.14 passed; no new client test yet.
+> Integration is not a full quest tour: no automatic replan, no general dungeon picker, incomplete objective
+> and gate/hand-in support. The first client check is `/qr probe` then `/qr` → Plan pickups, before Go.
+> Candidate artifact `QuestRoute-0.7.0-dev.zip` SHA-256
+> `60ecd63610f1896c21d61316830f70f89285bc71d345c9444e0b500ad63f953a`; extracted-zip adapter, state,
+> chain planner, journal flow, route and UI tests passed, plus Forever static checks (WARN 10 remains).
+> Offline DJ 3.0.14 smoke under a synthetic level-50 Alliance Hunter with the three reported active quest
+> IDs produced three pickup stops and an SPF-stub submission; this is not the player's complete log or a
+> real SPF journey. Release scripts do not run the obsolete `sunken_flow.lua` (superseded by journal flow).
+> Source edits remain uncommitted; save any new user files before changes; never deploy to Windows remotely.
+>
+> **Product direction, clarified by the player:** QuestRoute is a companion to Exehn's DungeonJournal,
+> not a replacement journal or an independent curated dungeon guide. Its job is to navigate **all applicable
+> quests for the selected dungeon**, including prerequisite work before entry and hand-ins afterward. Read
+> the installed journal's dungeon quests, chain information, locations and notes without copying/bundling
+> its protected content; use the live quest log, completion, level, faction/class and location, then SPF's
+> live travel estimates to produce practical journeys. Account for unfinished chain objectives, ordering,
+> item/inside starts and separate dungeon visits; show unknown gates/locations or conflicts instead of
+> claiming completeness. Re-plan when character or quest state changes; do not promise a global optimum.
+> Keep DungeonJournal as the guide/UI of record and QuestieDB as an optional gap-filler if necessary.
+> This is the intended design, not an implemented or live-tested integration. Start by validating it on
+> Sunken Temple, then generalize across journal dungeons; see the probe and unresolved issues below.
+>
+> **Latest: 0.6.1-dev Sunken Temple prototype, 2026-12-21.** The 0.4/0.5 sections below are historical,
+> not evidence of live functionality. The build is uncommitted. See README.
+> On Forever build 1.60.1/71542, the 0.6.0-dev probe confirmed SPF 2.18 answered, but QuestieDB 1.1.15
+> refused contract 7. That was our error: the stable release supports contracts 1–6. The new prototype
+> requests contract 6. The real 1.1.15 Forever release was loaded with QuestieDB's offline client emulator;
+> it rejected 7, accepted 6 and returned a QuestRoute snapshot. Player's live 0.6.1-dev probe on
+> 1.60.1/71542 reports `contract6 provider=6 candidates=14 expanded=39 missing=0`; SPF 2.18 returned
+> a player-origin estimate. This confirms the probe path only, not quest eligibility or a valid journey.
+> It uses installed QuestieDB contract 6, reads composed quest/entity data at runtime, follows prerequisite
+> IDs, flags unsupported gates, and uses SPF v2.13+ for one directional live estimate per timer tick.
+> Start `/qr` for the prototype buttons or `/qr probe` for diagnostics. SPF player-origin estimates include
+> known flights and a hearth only if SPF learned it; later fixed-origin legs cannot price future teleports.
+> Candidate IDs are incomplete. Two sources disagree on the ST entrance: ForeverDB's previously stored
+> Swamp of Sorrows 77.3,35.9 versus QuestieDB support 69.9,53.5; neither was measured in this client's build.
+> Linux did not modify Windows files. Player's live Plan pickups on 1.60.1/71542 produced no pickup stops,
+> only the unverified entrance. QuestRoute marked Jammal'an the Prophet, The Sunken Temple, and Muigin and
+> Larion in progress; In Search of The Temple and The God Hakkar requirements unverified; several subsequent
+> quests prerequisite not turned in, Essence of Eranikus item-started, and Eranikus Tyrant of the Dream as
+> level 60. Do not treat the entrance-only itinerary as a completed quest plan; investigate missing gates,
+> chain objectives, and source coverage before asking the player to send a journey. SPF journey dispatch
+> and locations remain unverified in-game.
+> Investigation against official QuestieDB 1.1.15 Forever release and its offline emulator (not the player's
+> actual complete quest log): `specialFlags=2` on quest 1448 trips the blanket unknown-gate check;
+> quest 3528's `requiredSourceItems={10663}` does the same, and the early return prevents its prereqs from
+> being visited at all. The release's metadata and Questie describe the flag as event/exploration-related;
+> confirm exact eligibility semantics rather than treating every nonzero flag as a gate. Quest 3528's item
+> requirement semantics also need verification—do not claim it blocks acceptance just from that field.
+> DungeonJournal 3.0.14 `QuestChains.lua` explicitly lists both chains; build regression fixtures against
+> the installed journal integration, including objective/turn-in steps, not just QuestieDB's candidate IDs.
+> Player confirmed he uses Exehn's DungeonJournal (`ForeverDungeonJournal`), including its curated quest
+> chains and notes, and asked whether QuestRoute can use it in place of QuestieDB. Examined public Forever
+> release 3.0.14, matching the player's reported installed version: `SOURCES.txt` credits QuestieDB and Polestar data,
+> community reports and in-game checking; `Core/Bootstrap.lua` exposes `ForeverDungeonJournal_NS` and
+> `Data/Dungeons.lua`, `QuestChains.lua`, `QuestMaps.lua`, `QuestUpdates.lua` hold relevant quest/chain data.
+> This is an undocumented internal interface, not live-integrated. Journal is listed All Rights Reserved;
+> don't bundle its code/notes without permission. Investigate a read-only adapter for the user's installed
+> addon, preserve journal notes in their original UI, and cross-check missing structured fields using QuestieDB
+> where needed. Do not promise complete replacement; the actual installed files and runtime shape have not
+> been directly inspected despite the reported matching version.
+
 Read this first. It is the state of the work, not a plan.
 
 ## What this is

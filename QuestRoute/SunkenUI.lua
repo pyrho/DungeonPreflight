@@ -1,0 +1,1986 @@
+local addonName, ns = ...
+
+local Sunken = ns.SunkenTemple
+if not Sunken then return end
+
+-- Panel presentation only: the planner and SPF decide the route, this frame
+-- renders the last computed plan. Normal actions stay buttons, not slash
+-- commands. When EllesmereUI is present the panel registers with its
+-- documented Skinning API (Shell/Panel/Button/Font primitives, live accent
+-- and font), so it follows the player's own EUI theme. Without EUI (or with
+-- third-party skinning off for QuestRoute) it falls back to a flat dark
+-- style in the EUI accent colour, re-read on every render.
+
+local skin -- captured EllesmereUI skinning table S, or nil
+
+local C = {
+    muted = "f5f5f7",
+    dim = "a49db3",
+    done = "7fb069",
+    warn = "e0a458",
+    text = "ffffff",
+}
+
+local FALLBACK_ACCENT = { 220 / 255, 167 / 255, 127 / 255 } -- EUI default on Forever: #DCA77F
+local FALLBACK_PANEL = { 0.09, 0.095, 0.11, 0.90 }
+
+local function accent()
+    if skin and skin.GetAccentColor then
+        local ok, r, g, b = pcall(skin.GetAccentColor)
+        if ok and type(r) == "number" and type(g) == "number" and type(b) == "number" then
+            return r, g, b
+        end
+    end
+    if EllesmereUI and EllesmereUI.GetAccentColor then
+        local ok, r, g, b = pcall(EllesmereUI.GetAccentColor)
+        if ok and type(r) == "number" and type(g) == "number" and type(b) == "number" then
+            return r, g, b
+        end
+    end
+    return FALLBACK_ACCENT[1], FALLBACK_ACCENT[2], FALLBACK_ACCENT[3]
+end
+
+local function accentHex()
+    local r, g, b = accent()
+    local function byte(v)
+        local n = math.floor(v * 255 + 0.5)
+        if n < 0 then n = 0 elseif n > 255 then n = 255 end
+        return string.format("%02x", n)
+    end
+    return byte(r) .. byte(g) .. byte(b)
+end
+
+local function panelColor()
+    if skin and skin.GetPanelColor then
+        local ok, r, g, b, a = pcall(skin.GetPanelColor)
+        if ok and type(r) == "number" then return r, g, b, a or 0.94 end
+    end
+    return FALLBACK_PANEL[1], FALLBACK_PANEL[2], FALLBACK_PANEL[3], FALLBACK_PANEL[4]
+end
+
+local function fmtTime(seconds)
+    if ns.fmtTime then return ns.fmtTime(seconds) end
+    if type(seconds) ~= "number" then return "?" end
+    local m = math.floor(seconds / 60)
+    return string.format("%dm%02ds", m, math.floor(seconds - m * 60 + 0.5))
+end
+
+local function zoneName(z)
+    if ns.ZoneName then
+        local ok, name = pcall(ns.ZoneName, z)
+        if ok and type(name) == "string" and name ~= "" then return name end
+    end
+    return "Zone " .. tostring(z)
+end
+
+local function esc(text)
+    return tostring(text or ""):gsub("|", "/")
+end
+
+local function dungeonName()
+    if Sunken.DungeonName then
+        local ok, name = pcall(Sunken.DungeonName)
+        if ok and type(name) == "string" and name ~= "" then return name end
+    end
+    return Sunken.currentDungeon or "Sunken Temple"
+end
+
+local function secureCount(value)
+    if type(value) ~= "number" then return 0 end
+    if type(issecretvalue) == "function" and issecretvalue(value) then return 0 end
+    return value
+end
+
+local frame, title, subtitle, listScroll, listHolder, mapScroll, mapHolder
+local hairline, dividerTex
+local minBar, maximizeBtn, minimizeBtn
+local loaderFrame, loaderText
+local loaderActive, loaderAngle = false, 0
+local liveDot, liveLabel, mapProjectFn, liveTicker, minimapButton
+local mapCanvas, mapCanvasTitle, mapCanvasCaption
+local djButton, tryInjectDJButton, closeButton
+local flatButtons = {}
+local isOpen = false
+local listPool, mapPool = {}, {}
+
+local function hidePool(pool)
+    for _, obj in ipairs(pool) do
+        if obj.Hide then obj:Hide() end
+    end
+end
+
+-- Apply the EUI font (same size) when skinning is available; otherwise try
+-- EUI's global font path; otherwise keep the Blizzard font object the
+-- FontString was created with.
+local function skinFont(fs, size, r, g, b)
+    if not fs then return end
+    if skin and skin.Font then
+        if r ~= nil then skin.Font(fs, r, g, b) else skin.Font(fs) end
+        return
+    end
+    if EllesmereUI and EllesmereUI.GetFontPath and fs.SetFont then
+        local ok, path = pcall(EllesmereUI.GetFontPath)
+        if ok and type(path) == "string" and path ~= "" then
+            pcall(fs.SetFont, fs, path, size or 11, "")
+        end
+    end
+end
+
+-- "rrggbb" -> numeric r, g, b.
+-- Helpers shared by render() live on one table so Lua 5.1's 60-upvalue
+-- limit for the big render closure is not blown by new module locals.
+local U = {}
+U.hexRGB = function(hex)
+    if type(hex) == "string" and #hex >= 6 then
+        local r = tonumber(hex:sub(1, 2), 16)
+        local g = tonumber(hex:sub(3, 4), 16)
+        local b = tonumber(hex:sub(5, 6), 16)
+        if r and g and b then return r / 255, g / 255, b / 255 end
+    end
+    return 1, 1, 1
+end
+
+-- Write a FontString's text in an explicit palette colour. Inline |cff codes
+-- multiply by the FontString's own vertex colour, which EUI's skin primitive
+-- or a template can tint (that is what greyed the NEXT cards); setting the
+-- colour directly keeps the palette true in game. EUI's S.Font also takes a
+-- colour, so the same numbers go to skinFont.
+U.paintText = function(fs, text, hex, size)
+    if not fs then return end
+    local r, g, b = U.hexRGB(hex or C.text)
+    fs:SetText(text)
+    skinFont(fs, size or 11, r, g, b)
+    pcall(function()
+        if fs.SetTextColor then fs:SetTextColor(r, g, b, 1)
+        elseif fs.SetVertexColor then fs:SetVertexColor(r, g, b, 1) end
+    end)
+    return r, g, b
+end
+
+local function darken(r, g, b, f)
+    return r * f, g * f, b * f
+end
+
+local function flatButton(parent, label, point, relPoint, rx, ry, w, h, onClick, alignLeft)
+    local b = CreateFrame("Button", nil, parent)
+    b:SetSize(w, h)
+    b:SetPoint(point, parent, relPoint, rx, ry)
+    b.qrText = label
+    if skin and skin.Button then
+        skin.Button(b)
+    else
+        local bg = b:CreateTexture(nil, "BACKGROUND")
+        bg:SetAllPoints(b)
+        bg:SetColorTexture(0.13, 0.13, 0.16, 0.96)
+        b._qrBg = bg
+        b:SetScript("OnEnter", function()
+            local r, g, bl = accent()
+            bg:SetColorTexture(0.10 + r * 0.22, 0.10 + g * 0.22, 0.12 + bl * 0.22, 0.98)
+        end)
+        b:SetScript("OnLeave", function()
+            bg:SetColorTexture(0.13, 0.13, 0.16, 0.96)
+        end)
+    end
+    local fs = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    if alignLeft then
+        fs:SetPoint("LEFT", b, "LEFT", 8, 0)
+    else
+        fs:SetPoint("CENTER", b, "CENTER", 0, 0)
+    end
+    fs:SetText(label)
+    skinFont(fs, 11)
+    b._qrLabel = fs
+    b:SetScript("OnClick", onClick)
+    flatButtons[#flatButtons + 1] = b
+    return b
+end
+
+local scrollThumbUpdaters = {}
+local function makeScroll(parent, x, width, height, showBar)
+    local scroll = CreateFrame("ScrollFrame", nil, parent, "ScrollFrameTemplate")
+    local viewH = height or 404
+    scroll:SetSize(width, viewH)
+    scroll:SetPoint("TOPLEFT", parent, "TOPLEFT", x, -60)
+    local inner = CreateFrame("Frame", nil, scroll)
+    inner:SetWidth(width - 14)
+    inner:SetHeight(10)
+    scroll:SetScrollChild(inner)
+    -- Custom slim scrollbar in the theme accent; the template's stock
+    -- wooden one is hidden (its mechanics stay disabled with it hidden,
+    -- wheel/drag below drive scrolling).
+    local stockBar = scroll.ScrollBar
+    if not stockBar and scroll.GetName then
+        local nm = scroll:GetName()
+        if nm then stockBar = _G[nm .. "ScrollBar"] end
+    end
+    if stockBar and stockBar.Hide then stockBar:Hide() end
+    if showBar ~= false then
+    local ar, ag, ab = accent()
+    local track = scroll:CreateTexture(nil, "BACKGROUND")
+    track:SetWidth(5)
+    track:SetPoint("TOPRIGHT", scroll, "TOPRIGHT", -6, 0)
+    track:SetPoint("BOTTOMRIGHT", scroll, "BOTTOMRIGHT", -6, 0)
+    track:SetColorTexture(1, 1, 1, 0.07)
+    local thumb = CreateFrame("Button", nil, scroll)
+    thumb:SetWidth(5)
+    thumb:SetHeight(40)
+    local thumbTex = thumb:CreateTexture(nil, "ARTWORK")
+    thumbTex:SetAllPoints(thumb)
+    thumbTex:SetColorTexture(ar, ag, ab, 0.95)
+    local thumbH = 40
+    local function updateThumb()
+        local range = 0
+        if scroll.GetScrollRange then
+            local ok, r = pcall(scroll.GetScrollRange, scroll)
+            if ok and type(r) == "number" and r > 0 then range = r end
+        end
+        local v = 0
+        if scroll.GetVerticalScroll then
+            local ok, cur = pcall(scroll.GetVerticalScroll, scroll)
+            if ok and type(cur) == "number" then v = cur end
+        end
+        if range > 0 then
+            thumbH = math.max(24, math.floor(viewH * viewH / (viewH + range)))
+            thumb:Show()
+        else
+            thumbH = viewH
+            thumb:Hide()
+        end
+        local off = 0
+        if range > 0 and viewH > thumbH then
+            off = math.floor(v / range * (viewH - thumbH))
+        end
+        thumb:SetSize(5, thumbH)
+        if thumb.ClearAllPoints then thumb:ClearAllPoints() end
+        thumb:SetPoint("TOPRIGHT", scroll, "TOPRIGHT", -6, -off)
+    end
+    thumb:SetScript("OnMouseDown", function(self, button)
+        if button ~= "LeftButton" then return end
+        self._qrDrag = true
+        self:SetScript("OnUpdate", function()
+            if not (scroll.GetTop and scroll.GetBottom and GetCursorPosition) then return end
+            local top, bottom = scroll:GetTop(), scroll:GetBottom()
+            if type(top) ~= "number" or type(bottom) ~= "number" or top <= bottom then return end
+            local _, cy = GetCursorPosition()
+            if type(cy) ~= "number" then return end
+            local px = top - cy
+            local range = scroll.GetScrollRange and scroll:GetScrollRange() or 0
+            if type(range) ~= "number" or range <= 0 then return end
+            local travel = (top - bottom) - thumbH
+            if travel <= 0 then return end
+            local frac = math.min(1, math.max(0, (px - thumbH / 2) / travel))
+            scroll:SetVerticalScroll(frac * range)
+        end)
+    end)
+    thumb:SetScript("OnMouseUp", function(self)
+        self._qrDrag = nil
+        self:SetScript("OnUpdate", nil)
+    end)
+    scroll:SetScript("OnVerticalScroll", function() updateThumb() end)
+    scroll:SetScript("OnScrollRangeChanged", function() updateThumb() end)
+    scrollThumbUpdaters[#scrollThumbUpdaters + 1] = updateThumb
+    updateThumb()
+    end
+    scroll:SetScript("OnMouseWheel", function(self, delta)
+        local v = (self.GetVerticalScroll and self:GetVerticalScroll()) or 0
+        self:SetVerticalScroll(math.max(0, v - (delta or 0) * 30))
+    end)
+    return scroll, inner
+end
+
+-- C_Map helpers, all guarded: the continent map and zone rects come from
+-- the client API documented for Forever 1.60.1 (71542).
+local function cmap()
+    local m = _G.C_Map
+    if type(m) == "table" then return m end
+    return nil
+end
+
+local function mapInfo(mapID)
+    local m = cmap()
+    if not m or type(m.GetMapInfo) ~= "function" or type(mapID) ~= "number" then return nil end
+    local ok, info = pcall(m.GetMapInfo, mapID)
+    if ok and type(info) == "table" then return info end
+    return nil
+end
+
+local function ancestors(mapID)
+    local chain, seen = {}, {}
+    local cur = mapID
+    while type(cur) == "number" and cur ~= 0 and not seen[cur] do
+        seen[cur] = true
+        chain[#chain + 1] = cur
+        local info = mapInfo(cur)
+        cur = info and info.parentMapID or nil
+    end
+    return chain
+end
+
+local function continentOf(mapID)
+    local chain = ancestors(mapID)
+    if #chain == 0 then return nil end
+    local worldType
+    if Enum and Enum.UIMapType and type(Enum.UIMapType.World) == "number" then
+        worldType = Enum.UIMapType.World
+    end
+    local found
+    for i = 1, #chain do
+        local info = mapInfo(chain[i])
+        if worldType ~= nil then
+            if info and info.mapType ~= worldType then found = chain[i] end
+        else
+            found = chain[i]
+        end
+    end
+    if worldType == nil and #chain >= 3 then
+        return chain[#chain - 1]
+    end
+    return found or chain[1]
+end
+
+local function topOf(mapID)
+    local chain = ancestors(mapID)
+    if #chain == 0 then return nil end
+    if Enum and Enum.UIMapType and type(Enum.UIMapType.World) == "number" then
+        for i = #chain, 1, -1 do
+            local info = mapInfo(chain[i])
+            if info and info.mapType == Enum.UIMapType.World then return chain[i] end
+        end
+    end
+    return chain[#chain]
+end
+
+local function rectOnContinent(mapID, continentID)
+    local m = cmap()
+    if not m or type(m.GetMapRectOnMap) ~= "function" then return nil end
+    local ok, minX, maxX, minY, maxY = pcall(m.GetMapRectOnMap, mapID, continentID)
+    if not ok then return nil end
+    if type(minX) ~= "number" or type(maxX) ~= "number"
+        or type(minY) ~= "number" or type(maxY) ~= "number" then return nil end
+    if maxX <= minX or maxY <= minY then return nil end
+    return minX, maxX, minY, maxY
+end
+
+local PLOT_X, PLOT_Y = 10, 24
+local CANVAS_W = 538
+local curCanvasH = 320
+local mapZoom, mapPanX, mapPanY = 1, 0.5, 0.5
+local mapViewDungeon
+local curPlotW, curPlotH, curArtW, curArtH = 518, 259, 0, 0
+local curBaseArtW, curBaseArtH = 0, 0
+
+local function artLayer(mapID)
+    local m = cmap()
+    if not m or type(m.GetMapArtLayers) ~= "function"
+        or type(m.GetMapArtLayerTextures) ~= "function" then return nil end
+    local ok, layers = pcall(m.GetMapArtLayers, mapID)
+    if not ok or type(layers) ~= "table" then return nil end
+    local layer = layers[1]
+    if type(layer) ~= "table" then return nil end
+    local lw, lh, tw, th = layer.layerWidth, layer.layerHeight, layer.tileWidth, layer.tileHeight
+    if type(lw) ~= "number" or type(lh) ~= "number" or type(tw) ~= "number" or type(th) ~= "number" then
+        return nil
+    end
+    if lw <= 0 or lh <= 0 or tw <= 0 or th <= 0 then return nil end
+    local okT, textures = pcall(m.GetMapArtLayerTextures, mapID, 1)
+    if not okT or type(textures) ~= "table" then return nil end
+    local cols = math.ceil(lw / tw)
+    local rows = math.ceil(lh / th)
+    if cols * rows > 128 or cols * rows < 1 then return nil end
+    for i = 1, cols * rows do
+        if not textures[i] or textures[i] == 0 then return nil end
+    end
+    return layer, textures, cols, rows
+end
+
+-- Tiles one map's art layer into the canvas, the same contract Blizzard's
+-- own map canvas uses. Returns the plotted art rect, or nil when the art
+-- cannot be loaded (caller falls back to schematic positions).
+local function drawMapArt(mapID, plotW, plotH, zoom, panX, panY)
+    local layer, textures, cols, rows = artLayer(mapID)
+    if not layer then return nil end
+    local lw, lh, tw, th = layer.layerWidth, layer.layerHeight, layer.tileWidth, layer.tileHeight
+    local scale = math.min(plotW / lw, plotH / lh) * (zoom or 1)
+    local artW, artH = lw * scale, lh * scale
+    local left = PLOT_X + plotW / 2 - (panX or 0.5) * artW
+    local top = PLOT_Y + plotH / 2 - (panY or 0.5) * artH
+    local visL, visT, visR, visB = PLOT_X, PLOT_Y, PLOT_X + plotW, PLOT_Y + plotH
+    local created = {}
+    for row = 1, rows do
+        for col = 1, cols do
+            local i = (row - 1) * cols + col
+            local x = (col - 1) * tw
+            local y = (row - 1) * th
+            local w = math.min(tw, lw - x)
+            local h = math.min(th, lh - y)
+            local tileLeft, tileTop = left + x * scale, top + y * scale
+            local cl = math.max(visL, tileLeft)
+            local ct = math.max(visT, tileTop)
+            local cr = math.min(visR, tileLeft + w * scale)
+            local cb = math.min(visB, tileTop + h * scale)
+            if cr > cl and cb > ct then
+                local tex = mapCanvas:CreateTexture(nil, "ARTWORK")
+                tex:SetPoint("TOPLEFT", mapCanvas, "TOPLEFT", cl, -ct)
+                tex:SetSize(cr - cl, cb - ct)
+                if tex.SetTexCoord then
+                    tex:SetTexCoord((cl - tileLeft) / (scale * tw), (cr - tileLeft) / (scale * tw),
+                        (ct - tileTop) / (scale * th), (cb - tileTop) / (scale * th))
+                end
+                local okSet, res
+                if tex.SetTexture then okSet, res = pcall(tex.SetTexture, tex, textures[i]) end
+                if not okSet or res == false then
+                    for _, t in ipairs(created) do t:Hide() end
+                    return nil
+                end
+                tex:Show()
+                created[#created + 1] = tex
+                mapPool[#mapPool + 1] = tex
+            end
+        end
+    end
+    return { left = left, top = top, w = artW, h = artH }
+end
+
+local function clampMapPan()
+    local aw = (curBaseArtW and curBaseArtW > 0) and curBaseArtW * mapZoom or curArtW
+    local ah = (curBaseArtH and curBaseArtH > 0) and curBaseArtH * mapZoom or curArtH
+    if aw and aw > curPlotW then
+        local hx = (curPlotW / 2) / aw
+        if mapPanX < hx then mapPanX = hx elseif mapPanX > 1 - hx then mapPanX = 1 - hx end
+    else
+        mapPanX = 0.5
+    end
+    if ah and ah > curPlotH then
+        local hy = (curPlotH / 2) / ah
+        if mapPanY < hy then mapPanY = hy elseif mapPanY > 1 - hy then mapPanY = 1 - hy end
+    else
+        mapPanY = 0.5
+    end
+end
+
+local function overlayTex(parent, sublevel)
+    local tex = parent:CreateTexture(nil, "OVERLAY")
+    if tex.SetDrawLayer then pcall(tex.SetDrawLayer, tex, "OVERLAY", sublevel) end
+    return tex
+end
+
+-- One solid straight piece between two points: a stretched, rotated colour
+-- texture (rotation is counter-clockwise in WoW's y-up frame space, hence
+-- the negated dy). Offline fakes without Texture:SetRotation fall back to
+-- overlapping squares, which still reads as a solid band.
+local function solidSeg(x1, y1, x2, y2, thickness, sublevel, r, g, b, a, register)
+    local dx, dy = x2 - x1, y2 - y1
+    local dist = math.sqrt(dx * dx + dy * dy)
+    if dist < 0.5 then return end
+    local tex = overlayTex(mapCanvas, sublevel)
+    if tex.SetRotation then
+        tex:SetSize(dist + 1.5, thickness)
+        tex:SetPoint("CENTER", mapCanvas, "TOPLEFT", (x1 + x2) / 2, -(y1 + y2) / 2)
+        tex:SetColorTexture(r, g, b, a)
+        pcall(tex.SetRotation, tex, math.atan2(-dy, dx))
+        register(tex)
+    else
+        if tex.Hide then tex:Hide() end
+        local half = (thickness + 1) / 2
+        local steps = math.max(1, math.ceil(dist))
+        for i = 0, steps do
+            local t = i / steps
+            local sq = overlayTex(mapCanvas, sublevel)
+            sq:SetSize(thickness + 1, thickness + 1)
+            sq:SetPoint("TOPLEFT", mapCanvas, "TOPLEFT",
+                x1 + dx * t - half, -(y1 + dy * t - half))
+            sq:SetColorTexture(r, g, b, a)
+            register(sq)
+        end
+    end
+end
+
+-- The bowed route curve, drawn solid: the same quadratic bezier shape as
+-- before (control point pushed off the midpoint by 16% of the distance, at
+-- most 48px), sampled into short rotated segments that share their
+-- endpoints, so it reads as one continuous line instead of a dotted chain.
+U.drawCurve = function(x1, y1, x2, y2, thickness, sublevel, r, g, b, a, register)
+    local dx, dy = x2 - x1, y2 - y1
+    local dist = math.sqrt(dx * dx + dy * dy)
+    if dist < 2 then return end
+    local nx, ny = -dy / dist, dx / dist
+    local bend = math.min(48, dist * 0.16)
+    local cx, cy = (x1 + x2) / 2 + nx * bend, (y1 + y2) / 2 + ny * bend
+    local steps = math.max(2, math.ceil(dist / 8))
+    local px, py
+    for i = 0, steps do
+        local t = i / steps
+        local u = 1 - t
+        local x = u * u * x1 + 2 * u * t * cx + t * t * x2
+        local y = u * u * y1 + 2 * u * t * cy + t * t * y2
+        if px then
+            solidSeg(px, py, x, y, thickness, sublevel, r, g, b, a, register)
+        end
+        px, py = x, y
+    end
+end
+
+U.connector = function(x1, y1, x2, y2, r, g, b, a)
+    U.drawCurve(x1, y1, x2, y2, 2, 5, r, g, b, a,
+        function(tex) mapPool[#mapPool + 1] = tex end)
+end
+
+-- Round pins on the map: a colour texture cut to a circle by a portrait alpha
+-- mask (the same mask the list discs use). Without mask support the texture
+-- stays a square, which still reads.
+U.circleMask = function(parent, tex)
+    if parent.CreateMaskTexture and tex.AddMaskTexture then
+        local okM, mask = pcall(parent.CreateMaskTexture, parent)
+        if okM and mask then
+            if mask.SetAllPoints then pcall(mask.SetAllPoints, mask, tex) end
+            if mask.SetTexture then
+                pcall(mask.SetTexture, mask,
+                    "Interface\\CharacterFrame\\TempPortraitAlphaMask",
+                    "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+            end
+            local okA = pcall(tex.AddMaskTexture, tex, mask)
+            if okA == true then return true end
+        end
+    end
+    if tex.SetMask then
+        local okS = pcall(tex.SetMask, tex, "Interface\\CharacterFrame\\TempPortraitAlphaMask")
+        if okS == true then return true end
+    end
+    return false
+end
+
+U.plotDisc = function(px, py, size, r, g, b, a, sublevel)
+    local tex = overlayTex(mapCanvas, sublevel or 6)
+    tex:SetSize(size, size)
+    tex:SetPoint("CENTER", mapCanvas, "TOPLEFT", px, -py)
+    tex:SetColorTexture(r, g, b, a)
+    U.circleMask(mapCanvas, tex)
+    mapPool[#mapPool + 1] = tex
+    return tex
+end
+
+-- A route stop: dark rim disc, accent disc, white route number on top.
+U.plotBadge = function(px, py, label, accR, accG, accB)
+    U.plotDisc(px, py, 23, 0.02, 0.03, 0.05, 0.92, 5)
+    U.plotDisc(px, py, 17, accR, accG, accB, 1, 6)
+    local fs = mapCanvas:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    fs:SetPoint("CENTER", mapCanvas, "TOPLEFT", px, -py)
+    if fs.SetDrawLayer then pcall(fs.SetDrawLayer, fs, "OVERLAY", 8) end
+    U.paintText(fs, tostring(label), C.text, 12)
+    mapPool[#mapPool + 1] = fs
+end
+
+-- The player's facing: radians counter-clockwise from north (client
+-- GetPlayerFacing, no event). nil when unavailable or a secret value, so
+-- nothing ever does arithmetic on it.
+U.facing = function()
+    if type(GetPlayerFacing) ~= "function" then return nil end
+    local ok, value = pcall(GetPlayerFacing)
+    if not ok or type(value) ~= "number" then return nil end
+    if type(issecretvalue) == "function" then
+        local okS, secret = pcall(issecretvalue, value)
+        if okS and secret then return nil end
+    end
+    return value
+end
+
+-- Point the map arrow along the player's facing. The art points north (up)
+-- at rotation 0 and WoW rotation is counter-clockwise in y-up frame space,
+-- so the facing angle (also counter-clockwise from north) is the rotation.
+U.aimArrow = function(arrow)
+    if not arrow or type(arrow.SetRotation) ~= "function" then return end
+    local facing = U.facing()
+    if facing then pcall(arrow.SetRotation, arrow, facing) end
+end
+
+-- The player, as the classic minimap player arrow.
+U.plotPlayerMarker = function(px, py)
+    local marker = CreateFrame("Frame", nil, mapCanvas)
+    marker:SetSize(20, 20)
+    marker:SetPoint("CENTER", mapCanvas, "TOPLEFT", px, -py)
+    local tex = marker:CreateTexture(nil, "OVERLAY")
+    tex:SetAllPoints(marker)
+    local drawn = false
+    if tex.SetTexture then
+        local ok, res = pcall(tex.SetTexture, tex, "Interface\\Minimap\\MinimapArrow")
+        drawn = ok and res ~= false
+    end
+    if drawn then
+        if tex.SetVertexColor then pcall(tex.SetVertexColor, tex, 1, 1, 1, 1) end
+    else
+        tex:SetColorTexture(0.95, 0.95, 0.95, 1)
+    end
+    if tex.SetDrawLayer then pcall(tex.SetDrawLayer, tex, "OVERLAY", 8) end
+    marker._qrArrow = tex
+    marker._qrAim = U.aimArrow
+    U.aimArrow(tex)
+    mapPool[#mapPool + 1] = marker
+    mapPool[#mapPool + 1] = tex
+    return marker
+end
+
+-- Mode icons for travel leg endpoints, using the same client art SPF's own
+-- map pins wear (taxinode_*, flightmasterferry, its bundled zeppelin file);
+-- hearthstone teleports wear the Hearthstone item icon itself. Atlas art is
+-- checked with C_Texture.GetAtlasInfo before use, file art by SetTexture's
+-- result; anything unavailable falls back to a small mode-coloured dot.
+local MODE_DOT = {
+    flight = { 0.85, 0.85, 0.90 }, boat = { 0.35, 0.70, 1.00 }, zeppelin = { 0.70, 0.70, 0.75 },
+    lift = { 0.80, 0.80, 0.80 }, tram = { 0.80, 0.80, 0.80 },
+    hearthstone = { 1.00, 0.80, 0.35 }, teleport = { 0.75, 0.60, 1.00 },
+}
+local function travelIconKind(mode, text)
+    if mode == "teleport" and type(text) == "string"
+        and text:lower():find("hearthstone", 1, true) then
+        return "hearthstone"
+    end
+    return mode
+end
+local function plotModeIcon(px, py, kind)
+    local tex = overlayTex(mapCanvas, 7)
+    tex:SetPoint("CENTER", mapCanvas, "TOPLEFT", px, -py)
+    local function tryAtlas(name)
+        if not tex.SetAtlas or not C_Texture or type(C_Texture.GetAtlasInfo) ~= "function" then
+            return false
+        end
+        local ok, info = pcall(C_Texture.GetAtlasInfo, name)
+        if not ok or type(info) ~= "table" or type(info.width) ~= "number"
+            or type(info.height) ~= "number" or info.width <= 0 or info.height <= 0 then
+            return false
+        end
+        tex:SetAtlas(name)
+        local s = math.min(20 / info.width, 20 / info.height)
+        tex:SetSize(info.width * s, info.height * s)
+        return true
+    end
+    local function tryFile(path)
+        if not tex.SetTexture then return false end
+        tex:SetSize(20, 20)
+        local ok, res = pcall(tex.SetTexture, tex, path)
+        return ok and res ~= false
+    end
+    local drawn = false
+    if kind == "flight" then
+        local fac = UnitFactionGroup and UnitFactionGroup("player")
+        local atlas = fac == "Horde" and "taxinode_horde" or "taxinode_alliance"
+        drawn = tryAtlas(atlas) or tryAtlas("taxinode_neutral")
+    elseif kind == "boat" then
+        drawn = tryAtlas("flightmasterferry")
+    elseif kind == "zeppelin" then
+        drawn = tryFile("Interface\\AddOns\\ShortestPathForever\\media\\Zeppelin")
+    elseif kind == "lift" then
+        drawn = tryAtlas("poi-door-arrow-up")
+    elseif kind == "tram" then
+        drawn = tryAtlas("poi-door-arrow-down")
+    elseif kind == "hearthstone" then
+        drawn = tryFile("Interface\\Icons\\INV_Misc_Rune_01")
+            or tryAtlas("TaxiNode_Continent_Neutral")
+    else
+        drawn = tryAtlas("TaxiNode_Continent_Neutral")
+    end
+    if drawn then
+        tex:Show()
+        mapPool[#mapPool + 1] = tex
+    else
+        tex:Hide()
+        local c = MODE_DOT[kind] or { 0.90, 0.90, 0.90 }
+        U.plotDisc(px, py, 10, c[1], c[2], c[3], 1, 6)
+    end
+end
+
+local function applySkinToFrame()
+    if not (skin and frame) then return end
+    for _, b in ipairs(flatButtons) do
+        if skin.Button then skin.Button(b) end
+    end
+    if skin.Button and djButton then skin.Button(djButton) end
+    local r, g, bl = accent()
+    if title then skinFont(title, 14, r, g, bl) end
+    if subtitle then skinFont(subtitle, 11) end
+end
+
+local function render()
+    if not frame then return end
+    hidePool(listPool)
+    hidePool(mapPool)
+    listPool, mapPool = {}, {}
+
+    local plan = Sunken.lastPlan
+    local act = Sunken.lastActions
+    local forecast = Sunken.lastForecast
+    local stops = (plan and plan.stops) or (act and act.stops) or {}
+    local counts = act and act.counts or nil
+    local accR, accG, accB = accent()
+    local accHex = accentHex()
+
+    title:SetText("QuestRoute - " .. dungeonName())
+    skinFont(title, 14, accR, accG, accB)
+    if hairline then hairline:SetColorTexture(accR, accG, accB, 0.9) end
+
+    local futureSteps = {}
+    if forecast and forecast.steps then
+        for _, step in ipairs(forecast.steps) do
+            if step.future then futureSteps[#futureSteps + 1] = step end
+        end
+    end
+
+    local statusParts = {}
+    if plan and type(plan.seconds) == "number" then
+        statusParts[#statusParts + 1] = "SPF estimate " .. fmtTime(plan.seconds)
+    end
+    statusParts[#statusParts + 1] = #stops .. " route stops"
+    if #futureSteps > 0 then
+        statusParts[#statusParts + 1] = #futureSteps .. " locked"
+    end
+    if counts then
+        statusParts[#statusParts + 1] = secureCount(counts.completed) .. " completed"
+        statusParts[#statusParts + 1] = secureCount(counts.unavailable) .. " unavailable"
+    end
+    U.paintText(subtitle, esc(table.concat(statusParts, " - ")), C.muted, 11)
+
+    local pricing = Sunken.pricing
+    loaderActive = pricing ~= nil
+    if loaderFrame then
+        if pricing and not U.state.minimized then
+            loaderFrame:Show()
+            loaderText:Show()
+            local label = pricing.mode == "travel" and "Planning travel legs"
+                or pricing.mode == "loading" and "Waiting for SPF"
+                or "Pricing routes via SPF"
+            loaderText:SetText(label .. "... " .. (pricing.done or 0) .. "/" .. (pricing.total or 0))
+            skinFont(loaderText, 11)
+        else
+            loaderFrame:Hide()
+            loaderText:Hide()
+        end
+    end
+
+    local hopHighlights = {}
+    local y = 0
+    local function line(text, hex, indent, fontSize)
+        local fs = listHolder:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        fs:SetJustifyH("LEFT")
+        fs:SetWidth(340 - (indent or 0))
+        fs:SetPoint("TOPLEFT", listHolder, "TOPLEFT", 6 + (indent or 0), -y)
+        U.paintText(fs, esc(text), hex or C.text, fontSize or 11)
+        listPool[#listPool + 1] = fs
+        local wraps = 1
+        local measured = false
+        if fs.GetStringWidth then
+            local okW, sw = pcall(fs.GetStringWidth, fs)
+            if okW and type(sw) == "number" and sw > 0 then
+                wraps = math.ceil(sw / (340 - (indent or 0)))
+                measured = true
+            end
+        end
+        if not measured and #text > (indent and 48 or 56) then wraps = 2 end
+        if wraps < 1 then wraps = 1 elseif wraps > 4 then wraps = 4 end
+        local base = (fontSize or 11) >= 12 and 20 or 19
+        local h = wraps == 1 and base or wraps * base - 2
+        y = y + h
+        return h
+    end
+    local function heading(text)
+        if y > 0 then y = y + 5 end
+        local fs = listHolder:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        fs:SetJustifyH("LEFT")
+        fs:SetWidth(340)
+        fs:SetPoint("TOPLEFT", listHolder, "TOPLEFT", 6, -y)
+        U.paintText(fs, esc(text), accHex, 11)
+        listPool[#listPool + 1] = fs
+        y = y + 21
+    end
+
+    -- Card layout, adapted from Polestar's StepList proportions: soft ground,
+    -- 2px accent bar on the live card, "N · Title" tab, 13px glyphs per goal
+    -- line with the text column clear of them, measured line heights.
+    local CARD_X, CARD_W, CARD_PADX, CARD_PADT, CARD_PADB, CARD_GAP = 6, 338, 8, 6, 7, 4
+    local GLYPH = 13
+    local function topLayer(tex)
+        if tex.SetDrawLayer then pcall(tex.SetDrawLayer, tex, "OVERLAY", 3) end
+    end
+    local function applyMask(tex)
+        if listHolder.CreateMaskTexture and tex.AddMaskTexture then
+            local okM, mask = pcall(listHolder.CreateMaskTexture, listHolder)
+            if okM and mask then
+                if mask.SetAllPoints then pcall(mask.SetAllPoints, mask, tex) end
+                if mask.SetTexture then
+                    pcall(mask.SetTexture, mask,
+                        "Interface\\CharacterFrame\\TempPortraitAlphaMask",
+                        "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+                end
+                local okA = pcall(tex.AddMaskTexture, tex, mask)
+                if okA == true then return true end
+            end
+        end
+        if tex.SetMask then
+            local okS = pcall(tex.SetMask, tex, "Interface\\CharacterFrame\\TempPortraitAlphaMask")
+            if okS == true then return true end
+        end
+        return false
+    end
+    local function discStrips(cx, top, r, red, green, blue, alpha)
+        for i = 0, r - 1 do
+            local stripTop = i * 2
+            local dy = stripTop + 1 - r
+            local half = math.floor(math.sqrt(math.max(0, r * r - dy * dy)))
+            if half >= 1 then
+                local tex = listHolder:CreateTexture(nil, "ARTWORK")
+                topLayer(tex)
+                tex:SetSize(half * 2, 2)
+                tex:SetPoint("TOPLEFT", listHolder, "TOPLEFT", cx - half, -(top + stripTop))
+                tex:SetColorTexture(red, green, blue, alpha)
+                listPool[#listPool + 1] = tex
+            end
+        end
+    end
+    local function disc(cx, top, r, red, green, blue, alpha)
+        local tex = listHolder:CreateTexture(nil, "ARTWORK")
+        topLayer(tex)
+        tex:SetSize(r * 2, r * 2)
+        tex:SetPoint("TOPLEFT", listHolder, "TOPLEFT", cx - r, -top)
+        tex:SetColorTexture(red, green, blue, alpha)
+        local masked = applyMask(tex)
+        if masked then
+            tex:SetSize(r * 2, r * 2)
+            listPool[#listPool + 1] = tex
+        else
+            tex:Hide()
+            discStrips(cx, top, r, red, green, blue, alpha)
+        end
+    end
+    local function glyphTex(absX, centerY, kind, text)
+        local tex = listHolder:CreateTexture(nil, "ARTWORK")
+        tex:SetSize(GLYPH, GLYPH)
+        tex:SetPoint("TOPLEFT", listHolder, "TOPLEFT", absX, -(centerY - GLYPH / 2))
+        local function tryAtlas(name)
+            if not tex.SetAtlas or not C_Texture or type(C_Texture.GetAtlasInfo) ~= "function" then
+                return false
+            end
+            local ok, info = pcall(C_Texture.GetAtlasInfo, name)
+            if not ok or type(info) ~= "table" or type(info.width) ~= "number"
+                or type(info.height) ~= "number" or info.width <= 0 or info.height <= 0 then
+                return false
+            end
+            tex:SetAtlas(name)
+            local s = math.min(GLYPH / info.width, GLYPH / info.height)
+            tex:SetSize(info.width * s, info.height * s)
+            if tex.SetVertexColor then tex:SetVertexColor(1, 1, 1, 1) end
+            return true
+        end
+        local function tryFile(p)
+            if not tex.SetTexture then return false end
+            local ok, res = pcall(tex.SetTexture, tex, p)
+            return ok and res ~= false
+        end
+        local drawn = false
+        if kind == "flight" then
+            local fac = UnitFactionGroup and UnitFactionGroup("player")
+            local atlas = fac == "Horde" and "taxinode_horde" or "taxinode_alliance"
+            drawn = tryAtlas(atlas) or tryAtlas("taxinode_neutral")
+        elseif kind == "boat" then
+            drawn = tryAtlas("flightmasterferry")
+        elseif kind == "zeppelin" then
+            drawn = tryFile("Interface\\AddOns\\ShortestPathForever\\media\\Zeppelin")
+        elseif kind == "lift" then
+            drawn = tryAtlas("poi-door-arrow-up")
+        elseif kind == "tram" then
+            drawn = tryAtlas("poi-door-arrow-down")
+        elseif kind == "walk" then
+            drawn = tryAtlas("poi-traveldirections-arrow")
+        elseif kind == "hearthstone" then
+            drawn = tryFile("Interface\\Icons\\INV_Misc_Rune_01")
+                or tryAtlas("TaxiNode_Continent_Neutral")
+        else
+            drawn = tryAtlas("TaxiNode_Continent_Neutral")
+        end
+        if drawn then
+            listPool[#listPool + 1] = tex
+        else
+            tex:Hide()
+            disc(absX + GLYPH / 2, centerY - 4, 4, accR, accG, accB, 0.9)
+        end
+    end
+    local function legGlyphKind(leg)
+        if leg.mode == "teleport" and type(leg.text) == "string"
+            and leg.text:lower():find("hearthstone", 1, true) then
+            return "hearthstone"
+        end
+        return leg.mode
+    end
+    -- One step card: soft ground, accent bar for live cards, hover lifts the
+    -- ground and shows this hop's map highlight (dest = SPF order index).
+    -- Ground and bar are textures on listHolder itself at BACKGROUND/ARTWORK:
+    -- textures on the card Button (a child frame, frame level above the
+    -- holder) drew ON TOP of the holder's OVERLAY fontstrings and greyed
+    -- every line inside a card regardless of the text colour.
+    local function cardFrame(dest, muted)
+        local card = CreateFrame("Button", nil, listHolder)
+        card:SetSize(CARD_W, 1)
+        card:SetPoint("TOPLEFT", listHolder, "TOPLEFT", CARD_X, -y)
+        local wash = muted and { 0.10, 0.10, 0.12, 0.55 } or { 0.16, 0.17, 0.20, 0.85 }
+        local bg = listHolder:CreateTexture(nil, "BACKGROUND", nil, -1)
+        bg:SetPoint("TOPLEFT", listHolder, "TOPLEFT", CARD_X, -y)
+        bg:SetSize(CARD_W, 1)
+        bg:SetColorTexture(wash[1], wash[2], wash[3], wash[4])
+        local bar
+        if not muted then
+            bar = listHolder:CreateTexture(nil, "ARTWORK")
+            bar:SetPoint("TOPLEFT", listHolder, "TOPLEFT", CARD_X, -y)
+            bar:SetSize(2, 1)
+            bar:SetColorTexture(accR, accG, accB, 0.85)
+        end
+        if dest then
+            local highlights = hopHighlights
+            card:SetScript("OnEnter", function()
+                for _, tex in ipairs(highlights[dest] or {}) do tex:Show() end
+                bg:SetColorTexture(wash[1] + 0.05, wash[2] + 0.05, wash[3] + 0.05, wash[4])
+            end)
+            card:SetScript("OnLeave", function()
+                for _, tex in ipairs(highlights[dest] or {}) do tex:Hide() end
+                bg:SetColorTexture(wash[1], wash[2], wash[3], wash[4])
+            end)
+        end
+        listPool[#listPool + 1] = card
+        listPool[#listPool + 1] = bg
+        if bar then listPool[#listPool + 1] = bar end
+        card._qrBg, card._qrBar = bg, bar
+        return card
+    end
+    local function finishCard(card, topY)
+        local h = y - topY + CARD_PADB
+        card:SetSize(CARD_W, h)
+        if card._qrBg then card._qrBg:SetSize(CARD_W, h) end
+        if card._qrBar then card._qrBar:SetSize(2, h) end
+        y = y + CARD_PADB + CARD_GAP
+    end
+
+    if pricing then
+        line("Planning route via Shortest Path Forever...", accHex)
+        line("Steps appear here as soon as pricing finishes.", C.muted)
+    elseif not act and not plan then
+        line("No plan yet.", accHex)
+        line("Press Plan pickups. The route, locked steps, in-progress quests and completed quests appear here; full notes still print in chat. Tip: open any dungeon in DungeonJournal and use its QuestRoute header button to plan it here.", C.muted)
+    else
+        if Sunken.lastHearth and ns.HearthHint and ns.HearthHint.Lines then
+            local hintLines = ns.HearthHint.Lines(Sunken.lastHearth)
+            if #hintLines > 0 then
+                heading("HEARTHSTONE")
+                for _, ln in ipairs(hintLines) do
+                    line(ln.text, ln.tone == "muted" and C.muted or C.text)
+                end
+            end
+        end
+        local completedList = (act and act.completed) or {}
+        if #completedList > 0 then
+            heading("DONE")
+            for _, q in ipairs(completedList) do
+                local top = y
+                disc(10, top + 3, 4, 0.45, 0.45, 0.48, 1)
+                line(q.name, C.dim, 16)
+            end
+        end
+
+        if #stops > 0 then
+            heading("NEXT (SPF ORDER)")
+            for i, stop in ipairs(stops) do
+                local cardTop = y
+                local card = cardFrame(i, false)
+                y = y + CARD_PADT
+                local where = zoneName(stop.z)
+                if type(stop.x) == "number" and type(stop.y) == "number" then
+                    where = where .. " " .. string.format("%.1f,%.1f", stop.x, stop.y)
+                end
+                line(i .. " \194\183 " .. (stop.npc or "stop") .. " - " .. where, C.text, CARD_PADX, 12)
+                local legs = plan and plan.travel and plan.travel[i] or nil
+                if legs then
+                    for _, leg in ipairs(legs) do
+                        local txt = leg.text
+                        if type(leg.seconds) == "number" and leg.seconds > 0 then
+                            txt = txt .. " (" .. fmtTime(leg.seconds) .. ")"
+                        end
+                        local lt = y
+                        -- NEXT card text is white (player: sub-steps were not legible).
+                        line(txt, C.text, CARD_PADX + GLYPH + 6)
+                        glyphTex(CARD_X + CARD_PADX, lt + 7, legGlyphKind(leg), leg.text)
+                    end
+                end
+                local whats = stop.actions and table.concat(stop.actions, "; ") or ""
+                if whats ~= "" then
+                    whats = whats:gsub("^%l", string.upper)
+                        :gsub("; %l", function(s) return "; " .. string.upper(s:sub(3, 3)) end)
+                    local lt = y
+                    line(whats, C.text, CARD_PADX + GLYPH + 6)
+                    disc(CARD_X + CARD_PADX + 6, lt + 3, 4, accR, accG, accB, 0.75)
+                end
+                finishCard(card, cardTop)
+            end
+        else
+            heading("NEXT")
+            line("No routeable stops right now. See notes in chat.", C.muted)
+        end
+
+        if #futureSteps > 0 then
+            heading("FUTURE (LOCKED)")
+            for i, step in ipairs(futureSteps) do
+                local loc = step.location or {}
+                local tail = ""
+                if loc.npc or loc.z then
+                    tail = " - " .. (loc.npc or "quest giver") .. ", " .. zoneName(loc.z)
+                    if type(loc.x) == "number" and type(loc.y) == "number" then
+                        tail = tail .. " " .. string.format("%.1f,%.1f", loc.x, loc.y)
+                    end
+                end
+                local cardTop = y
+                local card = cardFrame(nil, true)
+                y = y + CARD_PADT
+                line((#stops + i) .. " \194\183 " .. step.name .. tail, C.dim, CARD_PADX, 12)
+                finishCard(card, cardTop)
+            end
+        end
+
+        local stopQuests = {}
+        for _, stop in ipairs(stops) do
+            for _, id in ipairs(stop.questIDs or {}) do stopQuests[id] = true end
+        end
+
+        local inProgress = {}
+        if act and act.inProgress then
+            for _, q in ipairs(act.inProgress) do
+                if not stopQuests[q.id] then inProgress[#inProgress + 1] = q end
+            end
+        end
+        if #inProgress > 0 then
+            heading("IN PROGRESS (NO STOP)")
+            for _, q in ipairs(inProgress) do
+                local why = q.code or "in progress"
+                if q.code == "objective_unknown" or q.code == "objective_missing" then
+                    why = "objective location unknown"
+                elseif q.code == "objective_item" then
+                    why = "objective is item-based"
+                end
+                line(q.name .. " - " .. why, C.warn)
+            end
+        end
+
+        if act and act.inside and #act.inside > 0 then
+            heading("INSIDE " .. string.upper((act.dungeonName or dungeonName()):gsub("|", "/")))
+            for _, q in ipairs(act.inside) do
+                line(q.name .. " - inside (no outside stop)", C.muted)
+            end
+        end
+
+        if act and act.itemSteps and #act.itemSteps > 0 then
+            heading("ITEM STEPS")
+            for _, s in ipairs(act.itemSteps) do
+                local itemName = (s.item and s.item.name) or s.name or ("item " .. tostring(s.id))
+                line("Acquire " .. itemName .. " for quest " .. tostring(s.forQuest)
+                    .. (s.inside and " (inside)" or ""), C.warn)
+            end
+        end
+
+        if act and act.snapshotWarnings and #act.snapshotWarnings > 0 then
+            heading("WARNINGS")
+            for _, w in ipairs(act.snapshotWarnings) do
+                line(w, C.warn)
+            end
+        end
+    end
+
+    listHolder:SetHeight(math.max(10, y + 16))
+    listScroll:SetVerticalScroll(0)
+
+    -- Single world-map overview: the top-level map (world) holding the
+    -- route, drawn from client map art, with every stop plotted through
+    -- its zone rect on that map (directly, or composed via its continent
+    -- rect). Stops under a different top map are listed under the map
+    -- instead of being plotted at invented positions.
+    local origin = plan and plan.origin or nil
+    if not origin and ns.PlayerSpot then
+        local ok, spot = pcall(ns.PlayerSpot)
+        if ok then origin = spot end
+    end
+    if origin and type(issecretvalue) == "function"
+        and (issecretvalue(origin.x) or issecretvalue(origin.y) or issecretvalue(origin.z)) then
+        origin = nil
+    end
+
+    local topCount, topOrder = {}, {}
+    local function noteTop(mapID)
+        local top = topOf(mapID)
+        if top ~= nil and topCount[top] == nil then
+            topCount[top] = 0
+            topOrder[#topOrder + 1] = top
+        end
+        return top
+    end
+    for _, stop in ipairs(stops) do
+        local top = noteTop(stop.z)
+        if top ~= nil then topCount[top] = topCount[top] + 1 end
+    end
+    for _, step in ipairs(futureSteps) do
+        if step.location then noteTop(step.location.z) end
+    end
+    local bestTop, bestCount
+    for _, top in ipairs(topOrder) do
+        if not bestCount or topCount[top] > bestCount then
+            bestTop, bestCount = top, topCount[top]
+        end
+    end
+
+    local topInfo = bestTop and mapInfo(bestTop) or nil
+    local topName = (topInfo and topInfo.name) or "World map"
+    U.paintText(mapCanvasTitle, esc(topName) .. " - route overview", accHex, 11)
+
+    local layer = bestTop and artLayer(bestTop) or nil
+    local viewW = U.state.minimized and U.state.minW or CANVAS_W
+    local plotW = viewW - PLOT_X * 2
+    local plotH = 259
+    if layer and layer.layerWidth > 0 and layer.layerHeight > 0 then
+        plotH = math.floor(plotW * layer.layerHeight / layer.layerWidth)
+    end
+    if plotH < 170 then plotH = 170 elseif plotH > 420 then plotH = 420 end
+    local canvasH = PLOT_Y + plotH + 26
+    mapCanvas:SetSize(viewW, canvasH)
+    curCanvasH = canvasH
+    curPlotW, curPlotH = plotW, plotH
+    if U.state.minimized then
+        -- Map-only window: a 24px drag strip + the map column, no list or
+        -- action buttons. Ctrl+wheel on the map changes the width (minW).
+        frame:SetSize(viewW + 16, 30 + canvasH + 8)
+        mapScroll:SetSize(viewW, canvasH)
+        if mapHolder then mapHolder:SetWidth(viewW) end
+        if minBar then minBar:SetSize(viewW, 24) end
+    end
+    if dungeonName() ~= mapViewDungeon then
+        mapViewDungeon = dungeonName()
+        mapZoom, mapPanX, mapPanY = 1, 0.5, 0.5
+    end
+    clampMapPan()
+    local art = layer and drawMapArt(bestTop, plotW, plotH, mapZoom, mapPanX, mapPanY) or nil
+    if art then
+        curArtW, curArtH = art.w, art.h
+        if mapZoom and mapZoom > 0 then
+            curBaseArtW, curBaseArtH = art.w / mapZoom, art.h / mapZoom
+        else
+            curBaseArtW, curBaseArtH = art.w, art.h
+        end
+    else
+        curArtW, curArtH = 0, 0
+        curBaseArtW, curBaseArtH = 0, 0
+    end
+    local schematic = false
+    local function plotPoint(mapID, fx, fy)
+        if bestTop == nil then return nil, "top" end
+        if topOf(mapID) ~= bestTop then return nil, "top" end
+        local fracX, fracY
+        local minX, maxX, minY, maxY = rectOnContinent(mapID, bestTop)
+        if minX then
+            fracX = minX + (fx / 100) * (maxX - minX)
+            fracY = minY + (fy / 100) * (maxY - minY)
+        else
+            local cont = continentOf(mapID)
+            local zMinX, zMaxX, zMinY, zMaxY
+            local cMinX, cMaxX, cMinY, cMaxY
+            if cont then
+                zMinX, zMaxX, zMinY, zMaxY = rectOnContinent(mapID, cont)
+                cMinX, cMaxX, cMinY, cMaxY = rectOnContinent(cont, bestTop)
+            end
+            if zMinX and cMinX then
+                local contFracX = zMinX + (fx / 100) * (zMaxX - zMinX)
+                local contFracY = zMinY + (fy / 100) * (zMaxY - zMinY)
+                fracX = cMinX + contFracX * (cMaxX - cMinX)
+                fracY = cMinY + contFracY * (cMaxY - cMinY)
+            else
+                fracX, fracY = fx / 100, fy / 100
+                schematic = true
+            end
+        end
+        if fracX < -0.05 or fracX > 1.05 or fracY < -0.05 or fracY > 1.05 then return nil, "view" end
+        local px, py
+        if art then
+            px, py = art.left + fracX * art.w, art.top + fracY * art.h
+        else
+            px, py = PLOT_X + fracX * plotW, PLOT_Y + fracY * plotH
+        end
+        if px < PLOT_X - 4 or px > PLOT_X + plotW + 4
+            or py < PLOT_Y - 4 or py > PLOT_Y + plotH + 4 then
+            return nil, "view"
+        end
+        return px, py
+    end
+
+    mapProjectFn = plotPoint
+    local offMap, offOrder = {}, {}
+    local function noteOffMap(mapID)
+        local name = zoneName(mapID)
+        if offMap[name] == nil then
+            offMap[name] = 0
+            offOrder[#offOrder + 1] = name
+        end
+        offMap[name] = offMap[name] + 1
+    end
+
+    local drawStops = pricing and {} or stops
+    local plotted = {}
+    for i, stop in ipairs(drawStops) do
+        local px, py, why = plotPoint(stop.z, secureCount(stop.x), secureCount(stop.y))
+        if px then plotted[i] = { x = px, y = py } elseif why == "top" then noteOffMap(stop.z) end
+    end
+    for i = 2, #drawStops do
+        if plotted[i - 1] and plotted[i] and not (plan and plan.travel and plan.travel[i]) then
+            U.connector(plotted[i - 1].x, plotted[i - 1].y, plotted[i].x, plotted[i].y,
+                accR, accG, accB, 0.65)
+        end
+    end
+    for _, step in ipairs(pricing and {} or futureSteps) do
+        local loc = step.location
+        if loc and type(loc.x) == "number" and type(loc.y) == "number" then
+            local px, py, why = plotPoint(loc.z, loc.x, loc.y)
+            if px then
+                local fr, fg, fb = darken(accR, accG, accB, 0.55)
+                U.plotDisc(px, py, 11, 0.02, 0.03, 0.05, 0.85, 4)
+                U.plotDisc(px, py, 7, fr, fg, fb, 0.95, 5)
+            elseif why == "top" then
+                noteOffMap(loc.z)
+            end
+        end
+    end
+    -- Travel legs on the map: each hop's real intermediate places joined by a
+    -- faint polyline, with mode icons at leg ends (flight masters at both
+    -- flight ends, ferry/zeppelin docks at both ends, hearthstone/teleport
+    -- icon at its destination). Stops with no leg endpoints keep the plain
+    -- stop-to-stop connector above.
+    do
+        local iconSeen = {}
+        local function iconAt(px, py, kind)
+            local key = kind .. "@" .. math.floor(px + 0.5) .. "," .. math.floor(py + 0.5)
+            if iconSeen[key] then return end
+            iconSeen[key] = true
+            plotModeIcon(px, py, kind)
+        end
+        local function addHighlight(dest, tex)
+            if dest > #stops then return end
+            hopHighlights[dest] = hopHighlights[dest] or {}
+            hopHighlights[dest][#hopHighlights[dest] + 1] = tex
+            tex:Hide()
+            tex.qrHighlight = true
+            mapPool[#mapPool + 1] = tex
+        end
+        local function hiSegment(dest, x1, y1, x2, y2)
+            if dest > #stops then return end
+            U.drawCurve(x1, y1, x2, y2, 4, 5, accR, accG, accB, 0.95,
+                function(tex) addHighlight(dest, tex) end)
+        end
+        local function ring(dest, px, py)
+            if dest > #stops then return end
+            local half = 13
+            local bars = {
+                { px - half, py - half, half * 2, 2 }, { px - half, py + half - 2, half * 2, 2 },
+                { px - half, py - half, 2, half * 2 }, { px + half - 2, py - half, 2, half * 2 },
+            }
+            for _, bar in ipairs(bars) do
+                local tex = overlayTex(mapCanvas, 5)
+                tex:SetSize(bar[3], bar[4])
+                tex:SetPoint("TOPLEFT", mapCanvas, "TOPLEFT", bar[1], -bar[2])
+                tex:SetColorTexture(accR, accG, accB, 0.95)
+                addHighlight(dest, tex)
+            end
+        end
+        local function placePt(place)
+            if not place or type(place.x) ~= "number" or type(place.y) ~= "number" then return nil end
+            local px, py = plotPoint(place.z, place.x, place.y)
+            if px then return { x = px, y = py } end
+            return nil
+        end
+        local hopCount = #drawStops
+        if not pricing and plan and plan.travel and plan.travel[#drawStops + 1] then hopCount = hopCount + 1 end
+        for dest = 1, hopCount do
+            local legs = plan and plan.travel and plan.travel[dest]
+            if legs then
+                local prevPt
+                if dest == 1 then
+                    prevPt = placePt(origin)
+                else
+                    prevPt = plotted[dest - 1]
+                end
+                local legPts = {}
+                for _, leg in ipairs(legs) do
+                    local fromPt = placePt(leg.from)
+                    local toPt = placePt(leg.to)
+                    if prevPt and fromPt then
+                        U.connector(prevPt.x, prevPt.y, fromPt.x, fromPt.y, accR, accG, accB, 0.5)
+                        hiSegment(dest, prevPt.x, prevPt.y, fromPt.x, fromPt.y)
+                    end
+                    if fromPt and toPt then
+                        U.connector(fromPt.x, fromPt.y, toPt.x, toPt.y, accR, accG, accB, 0.5)
+                        hiSegment(dest, fromPt.x, fromPt.y, toPt.x, toPt.y)
+                    end
+                    legPts[#legPts + 1] = { leg = leg, fromPt = fromPt, toPt = toPt }
+                    prevPt = toPt or fromPt or prevPt
+                end
+                -- Icons second, so they draw on top of lines and highlights.
+                for _, entry in ipairs(legPts) do
+                    local leg, fromPt, toPt = entry.leg, entry.fromPt, entry.toPt
+                    local mode = leg.mode
+                    if mode == "flight" or mode == "boat" or mode == "zeppelin"
+                        or mode == "lift" or mode == "tram" then
+                        local kind = travelIconKind(mode, leg.text)
+                        if fromPt then iconAt(fromPt.x, fromPt.y, kind) end
+                        if toPt then iconAt(toPt.x, toPt.y, kind) end
+                    elseif mode == "teleport" then
+                        if toPt then iconAt(toPt.x, toPt.y, travelIconKind(mode, leg.text)) end
+                    end
+                end
+                if plotted[dest] then ring(dest, plotted[dest].x, plotted[dest].y) end
+            end
+        end
+    end
+    for i, stop in ipairs(drawStops) do
+        if plotted[i] then
+            U.plotBadge(plotted[i].x, plotted[i].y, i, accR, accG, accB)
+        end
+    end
+    local youSpot = (ns.PlayerSpot and ns.PlayerSpot()) or origin
+    liveDot, liveLabel = nil, nil
+    if youSpot and type(youSpot.x) == "number" and type(youSpot.y) == "number" then
+        local px, py = plotPoint(youSpot.z, youSpot.x, youSpot.y)
+        if px then
+            liveDot = U.plotPlayerMarker(px, py)
+            local you = mapCanvas:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            you:SetPoint("TOPLEFT", mapCanvas, "TOPLEFT", px + 10, -(py - 4))
+            U.paintText(you, "you", C.text, 11)
+            mapPool[#mapPool + 1] = you
+            liveLabel = you
+        end
+    end
+
+    local caption
+    if bestTop == nil then
+        caption = "No routeable stops yet - press Plan pickups"
+    elseif not art then
+        caption = "Map artwork unavailable - schematic positions"
+    end
+    U.paintText(mapCanvasCaption, esc(caption), C.muted, 11)
+
+    local mapY = curCanvasH + 8
+    for _, name in ipairs(offOrder) do
+        local fs = mapHolder:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        fs:SetPoint("TOPLEFT", mapHolder, "TOPLEFT", 6, -mapY)
+        U.paintText(fs, "Off this map: " .. esc(name) .. " (" .. offMap[name] .. ")", C.muted, 11)
+        mapPool[#mapPool + 1] = fs
+        mapY = mapY + 17
+    end
+    mapHolder:SetHeight(math.max(10, mapY + 8))
+    mapScroll:SetVerticalScroll(0)
+    for _, updateThumb in ipairs(scrollThumbUpdaters) do updateThumb() end
+end
+
+
+-- Minimized ("map only") mode state lives on U (already a render upvalue,
+-- so Lua 5.1's 60-upvalue budget for render() is untouched). minW is the
+-- map width in pixels, changed with Ctrl+wheel in minimized mode.
+U.state = { minimized = false, minW = 538 }
+local MIN_W_MIN, MIN_W_MAX = 320, 820
+
+local function saveFramePos()
+    if QuestRouteDB and frame and frame.GetPoint then
+        local _, _, _, px, py = frame:GetPoint()
+        if type(px) == "number" and type(py) == "number" then
+            QuestRouteDB.ui = QuestRouteDB.ui or {}
+            QuestRouteDB.ui.x, QuestRouteDB.ui.y = px, py
+        end
+    end
+end
+
+local function setMinimized(on)
+    local mini = on and true or false
+    U.state.minimized = mini
+    if not frame then return end
+    local function show(obj, v)
+        if not obj then return end
+        if v then obj:Show() else obj:Hide() end
+    end
+    show(title, not mini)
+    show(subtitle, not mini)
+    show(hairline, not mini)
+    show(listScroll, not mini)
+    show(dividerTex, not mini)
+    show(closeButton, not mini)
+    show(minimizeBtn, not mini)
+    show(minBar, mini)
+    for _, b in ipairs(flatButtons) do
+        if b == maximizeBtn then show(b, mini) else show(b, not mini) end
+    end
+    if mapScroll then
+        if mapScroll.ClearAllPoints then mapScroll:ClearAllPoints() end
+        if mini then
+            mapScroll:SetPoint("TOPLEFT", frame, "TOPLEFT", 8, -30)
+        else
+            mapScroll:SetPoint("TOPLEFT", frame, "TOPLEFT", 396, -60)
+            mapScroll:SetSize(552, 454)
+            if mapHolder then mapHolder:SetWidth(538) end
+            frame:SetSize(960, 560)
+        end
+    end
+    render()
+end
+
+local lastPanRefresh = 0
+local lastClickAt
+local function refreshAfterMapMove()
+    local lv, mv = 0, 0
+    if listScroll and listScroll.GetVerticalScroll then
+        local ok, v = pcall(listScroll.GetVerticalScroll, listScroll)
+        if ok and type(v) == "number" then lv = v end
+    end
+    if mapScroll and mapScroll.GetVerticalScroll then
+        local ok, v = pcall(mapScroll.GetVerticalScroll, mapScroll)
+        if ok and type(v) == "number" then mv = v end
+    end
+    render()
+    if listScroll then listScroll:SetVerticalScroll(lv) end
+    if mapScroll then mapScroll:SetVerticalScroll(mv) end
+end
+
+Sunken.MapView = function() return mapZoom, mapPanX, mapPanY end
+
+function Sunken.Open()
+    if not frame then
+        frame = CreateFrame("Frame", "QuestRouteSunkenFrame", UIParent, "BackdropTemplate")
+        frame:SetSize(960, 560)
+        frame:SetFrameStrata("DIALOG")
+        if frame.SetClampedToScreen then frame:SetClampedToScreen(true) end
+        -- Solid 90% panel fill with a thin 1px accent border by explicit
+        -- backdrop (not the themed Shell border), in the live EUI panel
+        -- colour/accent when skinning is available.
+        do
+            local r, g, b = panelColor()
+            local ar, ag, ab = accent()
+            frame:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8",
+                edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
+            frame:SetBackdropColor(r, g, b, 0.90)
+            frame:SetBackdropBorderColor(0, 0, 0, 1)
+        end
+        frame:EnableMouse(true)
+        frame:SetMovable(true)
+        frame:RegisterForDrag("LeftButton")
+        frame:SetScript("OnDragStart", function(self) self:StartMoving() end)
+        frame:SetScript("OnDragStop", function(self)
+            self:StopMovingOrSizing()
+            if QuestRouteDB and frame.GetPoint then
+                local _, _, _, px, py = frame:GetPoint()
+                if type(px) == "number" and type(py) == "number" then
+                    QuestRouteDB.ui = QuestRouteDB.ui or {}
+                    QuestRouteDB.ui.x, QuestRouteDB.ui.y = px, py
+                end
+            end
+        end)
+        local savedX, savedY
+        if type(QuestRouteDB) == "table" and type(QuestRouteDB.ui) == "table" then
+            savedX, savedY = QuestRouteDB.ui.x, QuestRouteDB.ui.y
+        end
+        if type(savedX) == "number" and type(savedY) == "number" then
+            frame:SetPoint("CENTER", UIParent, "CENTER", savedX, savedY)
+        else
+            frame:SetPoint("CENTER", UIParent, "CENTER", 0, 40)
+        end
+        if type(QuestRouteDB) == "table" and type(QuestRouteDB.ui) == "table"
+            and type(QuestRouteDB.ui.minW) == "number" then
+            local mw = math.floor(QuestRouteDB.ui.minW)
+            if mw < MIN_W_MIN then mw = MIN_W_MIN elseif mw > MIN_W_MAX then mw = MIN_W_MAX end
+            U.state.minW = mw
+        end
+
+        subtitle = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        subtitle:SetPoint("TOPLEFT", frame, "TOPLEFT", 12, -42)
+        subtitle:SetText("")
+
+        hairline = frame:CreateTexture(nil, "ARTWORK")
+        hairline:SetSize(936, 1)
+        hairline:SetPoint("TOPLEFT", frame, "TOPLEFT", 12, -57)
+        local hr, hg, hb = accent()
+        hairline:SetColorTexture(hr, hg, hb, 0.9)
+
+        loaderFrame = CreateFrame("Frame", nil, frame)
+        loaderFrame:SetSize(12, 12)
+        loaderFrame:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -40, -42)
+        local lr, lg, lb = accent()
+        local spinnerDots = {}
+        for i = 1, 8 do
+            local dot = loaderFrame:CreateTexture(nil, "ARTWORK")
+            dot:SetSize(3, 3)
+            local a = (i - 1) * 0.785398
+            dot:SetPoint("TOPLEFT", loaderFrame, "TOPLEFT",
+                4.5 + math.cos(a) * 5, -(4.5 - math.sin(a) * 5))
+            dot:SetColorTexture(lr, lg, lb, 1)
+            spinnerDots[i] = dot
+        end
+        loaderFrame:SetScript("OnUpdate", function(_, elapsed)
+            if not loaderActive then return end
+            loaderAngle = (loaderAngle + (type(elapsed) == "number" and elapsed or 0) * 3.5) % 6.2832
+            for i, dot in ipairs(spinnerDots) do
+                local a = loaderAngle + (i - 1) * 0.785398
+                dot:SetPoint("TOPLEFT", loaderFrame, "TOPLEFT",
+                    4.5 + math.cos(a) * 5, -(4.5 - math.sin(a) * 5))
+                dot:SetColorTexture(lr, lg, lb, 0.30 + 0.70 * ((math.sin(a) + 1) / 2))
+            end
+        end)
+        loaderFrame:Hide()
+        loaderText = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        loaderText:SetJustifyH("RIGHT")
+        loaderText:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -58, -40)
+        loaderText:SetText("")
+        loaderText:Hide()
+
+        -- Close button: drawn X from two rotated bars, always single and
+        -- centred regardless of font or skin availability (the skin glyph
+        -- and a text label both failed in game before).
+        local closeX = CreateFrame("Button", nil, frame)
+        closeX:SetSize(24, 24)
+        closeX:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -10, -10)
+        closeX.qrText = "x"
+        local xbg = closeX:CreateTexture(nil, "BACKGROUND")
+        xbg:SetAllPoints(closeX)
+        xbg:SetColorTexture(0.13, 0.13, 0.16, 0.96)
+        for _, ang in ipairs({ 0.785398, -0.785398 }) do
+            local bar = closeX:CreateTexture(nil, "OVERLAY")
+            bar:SetSize(13, 2)
+            bar:SetPoint("CENTER", closeX, "CENTER", 0, 0)
+            if bar.SetRotation then pcall(bar.SetRotation, bar, ang) end
+            bar:SetColorTexture(0.88, 0.88, 0.88, 1)
+        end
+        closeX:SetScript("OnEnter", function()
+            local r, g, b = accent()
+            xbg:SetColorTexture(0.10 + r * 0.22, 0.10 + g * 0.22, 0.12 + b * 0.22, 0.98)
+        end)
+        closeX:SetScript("OnLeave", function()
+            xbg:SetColorTexture(0.13, 0.13, 0.16, 0.96)
+        end)
+        closeX:SetScript("OnClick", function()
+            isOpen = false
+            frame:Hide()
+        end)
+        closeButton = closeX
+
+        title = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+        title:SetPoint("TOPLEFT", frame, "TOPLEFT", 12, -18)
+        title:SetText("QuestRoute - " .. dungeonName())
+
+        listScroll, listHolder = makeScroll(frame, 12, 364, 454)
+        mapScroll, mapHolder = makeScroll(frame, 396, 552, 454, false)
+
+        mapCanvas = CreateFrame("Frame", nil, mapHolder, "BackdropTemplate")
+        mapCanvas:SetSize(CANVAS_W, 320)
+        mapCanvas:SetPoint("TOPLEFT", mapHolder, "TOPLEFT", 0, 0)
+        -- No border or backdrop on the map canvas (player request), skinned or not:
+        -- clearing the border colour alone left EUI Panel's framed backdrop visible.
+        if mapCanvas.SetBackdrop then pcall(mapCanvas.SetBackdrop, mapCanvas, nil) end
+        mapCanvas:EnableMouse(true)
+        if mapCanvas.SetClipChildren then pcall(mapCanvas.SetClipChildren, mapCanvas, true) end
+        mapCanvasTitle = mapCanvas:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        mapCanvasTitle:SetPoint("TOPLEFT", mapCanvas, "TOPLEFT", 10, -6)
+        mapCanvasTitle:SetText("")
+        mapCanvasCaption = mapCanvas:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        mapCanvasCaption:SetPoint("BOTTOMLEFT", mapCanvas, "BOTTOMLEFT", 10, 6)
+        mapCanvasCaption:SetText("")
+
+        -- Map view controls: wheel zooms around the view centre, left-drag
+        -- pans (art follows the cursor), double-click resets. Wheel/drag
+        -- refreshes preserve both scroll columns' positions.
+        -- NOTE: plain Frames reject SetScript("OnDoubleClick") (buttons only),
+        -- and that error once aborted panel creation mid-way. Double-click is
+        -- detected manually in OnMouseDown, and every assignment is pcall-
+        -- guarded so one unsupported handler can never kill the panel again.
+        pcall(mapCanvas.SetScript, mapCanvas, "OnMouseWheel", function(self, delta)
+            if type(delta) ~= "number" or delta == 0 then return end
+            if U.state.minimized and IsControlKeyDown and IsControlKeyDown() then
+                local nw = U.state.minW + (delta > 0 and 40 or -40)
+                if nw < MIN_W_MIN then nw = MIN_W_MIN elseif nw > MIN_W_MAX then nw = MIN_W_MAX end
+                if nw ~= U.state.minW then
+                    U.state.minW = nw
+                    if type(QuestRouteDB) == "table" then
+                        QuestRouteDB.ui = QuestRouteDB.ui or {}
+                        QuestRouteDB.ui.minW = nw
+                    end
+                    refreshAfterMapMove()
+                end
+                return
+            end
+            local nz = mapZoom * (delta > 0 and 1.25 or 0.8)
+            if nz < 1 then nz = 1 elseif nz > 8 then nz = 8 end
+            if nz == mapZoom then return end
+            -- Zoom around the cursor: read the cursor in canvas pixels, turn
+            -- it into a fraction of the art at the current view, then set the
+            -- pan so the same fraction sits under the cursor at the new zoom.
+            -- Without cursor/frame geometry (offline fake), zoom on centre.
+            local bw, bh = curBaseArtW, curBaseArtH
+            local fx, fy, px, py
+            if bw and bw > 0 and bh and bh > 0 and GetCursorPosition
+                and type(self.GetLeft) == "function" and type(self.GetTop) == "function" then
+                local cx, cy = GetCursorPosition()
+                local okL, left = pcall(self.GetLeft, self)
+                local okT, top = pcall(self.GetTop, self)
+                local scale = 1
+                if type(self.GetEffectiveScale) == "function" then
+                    local okS, sc = pcall(self.GetEffectiveScale, self)
+                    if okS and type(sc) == "number" and sc ~= 0 then scale = sc end
+                end
+                if type(cx) == "number" and type(cy) == "number"
+                    and okL and okT and type(left) == "number" and type(top) == "number" then
+                    px, py = cx / scale - left, top - cy / scale
+                    local aw, ah = bw * mapZoom, bh * mapZoom
+                    local al = PLOT_X + curPlotW / 2 - mapPanX * aw
+                    local at = PLOT_Y + curPlotH / 2 - mapPanY * ah
+                    if aw > 0 and ah > 0 then
+                        fx, fy = (px - al) / aw, (py - at) / ah
+                    end
+                end
+            end
+            mapZoom = nz
+            if fx and fy then
+                local w, h = bw * nz, bh * nz
+                mapPanX = (PLOT_X + curPlotW / 2 - (px - fx * w)) / w
+                mapPanY = (PLOT_Y + curPlotH / 2 - (py - fy * h)) / h
+            end
+            clampMapPan()
+            refreshAfterMapMove()
+        end)
+        local panStartX, panStartY, panBaseX, panBaseY
+        pcall(mapCanvas.SetScript, mapCanvas, "OnMouseDown", function(self, button)
+            if button ~= "LeftButton" or not GetCursorPosition then return end
+            local cx, cy = GetCursorPosition()
+            if type(cx) ~= "number" or type(cy) ~= "number" then return end
+            local now = GetTime and GetTime() or 0
+            if type(now) == "number" and lastClickAt and now - lastClickAt < 0.35 then
+                lastClickAt = nil
+                mapZoom, mapPanX, mapPanY = 1, 0.5, 0.5
+                refreshAfterMapMove()
+                return
+            end
+            lastClickAt = now
+            panStartX, panStartY, panBaseX, panBaseY = cx, cy, mapPanX, mapPanY
+            self:SetScript("OnUpdate", function()
+                if not panStartX or not curArtW or curArtW <= 0 or not curArtH or curArtH <= 0 then
+                    return
+                end
+                local ncx, ncy = GetCursorPosition()
+                if type(ncx) ~= "number" or type(ncy) ~= "number" then return end
+                local sc = 1
+                if self.GetEffectiveScale then
+                    local ok, s = pcall(self.GetEffectiveScale, self)
+                    if ok and type(s) == "number" and s ~= 0 then sc = s end
+                end
+                mapPanX = panBaseX - ((ncx - panStartX) / sc) / curArtW
+                mapPanY = panBaseY - ((panStartY - ncy) / sc) / curArtH
+                clampMapPan()
+                local now = GetTime and GetTime() or 0
+                if type(now) ~= "number" or now - lastPanRefresh >= 0.05 then
+                    lastPanRefresh = now
+                    refreshAfterMapMove()
+                end
+            end)
+        end)
+        pcall(mapCanvas.SetScript, mapCanvas, "OnMouseUp", function(self)
+            panStartX, panStartY = nil, nil
+            self:SetScript("OnUpdate", nil)
+        end)
+
+        dividerTex = frame:CreateTexture(nil, "ARTWORK")
+        dividerTex:SetSize(1, 454)
+        dividerTex:SetPoint("TOPLEFT", frame, "TOPLEFT", 384, -60)
+        local dr, dg, db = accent()
+        dividerTex:SetColorTexture(dr, dg, db, 0.45)
+
+        flatButton(frame, "Plan pickups", "BOTTOMLEFT", "BOTTOMLEFT", 79, 10, 130, 24,
+            function() Sunken.Begin("before", false) end)
+        flatButton(frame, "Go pickups", "BOTTOMLEFT", "BOTTOMLEFT", 247, 10, 130, 24,
+            Sunken.ReplanAndGo)
+        flatButton(frame, "Go hand-ins", "BOTTOMLEFT", "BOTTOMLEFT", 415, 10, 130, 24,
+            function() Sunken.Begin("after", true) end)
+        flatButton(frame, "Cancel journey", "BOTTOMLEFT", "BOTTOMLEFT", 583, 10, 130, 24,
+            function() Sunken.Cancel(); if ns.Clear then ns.Clear() end end)
+        flatButton(frame, "Close", "BOTTOMLEFT", "BOTTOMLEFT", 751, 10, 130, 24, function()
+            isOpen = false
+            frame:Hide()
+        end)
+
+        -- Minimize (full mode) and the map-only header with Maximize.
+        minimizeBtn = flatButton(frame, "-", "TOPRIGHT", "TOPRIGHT", -38, -10, 24, 24,
+            function() setMinimized(true) end)
+        minBar = CreateFrame("Frame", nil, frame)
+        minBar:SetSize(552, 24)
+        minBar:SetPoint("TOPLEFT", frame, "TOPLEFT", 8, -2)
+        minBar:EnableMouse(true)
+        minBar:SetMovable(true)
+        minBar:RegisterForDrag("LeftButton")
+        minBar:SetScript("OnDragStart", function() frame:StartMoving() end)
+        minBar:SetScript("OnDragStop", function()
+            frame:StopMovingOrSizing()
+            saveFramePos()
+        end)
+        local minLabel = minBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        minLabel:SetPoint("LEFT", minBar, "LEFT", 4, 0)
+        U.paintText(minLabel, "QuestRoute - " .. dungeonName(), accentHex(), 11)
+        minBar:Hide()
+        maximizeBtn = flatButton(frame, "Maximize", "TOPRIGHT", "TOPRIGHT", -8, -3, 84, 22,
+            function() setMinimized(false) end)
+        maximizeBtn:Hide()
+
+        -- ESC closing comes from UISpecialFrames registration below; plain
+        -- Frames reject OnEscapePressed on this client, so guard it and keep
+        -- isOpen accurate via OnHide (supported) instead.
+        pcall(frame.SetScript, frame, "OnEscapePressed", function()
+            isOpen = false
+            frame:Hide()
+        end)
+        pcall(frame.SetScript, frame, "OnHide", function()
+            isOpen = false
+        end)
+        if UISpecialFrames then UISpecialFrames[#UISpecialFrames + 1] = "QuestRouteSunkenFrame" end
+        applySkinToFrame()
+    end
+    isOpen = true
+    frame:Show()
+    if tryInjectDJButton then tryInjectDJButton() end
+    if not liveTicker and C_Timer and C_Timer.NewTicker then
+        liveTicker = C_Timer.NewTicker(0.5, function()
+            if not isOpen or not liveDot or not mapProjectFn then return end
+            local spot = ns.PlayerSpot and ns.PlayerSpot()
+            local px, py
+            if spot then px, py = mapProjectFn(spot.z, spot.x, spot.y) end
+            if px then
+                liveDot:Show()
+                liveDot:SetPoint("CENTER", mapCanvas, "TOPLEFT", px, -py)
+                if liveDot._qrArrow and liveDot._qrAim then liveDot._qrAim(liveDot._qrArrow) end
+                if liveLabel then
+                    liveLabel:Show()
+                    liveLabel:SetPoint("TOPLEFT", mapCanvas, "TOPLEFT", px + 10, -(py - 4))
+                end
+            else
+                liveDot:Hide()
+                if liveLabel then liveLabel:Hide() end
+            end
+        end)
+    end
+    render()
+end
+
+ns.SunkenUI = {
+    Refresh = function()
+        if frame then render() end
+    end,
+    Open = Sunken.Open,
+    Toggle = function()
+        if isOpen then
+            isOpen = false
+            if frame then frame:Hide() end
+        else
+            Sunken.Open()
+        end
+    end,
+    MinimapButton = function() return minimapButton end,
+    IsOpen = function() return isOpen end,
+    Minimized = function() return U.state.minimized end,
+    ToggleMinimized = function()
+        if frame then setMinimized(not U.state.minimized) end
+    end,
+}
+
+-- DungeonJournal entry point: a QuestRoute button in the journal's own
+-- dungeon header, right of its route button. DJ builds its named main
+-- frame at PLAYER_LOGIN; QuestRoute loads after DJ (hard dependency), so
+-- injection runs on PLAYER_LOGIN/PLAYER_ENTERING_WORLD with bounded
+-- retries, and again whenever our panel opens. The header lives inside
+-- DJ's content panel, so the button hides with the journal home view.
+local function djNamespace()
+    local fdj = _G.ForeverDungeonJournal_NS
+    if type(fdj) == "table" then return fdj end
+    return nil
+end
+
+tryInjectDJButton = function()
+    if djButton then return true end
+    local djFrame = _G.ForeverDungeonJournalFrame
+    if type(djFrame) ~= "table" then return false end
+    local header = djFrame.headerPanel
+    if type(header) ~= "table" then return false end
+    local fdj = djNamespace()
+    local anchor = djFrame.dungeonRouteButton or djFrame.lfgButton or djFrame.dungeonLocationButton
+    local b = CreateFrame("Button", nil, header, "UIPanelButtonTemplate")
+    b.qrText = "QuestRoute"
+    b:SetSize(118, 30)
+    if anchor then
+        b:SetPoint("LEFT", anchor, "RIGHT", 6, 0)
+    else
+        b:SetPoint("TOPRIGHT", header, "TOPRIGHT", -10, -16)
+    end
+    if header.GetFrameLevel and b.SetFrameLevel then
+        local ok, lvl = pcall(header.GetFrameLevel, header)
+        if ok and type(lvl) == "number" then pcall(b.SetFrameLevel, b, lvl + 4) end
+    end
+    if b.SetText then b:SetText("QuestRoute") end
+    if fdj and fdj.OwnFonts then pcall(fdj.OwnFonts, b) end
+    local fs
+    if b.GetFontString then
+        local ok, s = pcall(b.GetFontString, b)
+        if ok then fs = s end
+    end
+    if fs and fs.SetTextColor then pcall(fs.SetTextColor, fs, 1, 0.82, 0.27) end
+    if skin and skin.Button then skin.Button(b) end
+    if not (skin and skin.Button) then
+        b:SetScript("OnEnter", function(self)
+            if GameTooltip then
+                GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+                GameTooltip:SetText("QuestRoute - plan this dungeon's quests")
+                GameTooltip:Show()
+            end
+        end)
+        b:SetScript("OnLeave", function()
+            if GameTooltip then GameTooltip:Hide() end
+        end)
+    end
+    b:SetScript("OnClick", function()
+        local name
+        local journal = djNamespace()
+        if journal and journal.GetSelectedDungeon then
+            local ok, selected = pcall(journal.GetSelectedDungeon)
+            if ok then name = selected end
+        end
+        if type(name) ~= "string" or name == "" then
+            local titleFs = djFrame.dungeonTitle
+            local txt = titleFs and titleFs.GetText and titleFs:GetText() or nil
+            if type(txt) == "string" then
+                name = txt:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+                    :gsub("^%s+", ""):gsub("%s+$", "")
+            end
+        end
+        if type(name) == "string" and name ~= "" and Sunken.SetDungeon then
+            if Sunken.SetDungeon(name) then
+                Sunken.Open()
+            else
+                ns.Print("QuestRoute: could not select dungeon " .. name)
+            end
+        end
+    end)
+    djButton = b
+    return true
+end
+
+local djRetries = 0
+local function scheduleDJRetry()
+    if djButton or not (C_Timer and C_Timer.After) or djRetries >= 20 then return end
+    djRetries = djRetries + 1
+    C_Timer.After(1, function()
+        if not tryInjectDJButton() then scheduleDJRetry() end
+    end)
+end
+
+-- Minimap button: opens/closes the panel, draggable around the minimap rim
+-- with its angle persisted in QuestRouteDB. No LibDBIcon dependency.
+local function minimapAngle()
+    local db = _G.QuestRouteDB
+    local a = type(db) == "table" and tonumber(db.minimapAngle)
+    return a or -2.3562
+end
+local function minimapRadius()
+    local w = 160
+    if Minimap and Minimap.GetWidth then
+        local ok, mw = pcall(Minimap.GetWidth, Minimap)
+        if ok and type(mw) == "number" and mw > 0 then w = mw end
+    end
+    return w / 2 + 4
+end
+local function placeMinimapButton()
+    if not minimapButton or not Minimap then return end
+    local a = minimapAngle()
+    local r = minimapRadius()
+    if minimapButton.ClearAllPoints then minimapButton:ClearAllPoints() end
+    minimapButton:SetPoint("CENTER", Minimap, "CENTER", math.cos(a) * r, math.sin(a) * r)
+end
+local function createMinimapButton()
+    if minimapButton or not Minimap then return end
+    local b = CreateFrame("Button", "QuestRouteMinimapButton", Minimap)
+    b:SetSize(31, 31)
+    local tex = b:CreateTexture(nil, "ARTWORK")
+    tex:SetAllPoints(b)
+    local drawn = false
+    if tex.SetTexture then
+        local ok, res = pcall(tex.SetTexture, tex, "Interface\\Icons\\INV_Misc_Map_01")
+        drawn = ok and res ~= false
+    end
+    if not drawn and tex.SetColorTexture then tex:SetColorTexture(0.22, 0.85, 0.97, 1) end
+    b:SetScript("OnClick", function()
+        if ns.SunkenUI and ns.SunkenUI.Toggle then ns.SunkenUI.Toggle() end
+    end)
+    b:SetScript("OnEnter", function(self)
+        if GameTooltip then
+            GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+            GameTooltip:SetText("QuestRoute")
+            GameTooltip:AddLine("Click to open or close the panel", 0.8, 0.8, 0.8)
+            GameTooltip:Show()
+        end
+    end)
+    b:SetScript("OnLeave", function()
+        if GameTooltip then GameTooltip:Hide() end
+    end)
+    if b.RegisterForDrag then b:RegisterForDrag("LeftButton") end
+    b:SetScript("OnDragStart", function(self) self._qrDrag = true end)
+    b:SetScript("OnDragStop", function(self)
+        self._qrDrag = nil
+        placeMinimapButton()
+    end)
+    local atan2 = math.atan2 or math.atan
+    b:SetScript("OnUpdate", function(self)
+        if not self._qrDrag or not Minimap.GetCenter or not GetCursorPosition then return end
+        local cx, cy = Minimap:GetCenter()
+        local px, py = GetCursorPosition()
+        if type(cx) ~= "number" or type(cy) ~= "number"
+            or type(px) ~= "number" or type(py) ~= "number" then return end
+        local a = atan2(py - cy, px - cx)
+        local db = _G.QuestRouteDB
+        if type(db) == "table" then db.minimapAngle = a end
+        local r = minimapRadius()
+        if b.ClearAllPoints then b:ClearAllPoints() end
+        b:SetPoint("CENTER", Minimap, "CENTER", math.cos(a) * r, math.sin(a) * r)
+    end)
+    minimapButton = b
+    if Minimap.GetFrameLevel and b.SetFrameLevel then
+        local ok, lvl = pcall(Minimap.GetFrameLevel, Minimap)
+        if ok and type(lvl) == "number" then pcall(b.SetFrameLevel, b, lvl + 2) end
+    end
+    placeMinimapButton()
+end
+createMinimapButton()
+
+if type(CreateFrame) == "function" then
+    local djEvents = CreateFrame("Frame")
+    if djEvents and djEvents.RegisterEvent and djEvents.SetScript then
+        djEvents:RegisterEvent("PLAYER_LOGIN")
+        djEvents:RegisterEvent("PLAYER_ENTERING_WORLD")
+        djEvents:SetScript("OnEvent", function(_, event)
+            if event == "PLAYER_LOGIN" or event == "PLAYER_ENTERING_WORLD" then
+                createMinimapButton()
+                if not tryInjectDJButton() then scheduleDJRetry() end
+            end
+        end)
+    end
+end
+
+-- Register with EllesmereUI's Skinning API when present. The callback runs
+-- at PLAYER_LOGIN (or immediately for late registration); primitives are
+-- idempotent, and creation code above also applies them when skin is set.
+if EllesmereUI and EllesmereUI.RegisterSkin then
+    EllesmereUI.RegisterSkin("QuestRoute", function(S)
+        skin = S
+        if skin.OnLooksChanged then
+            skin.OnLooksChanged(function()
+                if frame then render() end
+            end)
+        end
+        if frame then
+            applySkinToFrame()
+            render()
+        end
+    end)
+end

@@ -1,0 +1,555 @@
+local addonName, ns = ...
+
+-- Curated candidate IDs only: all quest/entity fields are read live from QuestieDB's
+-- composed Forever data. Missing, stale, inside and unsupported data remain explicit.
+local Sunken = {}
+ns.SunkenTemple = Sunken
+-- Selected dungeon; the module name is historical (it shipped Sunken-only).
+-- JournalData resolves any canonical DungeonJournal dungeon name.
+Sunken.currentDungeon = "Sunken Temple"
+Sunken.candidates = { 1445, 1446, 1475, 3373, 3380, 3444, 3445, 3446, 3447, 3528, 4143, 4146, 8257, 8733 }
+
+local function contains(mask, flag)
+    if type(mask) ~= "number" or mask == 0 then return true end
+    if type(flag) ~= "number" or flag <= 0 then return nil end
+    return math.floor(mask / flag) % 2 == 1
+end
+
+local function first(t)
+    return type(t) == "table" and t[1] or nil
+end
+
+function Sunken.LegacyRead(candidates)
+    if type(GetLibQuestieDB) ~= "function" then return nil, "QuestieDB contract 6 not available" end
+    local db, refusal = GetLibQuestieDB(6, addonName)
+    if not db then return nil, refusal or "QuestieDB contract 6 refused" end
+    if not (db.Quest and db.Npc and db.Object and db.Support and db.Enum) then
+        return nil, "QuestieDB contract 6 API incomplete"
+    end
+    for _, key in ipairs({ "Exists", "name", "requiredLevel", "requiredRaces", "requiredClasses", "startedBy",
+        "finishedBy", "preQuestSingle", "preQuestGroup" }) do
+        if type(db.Quest[key]) ~= "function" then return nil, "QuestieDB missing Quest." .. key end
+    end
+    for _, entity in ipairs({ db.Npc, db.Object }) do
+        if type(entity.name) ~= "function" or type(entity.spawns) ~= "function" then
+            return nil, "QuestieDB entity location API incomplete"
+        end
+    end
+    if type(db.Support.Get) ~= "function" then return nil, "QuestieDB support API incomplete" end
+    local support = db.Support.Get("ZoneDB")
+    local encoded = support and support.private and support.private.areaIdToUiMapId
+    if type(encoded) ~= "string" or type(loadstring) ~= "function" then return nil, "QuestieDB map data unavailable" end
+    local chunk = loadstring(encoded)
+    if not chunk then return nil, "QuestieDB map data invalid" end
+    local areas = chunk()
+    if type(areas) ~= "table" then return nil, "QuestieDB map data invalid" end
+    local _, _, raceID = UnitRace("player")
+    local _, _, classID = UnitClass("player")
+    local raceMask = db.Enum.raceMaskById and db.Enum.raceMaskById[raceID]
+    local classMask = type(classID) == "number" and classID > 0 and 2 ^ (classID - 1) or nil
+    local level = UnitLevel("player")
+    local rows, work = {}, {}
+    for _, id in ipairs(candidates or Sunken.candidates) do work[#work + 1] = id end
+
+    local function entityPlace(entity, id, entityType)
+        local name = entity.name(id) or ("entity " .. tostring(id))
+        local spawns = entity.spawns(id)
+        if type(spawns) ~= "table" then return { kind = "unknown", name = name, id = id } end
+        if spawns[1477] or spawns[1417] then return { kind = "inside", name = name, id = id } end
+        local found
+        for area, points in pairs(spawns) do
+            local map, pt = areas[area], first(points)
+            if map and type(pt) == "table" and type(pt[1]) == "number" and type(pt[2]) == "number"
+                and pt[1] >= 0 and pt[1] <= 100 and pt[2] >= 0 and pt[2] <= 100 then
+                if found then return { kind = "unknown", name = name, id = id, reason = "multiple locations" } end
+                found = { kind = "outside", name = name, id = id, entityType = entityType,
+                    z = map, x = pt[1], y = pt[2], npc = name }
+            end
+        end
+        return found or { kind = "unknown", name = name, id = id }
+    end
+
+    local function place(source)
+        if type(source) ~= "table" then return {kind = "unknown"} end
+        local count = 0
+        for i = 1, 3 do if type(source[i]) == "table" then count = count + #source[i] end end
+        if count > 1 then return { kind = "unknown", reason = "multiple entities" } end
+        local npc, object, item = first(source[1]), first(source[2]), first(source[3])
+        if npc then return entityPlace(db.Npc, npc, "npc") end
+        if object then return entityPlace(db.Object, object, "object") end
+        if item then return { kind = "item", id = item } end
+        return { kind = "unknown" }
+    end
+
+    local cursor = 1
+    while cursor <= #work do
+        local id = work[cursor]
+        cursor = cursor + 1
+        if not rows[id] then
+            if not db.Quest.Exists(id) then
+                rows[id] = { id = id, missing = true, allowed = false }
+            else
+                local q = db.Quest
+                local raceOK = contains(q.requiredRaces(id), raceMask)
+                local classOK = contains(q.requiredClasses(id), classMask)
+                local required = q.requiredLevel(id)
+                local levelOK = type(level) == "number" and level > 0 and type(required) == "number" and required <= level
+                local row = { id = id, name = q.name(id) or ("quest " .. id),
+                    required = required, take = place(q.startedBy(id)), hand = place(q.finishedBy(id)),
+                    preSingle = q.preQuestSingle(id), preGroup = q.preQuestGroup(id),
+                    allowed = raceOK == true and classOK == true and levelOK,
+                    raceOK = raceOK, classOK = classOK, levelOK = levelOK,
+                    nextQuest = type(q.nextQuestInChain) == "function" and q.nextQuestInChain(id) or nil }
+                row.gateUnknown = raceOK == nil or classOK == nil or not levelOK
+                for _, key in ipairs({ "requiredSkill", "requiredMinRep", "requiredMaxRep", "requiredSourceItems",
+                    "requiredSpell", "requiredSpecialization", "requiredMaxLevel", "availableUntilCompleted",
+                    "availableStartingWith", "requiredRanks", "disabledByQuest", "exclusiveTo", "parentQuest",
+                    "specialFlags" }) do
+                    local getter = q[key]
+                    local value = type(getter) == "function" and getter(id) or nil
+                    if value ~= nil and value ~= 0 and value ~= false then row.gateUnknown = true end
+                end
+                for _, group in ipairs({ row.preSingle or {}, row.preGroup or {} }) do
+                    for _, prereq in ipairs(group) do
+                        if type(prereq) ~= "number" or prereq <= 0 or prereq % 1 ~= 0 then
+                            row.gateUnknown = true
+                        end
+                    end
+                end
+                rows[id] = row
+                for _, prereq in ipairs(row.preSingle or {}) do
+                    if type(prereq) == "number" and prereq > 0 then work[#work + 1] = prereq end
+                end
+                for _, prereq in ipairs(row.preGroup or {}) do
+                    if type(prereq) == "number" and prereq > 0 then work[#work + 1] = prereq end
+                end
+            end
+        end
+    end
+    return { quests = rows, candidates = candidates or Sunken.candidates, db = db }
+end
+
+function Sunken.LegacyActions(snapshot, phase)
+    local qlog = C_QuestLog
+    if not (qlog and qlog.IsQuestFlaggedCompleted and qlog.GetNumQuestLogEntries and qlog.GetInfo) then
+        return nil, "quest log API unavailable"
+    end
+    local active = {}
+    for i = 1, (qlog.GetNumQuestLogEntries() or 0) do
+        local info = qlog.GetInfo(i)
+        if info and not info.isHeader and info.questID then active[info.questID] = info end
+    end
+    local stops, notes, byEntity, visited = {}, {}, {}, {}
+    local function add(place, action, id)
+        if not place or place.kind ~= "outside" then
+            notes[#notes + 1] = action .. " — " .. ((place and place.kind) or "unknown")
+                .. (place and place.name and (": " .. place.name) or "")
+            return
+        end
+        local key = tostring(place.entityType) .. ":" .. tostring(place.id) .. ":" .. tostring(place.z)
+        local st = byEntity[key]
+        if not st then
+            st = { z = place.z, x = place.x, y = place.y, npc = place.npc,
+                npcID = place.entityType == "npc" and place.id or nil,
+                actions = {}, questIDs = {} }
+            byEntity[key] = st
+            stops[#stops + 1] = st
+        end
+        st.actions[#st.actions + 1] = action
+        st.questIDs[#st.questIDs + 1] = id
+    end
+    local function isDone(id) return qlog.IsQuestFlaggedCompleted(id) == true end
+    local visit
+    visit = function(id)
+        if visited[id] then return end
+        visited[id] = true
+        local q = snapshot.quests[id]
+        if not q or q.missing then notes[#notes + 1] = "unknown quest " .. id; return end
+        if isDone(id) then return end
+        local log = active[id]
+        if log then
+            if log.isComplete == true or log.isComplete == 1 then add(q.hand, "hand in " .. q.name, id)
+            else notes[#notes + 1] = q.name .. " — in progress" end
+            return
+        end
+        if phase == "after" or q.raceOK == false or q.classOK == false then return end
+        if not q.levelOK then
+            notes[#notes + 1] = q.name .. " — level requirement " .. (q.required and tostring(q.required) or "unknown")
+            return
+        end
+        if not q.allowed then notes[#notes + 1] = q.name .. " — character requirements unknown"; return end
+        if q.gateUnknown then notes[#notes + 1] = q.name .. " — requirements unverified"; return end
+        if q.nextQuest and q.nextQuest ~= 0 and (active[q.nextQuest] or isDone(q.nextQuest)) then
+            notes[#notes + 1] = q.name .. " — later chain step already active or complete"
+            return
+        end
+        local blocked = false
+        local alternatives = q.preSingle
+        if alternatives and #alternatives > 0 then
+            local satisfied = false
+            for _, pre in ipairs(alternatives) do if isDone(pre) then satisfied = true end end
+            if not satisfied then
+                blocked = true
+                for _, pre in ipairs(alternatives) do visit(pre) end
+            end
+        elseif q.preGroup then
+            for _, pre in ipairs(q.preGroup) do
+                if not isDone(pre) then blocked = true; visit(pre) end
+            end
+        end
+        if blocked then notes[#notes + 1] = q.name .. " — prerequisite not turned in"
+        else add(q.take, "take " .. q.name, id) end
+    end
+    for _, id in ipairs(snapshot.candidates) do visit(id) end
+    return { stops = stops, notes = notes }
+end
+
+function Sunken.Read()
+    if not ns.JournalData then return nil, "DungeonJournal adapter unavailable" end
+    return ns.JournalData.Read(Sunken.currentDungeon or "Sunken Temple")
+end
+
+function Sunken.DungeonName()
+    return Sunken.currentDungeon or "Sunken Temple"
+end
+
+function Sunken.DungeonList()
+    if ns.JournalData and ns.JournalData.Dungeons then
+        local names = ns.JournalData.Dungeons()
+        if type(names) == "table" and #names > 0 then return names end
+    end
+    return { Sunken.DungeonName() }
+end
+
+function Sunken.SetDungeon(name)
+    if type(name) ~= "string" or name == "" then return false end
+    if name == Sunken.currentDungeon then return true end
+    Sunken.currentDungeon = name
+    -- A live watch or journey belongs to the previous dungeon; stopping it
+    -- here also clears the stored plan so the panel cannot show stale stops.
+    Sunken.Cancel()
+    return true
+end
+
+function Sunken.Actions(snapshot, phase)
+    if not (ns.CharacterState and ns.ChainPlanner) then return nil, "chain planner unavailable" end
+    local state, err = ns.CharacterState.Read(snapshot)
+    if not state then return nil, err end
+    return ns.ChainPlanner.Actions(snapshot, phase, state)
+end
+
+local function persistState()
+    local db = _G.QuestRouteDB
+    if type(db) ~= "table" then return end
+    if Sunken.lastPlan or Sunken.lastActions or Sunken.lastForecast or Sunken.lastHearth then
+        db.savedState = { plan = Sunken.lastPlan, actions = Sunken.lastActions,
+            forecast = Sunken.lastForecast, hearth = Sunken.lastHearth }
+    else
+        db.savedState = nil
+    end
+end
+
+function Sunken.RestoreSaved()
+    local db = _G.QuestRouteDB
+    if type(db) ~= "table" or type(db.savedState) ~= "table" then return end
+    if not Sunken.lastPlan and type(db.savedState.plan) == "table" then
+        Sunken.lastPlan = db.savedState.plan
+    end
+    if not Sunken.lastActions and type(db.savedState.actions) == "table" then
+        Sunken.lastActions = db.savedState.actions
+    end
+    if not Sunken.lastForecast and type(db.savedState.forecast) == "table" then
+        Sunken.lastForecast = db.savedState.forecast
+    end
+    if not Sunken.lastHearth and type(db.savedState.hearth) == "table" then
+        Sunken.lastHearth = db.savedState.hearth
+    end
+end
+
+local pendingCancel, generation = nil, 0
+
+function Sunken.Cancel(keepWatching)
+    if not keepWatching and ns.AutoReplan then ns.AutoReplan.Stop() end
+    generation = generation + 1
+    if pendingCancel then pendingCancel(); pendingCancel = nil end
+    Sunken.lastPlan = nil
+    Sunken.lastActions = nil
+    Sunken.lastForecast = nil
+    Sunken.lastHearth = nil
+    Sunken.pricing = nil
+    persistState()
+end
+
+local function actionKey(plan)
+    local parts = {}
+    for _, st in ipairs(plan.stops) do
+        parts[#parts + 1] = string.format("%s:%.4f:%.4f:%s:%s:%s", tostring(st.z), st.x, st.y,
+            tostring(st.npcID), table.concat(st.actions, ";"), table.concat(st.questIDs, ";"))
+    end
+    table.sort(parts)
+    return table.concat(parts, "|")
+end
+
+local function startWatch(phase, initiallyEmpty)
+    if not ns.AutoReplan then return nil, "automatic replanning unavailable" end
+    local function signature(nextPhase)
+        local data = Sunken.Read()
+        local current = data and Sunken.Actions(data, nextPhase)
+        return current and actionKey(current) or nil
+    end
+    return ns.AutoReplan.Start(phase, {
+        signature = signature,
+        initialEmpty = initiallyEmpty == true,
+        job = function(nextPhase, done)
+            Sunken.Begin(nextPhase, true, {automatic=true, done=done})
+            return function() Sunken.Cancel(true) end
+        end,
+        onSuspended = function() Sunken.Cancel(true) end,
+    })
+end
+
+function Sunken.Begin(phase, sendOnReady, opts)
+    opts = opts or {}
+    if not sendOnReady and not opts.automatic and ns.AutoReplan and ns.AutoReplan.IsWatching() then
+        ns.Print("QuestRoute journey is active; its automatic updates remain on. Cancel it before a new preview.")
+        return
+    end
+    Sunken.Cancel(opts.automatic)
+    local function finish(ok, reason)
+        if opts.done then opts.done(ok, reason) end
+    end
+    local token = generation
+    local origin = ns.PlayerSpot()
+    if not origin then ns.Print("Player position unavailable; try outside the instance, off taxi."); finish(false, "position"); return end
+    local started = GetTime and GetTime()
+    if type(started) ~= "number" then ns.Print("Client clock unavailable; cannot price journey."); finish(false, "clock"); return end
+    local snapshot, err = Sunken.Read()
+    local dungeonName = Sunken.DungeonName()
+    if not snapshot then ns.Print("%s: %s", dungeonName, err); finish(false, err); return end
+    dungeonName = snapshot.dungeon or snapshot.name or dungeonName
+    local actions, reason = Sunken.Actions(snapshot, phase)
+    if not actions then ns.Print("%s: %s", dungeonName, reason); finish(false, reason); return end
+    Sunken.lastActions = actions
+    persistState()
+    if not opts.automatic then
+        ns.Print("Current actionable steps only; this is not a complete journey. Later steps unlock as quests progress.")
+        local state = ns.CharacterState.Read(snapshot)
+        local forecast = state and ns.ChainPlanner.Forecast(snapshot, phase, state)
+        Sunken.lastForecast = forecast
+        persistState()
+        for _, step in ipairs(forecast and forecast.steps or {}) do
+            if step.future then
+                ns.Print("Future (locked): take %s — %s %s %.1f,%.1f", step.name,
+                    step.location.npc or "quest giver", ns.ZoneName(step.location.z), step.location.x, step.location.y)
+            end
+        end
+    end
+    -- Show planner-order steps/forecast immediately, with the pricing loader;
+    -- pricing completion re-renders with SPF order, estimate and travel legs.
+    Sunken.pricing = { phase = phase, stops = #actions.stops, mode = "estimate", done = 0, total = 0 }
+    if ns.SunkenUI and ns.SunkenUI.Refresh then ns.SunkenUI.Refresh() end
+    for _, warning in ipairs(snapshot.warnings or {}) do ns.Print("Warning: %s", warning) end
+    for _, note in ipairs(actions.notes) do ns.Print("Note: %s", note) end
+    if #actions.stops == 0 then
+        Sunken.pricing = nil
+        ns.Print("No routeable quest steps right now; see notes above.")
+        if opts.automatic and ns.AutoReplan then
+            local cleared, why = ns.AutoReplan.ClearEmpty()
+            if not cleared then
+                ns.Print("Could not clear the outdated QuestRoute journey: %s", tostring(why))
+                finish(false, why)
+                return
+            end
+        elseif sendOnReady and not opts.automatic then
+            local watching, why = startWatch(phase, true)
+            if watching then ns.Print("Watching for quest progress; guidance will resume when a step becomes routeable.")
+            else ns.Print("Automatic replanning unavailable: %s", tostring(why)) end
+        end
+        if ns.SunkenUI and ns.SunkenUI.Refresh then ns.SunkenUI.Refresh() end
+        finish(false, "no_stops")
+        return
+    end
+    if #actions.stops > 64 then
+        Sunken.pricing = nil
+        ns.Print("More than 64 stops; SPF cannot accept this journey.")
+        finish(false, "too_many_stops")
+        return
+    end
+    ns.Print("%s %s: pricing %d stops using Shortest Path...", dungeonName, phase, #actions.stops)
+    local function onProgress(mode, doneCount, totalCount)
+        if token ~= generation then return end
+        local pricing = Sunken.pricing
+        if not pricing then return end
+        local modeChanged = pricing.mode ~= mode
+        pricing.mode, pricing.done, pricing.total = mode, doneCount, totalCount
+        if modeChanged or doneCount >= totalCount or doneCount % 5 == 0 then
+            if ns.SunkenUI and ns.SunkenUI.Refresh then ns.SunkenUI.Refresh() end
+        end
+    end
+    pendingCancel = ns.LiveRoute.Start(actions.stops, nil, function(result, why)
+        if token ~= generation then return end
+        pendingCancel = nil
+        Sunken.pricing = nil
+        if not result then
+            ns.Print("Could not plan: %s", tostring(why))
+            if ns.SunkenUI and ns.SunkenUI.Refresh then ns.SunkenUI.Refresh() end
+            finish(false, why); return
+        end
+        local now = ns.PlayerSpot()
+        if not (now and now.z == origin.z and now.x == origin.x and now.y == origin.y) then
+            ns.Print("Position changed while pricing; stand still and replan.")
+            if ns.SunkenUI and ns.SunkenUI.Refresh then ns.SunkenUI.Refresh() end
+            finish(false, "position_changed")
+            return
+        end
+        result.phase = phase
+        result.origin = origin
+        result.started = started
+        result.actionKey = actionKey(actions)
+        Sunken.lastPlan = result
+        -- Hearthstone advice belongs to the pickups plan (the route ends at
+        -- the dungeon, the after-run hand-ins are what the bind serves).
+        if phase ~= "after" and ns.HearthHint and ns.HearthHint.Compute then
+            Sunken.lastHearth = ns.HearthHint.Compute(snapshot, result)
+        end
+        persistState()
+        if ns.SunkenUI and ns.SunkenUI.Refresh then ns.SunkenUI.Refresh() end
+        ns.Print("%s %s — SPF estimate %s; results are not a guaranteed shortest route.",
+            dungeonName, phase, ns.fmtTime(result.seconds))
+        for i, stop in ipairs(result.stops) do
+            ns.Print("%d. %s — %s %.1f,%.1f%s", i, stop.npc or "stop", ns.ZoneName(stop.z), stop.x, stop.y,
+                #stop.actions > 0 and (": " .. table.concat(stop.actions, "; ")) or "")
+        end
+        if Sunken.lastHearth and ns.HearthHint and ns.HearthHint.Lines then
+            for i, ln in ipairs(ns.HearthHint.Lines(Sunken.lastHearth)) do
+                if i == 1 then ns.Print("Hearthstone: %s", ln.text)
+                else ns.Print("  %s", ln.text) end
+            end
+        end
+        if sendOnReady then
+            local sent, failure = Sunken.Send(opts.automatic)
+            finish(sent, failure)
+        else ns.Print("Use the Go button or /qr go to start the journey."); finish(true) end
+    end, onProgress)
+end
+
+local function nearOrigin(now, origin)
+    if not (now and origin and now.z == origin.z) then return false end
+    local dx, dy = now.x - origin.x, now.y - origin.y
+    return math.sqrt(dx * dx + dy * dy) <= 3
+end
+
+function Sunken.ReplanAndGo()
+    if ns.AutoReplan and ns.AutoReplan.IsWatching() and ns.AutoReplan.Phase() == "before" then
+        local api = ns.API()
+        local readOK, stop, reason
+        if api and type(api.CurrentStop) == "function" then readOK, stop, reason = pcall(api.CurrentStop, "QuestRoute") end
+        if not readOK or reason == "loading" then
+            ns.Print("Shortest Path ownership is unavailable; the current watch is unchanged.")
+            return
+        end
+        if stop then
+            ns.Print("QuestRoute journey is already active; automatic updates remain on.")
+            return
+        end
+    end
+    -- Reuse an existing priced plan when still roughly at its origin and the
+    -- quest state is unchanged: no SPF recomputation needed.
+    local plan = Sunken.lastPlan
+    if plan and plan.phase == "before" and #plan.stops > 0 and not Sunken.pricing then
+        if nearOrigin(ns.PlayerSpot(), plan.origin) then
+            local snapshot = Sunken.Read()
+            local current = snapshot and Sunken.Actions(snapshot, plan.phase)
+            if current and actionKey(current) == plan.actionKey then
+                local sent = Sunken.Send(false, true)
+                if sent then
+                    ns.Print("Starting journey from the existing plan; no recomputation.")
+                    return
+                end
+            end
+        end
+    end
+    Sunken.Begin("before", true)
+end
+
+function Sunken.Send(automatic, reuse)
+    if not automatic and ns.AutoReplan and ns.AutoReplan.IsWatching() then
+        ns.Print("QuestRoute journey is already active; automatic updates remain on.")
+        return false, "already_active"
+    end
+    local plan = Sunken.lastPlan
+    if not plan or #plan.stops == 0 then ns.Print("Plan " .. Sunken.DungeonName() .. " first."); return false end
+    local nowTime = GetTime and GetTime()
+    local expiryLimit = reuse and 1800 or 30
+    if type(nowTime) ~= "number" or nowTime < plan.started or nowTime - plan.started > expiryLimit then
+        ns.Print("Travel estimates expired; replan before starting.")
+        return false
+    end
+    local now = ns.PlayerSpot()
+    local origin = plan.origin
+    local positionOK = reuse and nearOrigin(now, origin)
+        or (now and origin and now.z == origin.z and now.x == origin.x and now.y == origin.y)
+    if not positionOK then
+        ns.Print("Position changed or unavailable; replan before starting the journey.")
+        return false
+    end
+    local snapshot, why = Sunken.Read()
+    if not snapshot then ns.Print("Cannot recheck quest state: %s", tostring(why)); return false end
+    local current, err = Sunken.Actions(snapshot, plan.phase)
+    if not current or actionKey(current) ~= plan.actionKey then
+        ns.Print("Quest state changed or is unavailable; replan before starting: %s", tostring(err or "changed"))
+        return false, "state_changed"
+    end
+    if #plan.stops > 64 then ns.Print("SPF permits at most 64 journey stops."); return false end
+    local api = ns.API()
+    if not (api and api.NavigateRoute) then ns.Print("Shortest Path journey API unavailable."); return false end
+    if automatic then
+        local allowed, why
+        if ns.AutoReplan then allowed, why = ns.AutoReplan.CanSend() end
+        if not allowed then
+            ns.Print("Automatic update deferred: %s.", tostring(why or "ownership"))
+            return false, why or "ownership"
+        end
+    end
+    local stops = {}
+    for _, st in ipairs(plan.stops) do
+        local target = { map = st.z, x = st.x / 100, y = st.y / 100,
+            title = st.npc or "stop", tooltip = table.concat(st.actions, "\n") }
+        if st.npcID then target.npc = st.npcID end
+        if st.handins and #st.handins > 0 then target.handins = st.handins end
+        stops[#stops + 1] = target
+    end
+    local ok, reason = api.NavigateRoute("QuestRoute", stops)
+    if ok then
+        ns.Print("Sent %d stops to Shortest Path.", #stops)
+        if not automatic and ns.AutoReplan then
+            local watching, why = startWatch(plan.phase, false)
+            if watching then ns.AutoReplan.NoteSent()
+            else ns.Print("Automatic replanning unavailable: %s", tostring(why)) end
+        end
+    else ns.Print("Shortest Path refused the journey: %s", tostring(reason or "combat, loading, settings or invalid stop")) end
+    return ok, reason
+end
+
+function Sunken.Probe()
+    local version, build, buildDate, interface
+    if GetBuildInfo then version, build, buildDate, interface = GetBuildInfo() end
+    local api = ns.API()
+    ns.Print("QR PROBE build=%s/%s date=%s interface=%s SPF=%s.%s Estimate=%s Navigate=%s",
+        tostring(version), tostring(build), tostring(buildDate), tostring(interface),
+        tostring(api and api.version), tostring(api and api.minor), tostring(api and type(api.Estimate)),
+        tostring(api and type(api.NavigateRoute)))
+    local snapshot, err = Sunken.Read()
+    if snapshot then
+        local count, missing = 0, 0
+        for _, q in pairs(snapshot.quests) do count = count + 1; if q.missing then missing = missing + 1 end end
+        ns.Print("QR PROBE DungeonJournal=%s candidates=%d expanded=%d missing=%d warnings=%d",
+            tostring(snapshot.capabilities.version), #snapshot.candidates, count, missing, #(snapshot.warnings or {}))
+    else ns.Print("QR PROBE DungeonJournal=%s", tostring(err)) end
+    local p = ns.PlayerSpot()
+    ns.Print("QR PROBE level=%s faction=%s pos=%s", tostring(UnitLevel("player")), tostring(UnitFactionGroup("player")),
+        p and string.format("%s %.3f,%.3f", tostring(p.z), p.x, p.y) or "unavailable")
+    if not (api and api.version == 2 and (api.minor or 0) >= 13 and api.Estimate) then
+        ns.Print("QR PROBE SPF player origin unsupported; API 2.13+ needed")
+    end
+end

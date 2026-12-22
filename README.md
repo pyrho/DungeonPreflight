@@ -1,83 +1,74 @@
-# Quest Route (0.5.2)
+# QuestRoute 0.8.1-dev — DungeonJournal companion for every journal dungeon
 
-Plans the fastest order for one dungeon's quests — pickups before the door, hand-ins after the run,
-plus where to bind your hearthstone — and hands the stops to **Shortest Path Forever** so the arrow
-walks you through them.
+**Experimental.** This build reads the installed Exehn DungeonJournal, evaluates your live quest
+state for the selected dungeon, and prices the currently actionable steps with Shortest Path
+Forever. It has been probed in the game client for Sunken Temple (probe + priced plan); the
+panel, DungeonJournal header button and other dungeons are covered by offline tests only until probed.
+When EllesmereUI is installed the panel registers with its Skinning API and follows your
+EUI theme (font, accent colour, shell, buttons); without it, it falls back to a flat dark
+style in the EUI accent colour.
 
-Dungeon Journal (either one) tells you *which* quests a dungeon has. This tells you the *order*.
+## Requirements and data
 
-## Install
+- Exehn's DungeonJournal (`ForeverDungeonJournal` folder), tested offline against public
+  Forever 3.0.14. Its Lua tables are internal, not a documented public API; another version
+  may need an adapter update.
+- Shortest Path Forever API 2.13 or later for live estimates and journey dispatch. The client
+  probe on build 1.60.1/71542 reported SPF API 2.18.
+- Dungeon quests, chain steps and their locations are read from the installed journal at
+  runtime for the selected dungeon. Neither DungeonJournal code nor its authored data/notes
+  is bundled. QuestieDB is optional and is not used by this build.
+- QuestRoute adds a **QuestRoute** button to DungeonJournal's dungeon header (right of its
+  Route button). Clicking it selects that dungeon here and opens this panel for it. Switching
+  dungeons that way cancels any active QuestRoute journey and clears the plan.
+- Player level, faction, class, current position and the quest log determine currently
+  actionable steps. The route is the actionable frontier, not the complete pre-dungeon
+  journey: steps unlock as quests progress and automatic replanning follows. Unknown gates,
+  objective locations, and inside/item steps are shown in the panel, never invented as stops.
+- SPF's live-origin estimate reflects its current knowledge of travel and its enabled/
+  available teleports. Transient loading/combat refusals are retried for up to 10 seconds. Later fixed-origin legs do not model future hearth cooldowns. For
+  up to 12 stops the ordering is the exact optimum over SPF's directed estimates; beyond
+  that a greedy heuristic is used.
 
-Unzip so this path exists:
+## Install on the Windows game PC
 
-```
-...\_forever_\Interface\AddOns\QuestRoute\QuestRoute.toc
-```
-
-Restart the client if the folder does not show up, then `/reload`.
+Back up the existing `...\_forever_\Interface\AddOns\QuestRoute\` folder **outside** `AddOns`,
+e.g. `...\_forever_\Interface\QuestRoute.bak`, then replace it with `QuestRoute` from
+`QuestRoute-0.8.1-dev.zip`. Do not change SavedVariables or DungeonJournal. Restart the client.
 
 ## Use
 
-| command | what it does |
-|---|---|
-| `/qr <dungeon>` | print the plan — every dungeon and raid ForeverDB lists, by name or short name: `bfd`, `wc`, `dm`, `sfk`, `stockade`, `gnomer`, `rfk`, `sm`, `rfd`, `ulda`, `zf`, `mara`, `st`, `brd`, `brs`, `scholo`, `strat`, `mc`, `bwl`, `zg`, `ony`, `aq20`, `aq40`, `naxx`, `rfc`, `hot`, `rol`, `dalaran`, `hyjal`, `barrow` |
-| `/qr go` | send the pickup stops to Shortest Path (out of combat) |
-| `/qr back` | send the hand-in stops after the run |
-| `/qr list` | dungeons with data |
-| `/qr probe` | what the planner can see — paste this back if something looks wrong |
-| `/qr clear` | cancel the Quest Route journey |
+Stand still outside combat and open `/qr` — or open any dungeon in DungeonJournal and click
+its **QuestRoute** header button. The panel shows, for the selected dungeon:
 
-A plan looks like:
+- a step list in three sections: **Done** (completed quests as muted lines with small
+  grey bullets), **Next** (route stops as cards in SPF order — soft ground, accent bar,
+  `N · NPC - Zone coords` title, then the hop's travel legs and actions as glyph lines;
+  hovering a card highlights its journey part on the map; while SPF pricing runs, a loader
+  with phase and counts shows and no steps are displayed until pricing finishes), and
+  **Future** (locked steps continuing the numbering, as muted cards),
+- in-progress quests with no routable stop, inside-only steps, item steps, and journal
+  warnings,
+- a single world map overview (client map artwork for the top-level world map, so both
+  continents are visible, in a wide panel whose map canvas is sized to the artwork's aspect
+  ratio (scroll-wheel zooms, left-drag pans, double-click resets the view); stops plotted through their zone rects on it, directly or composed
+  via their continent rect): numbered dots are stops in route order joined by a route line,
+  flight-master, ferry-dock and hearthstone icons mark the travel legs' endpoints,
+  dim dots are locked future takes, a white dot marks your position when the plan was priced.
+  Stops under a different top-level map are listed under the map, never plotted at invented
+  positions. Panel background is solid at 90% opacity with a thin 1px accent border.
 
-```
-Quest Route  Deadmines  level 17-26 (7 quests for your level and side)
-Before the door (17m28s travel):
-  1. Wilder Thistlenettle - Stormwind City 70,41 -- take Collecting Memories, Oh Brother...
-  2. Shoni the Shilent - Stormwind City 63,34 -- take Underground Assault
-  ...
-  6. Westfall 38,78 -- dungeon entrance
-After the run (7m24s travel):
-  7. Alba Fairmoon - Westfall 39,84 -- hand in Destruction in Deadmines
-  8. Baros Alexston - Stormwind City 58,48 -- hand in The Unsent Letter
-Hearthstone bind it in Stormwind City while you are picking up there: the run leaves you 7m from that hand-in.
-```
+Press **Plan pickups** to price the route, read it, then **Go pickups** to send it to SPF.
+After the run, **Go hand-ins** recalculates completed outside hand-ins from your current
+position. **Cancel journey** cancels only QuestRoute's SPF route. The label 'pickups'
+includes current actionable prerequisite objectives and hand-ins when a trustworthy outside
+point is known.
 
-## How the route is worked out
+## Verification
 
-- **Travel times are Shortest Path Forever's own estimates** (`ShortestPathForever.API.Estimate`) — flights,
-  boats, zeppelins, the tram and portals are already in the numbers. No SPF API means a rough fallback that
-  says so.
-- **Order**: nearest-neighbour from where you stand, tried from several starting stops; a quest that needs an
-  earlier quest's giver first is never placed before it. The dungeon entrance is always the last pickup stop.
-- **Two phases on purpose**: pickups → entrance, then (after the run) the hand-ins that are not at the same NPC.
-- **Hearthstone**: it prints your current bind and its cooldown, and only recommends binding somewhere when your
-  route already passes that hub (so the bind is free) and the run leaves you far from the matching hand-in.
-- Quests already in your quest log are not planned as pickups; quests you have already **finished** are
-  dropped entirely (QuestieDB quest ids + `C_QuestLog.IsQuestFlaggedCompleted`); class-only quests for
-  other classes, the other faction's quests and quests above your level are filtered out.
-- **Chain pre-quests** are routed too: if a dungeon quest needs an earlier quest first, its giver becomes a
-  stop of its own (marked `(chain)`), and when it sits at the same NPC as the quest it gates the plan says
-  so — those have to be finished before the gated ones unlock.
-
-## Data
-
-`Data.lua` is generated from **foreverdb.net** dungeon pages (client-extracted Forever data, checked
-2026-12-21): 33 dungeons and raids, 482 quest records — quest name, level, side, required level,
-prerequisite, giver with zone + coordinates, hand-in NPC. The dungeon list is read from
-`all_dungeons.json` (the site's index), so a new dungeon is one fetch and one rebuild.
-Coordinates are 0–100 per zone and the map is the Forever `uiMapID` (`Westfall` = 1436, `Ashenvale` = 1440 …).
-Regenerate with `python3 dev/tools/build_data.py <pages-dir>`.
-
-## Known limits
-
-- The bind point has no coordinates in the client API, so the recommendation cannot price the hearth leg itself -
-  it compares names loosely and leaves the call to you.
-- The plan now prints a `Not shown` line for every quest left out and why (faction, level, class), so a
-  missing quest can be diagnosed without guessing.
-- Hand-in NPC is "same as the giver" when ForeverDB does not state one; the ones stated are used.
-- Chains deeper than one level are only named in notes, not routed.
-- 71 records have no quest id (placeholder quests), so they cannot be skipped when already done.
-- No window yet: chat output, `/qr go`, `/qr back`.
-- Everything is verified offline (21 checks + the static Forever harness); nothing has run in the client yet.
-
-See `HANDOFF.md` for the data pipeline, the traps and the open work.
+Host tests cover a synthetic DJ schema, chain ordering (choice/breadcrumb/item steps),
+quest state, the panel render and dungeon switching, stale snapshots, and SPF dispatch.
+An offline smoke test also loaded the published DungeonJournal 3.0.14 data under stubbed
+client APIs. Neither proves the installed journal, a journey, or the panel in game.
+First run `/qr probe`, then **Plan pickups**, and paste the output. Do not follow a route
+until checked.

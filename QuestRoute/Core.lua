@@ -53,7 +53,9 @@ function ns.PlayerSpot()
     local pos = C_Map.GetPlayerMapPosition(mapID, "player")
     if not pos then return nil end
     local x, y = pos:GetXY()
-    if not x or not y then return nil end
+    if type(issecretvalue) == "function" and (issecretvalue(x) or issecretvalue(y)) then return nil end
+    if type(x) ~= "number" or type(y) ~= "number" or x ~= x or y ~= y
+        or x < 0 or x > 1 or y < 0 or y > 1 or (x == 0 and y == 0) then return nil end
     return { z = mapID, x = x * 100, y = y * 100 }
 end
 
@@ -89,6 +91,7 @@ function ns.FindDungeon(token)
 end
 
 function ns.ListDungeons()
+    if ns.SunkenTemple then ns.Print("Prototype supports Sunken Temple only."); return end
     ns.Print("Dungeons with quest data (%d):", #ns.PLAN_DATA)
     local line = ""
     for _, d in ipairs(ns.PLAN_DATA) do
@@ -98,6 +101,14 @@ function ns.ListDungeons()
 end
 
 function ns.Help()
+    if ns.SunkenTemple then
+        ns.Print("/qr st     plan Sunken Temple pickups")
+        ns.Print("/qr go     start the calculated pickup journey")
+        ns.Print("/qr back   replan and start completed hand-ins")
+        ns.Print("/qr probe  report client and addon capabilities")
+        ns.Print("/qr clear  cancel the Quest Route journey")
+        return
+    end
     ns.Print("/qr <dungeon>   plan a dungeon (e.g. /qr bfd)")
     ns.Print("/qr go          hand the plan to Shortest Path Forever")
     ns.Print("/qr list        dungeons with data")
@@ -112,17 +123,30 @@ local function onSlash(input)
     cmd = (cmd or ""):lower()
     ns.RefreshIdentity()
 
-    if cmd == "" or cmd == "help" then
+    if cmd == "" and ns.SunkenTemple and ns.SunkenTemple.Open then
+        ns.SunkenTemple.Open()
+    elseif cmd == "" or cmd == "help" then
         ns.Help()
     elseif cmd == "list" then
         ns.ListDungeons()
     elseif cmd == "go" then
-        ns.Go()
+        if ns.SunkenTemple then ns.SunkenTemple.Send() else ns.Go() end
+    elseif cmd == "back" then
+        if ns.SunkenTemple then ns.SunkenTemple.Begin("after", true) else ns.Back() end
     elseif cmd == "probe" then
-        ns.Probe()
+        if ns.SunkenTemple and ns.SunkenTemple.Probe then ns.SunkenTemple.Probe() else ns.Probe() end
     elseif cmd == "clear" then
+        if ns.SunkenTemple then ns.SunkenTemple.Cancel() end
         ns.Clear()
+    elseif cmd == "st" or cmd == "sunken-temple" then
+        if ns.SunkenTemple then ns.SunkenTemple.Begin("before", false)
+        else ns.Print("Sunken Temple prototype is not loaded.") end
     else
+        if ns.SunkenTemple then
+            ns.SunkenTemple.Cancel()
+            ns.Print("This prototype supports Sunken Temple only. Use /qr st.")
+            return
+        end
         local d = ns.FindDungeon(cmd)
         if not d then
             ns.Print("No quest data for '%s'. /qr list shows what is loaded.", cmd)
@@ -144,5 +168,6 @@ f:RegisterEvent("PLAYER_ENTERING_WORLD")
 f:SetScript("OnEvent", function(_, event, arg1)
     if event == "ADDON_LOADED" and arg1 ~= addonName then return end
     QuestRouteDB = QuestRouteDB or {}
+    if ns.SunkenTemple and ns.SunkenTemple.RestoreSaved then ns.SunkenTemple.RestoreSaved() end
     ns.RefreshIdentity()
 end)
