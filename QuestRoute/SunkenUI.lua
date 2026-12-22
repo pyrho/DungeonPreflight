@@ -803,7 +803,7 @@ local function render()
     -- stay recognisable (DONE · 5, NEXT (SPF ORDER) · 3 STOPS, FUTURE
     -- (LOCKED) · 11 ...). The client font has no bold face, so the header
     -- reads as one through the accent colour, the size step and the rule.
-    local function heading(label, count)
+    local function heading(label, count, onToggle)
         if y > 0 then y = y + 6 end
         local text = label
         if count ~= nil then text = label .. " \194\183 " .. tostring(count) end
@@ -818,6 +818,18 @@ local function render()
         ul:SetSize(340, 1)
         ul:SetColorTexture(accR, accG, accB, 0.32)
         listPool[#listPool + 1] = ul
+        if onToggle then
+            -- Transparent hit target over the header row (the visible label
+            -- stays the pooled FontString above).
+            local btn = CreateFrame("Button", nil, listHolder)
+            btn:SetSize(340, 18)
+            btn:SetPoint("TOPLEFT", listHolder, "TOPLEFT", 6, -y)
+            btn.qrText = "DONE"
+            if btn.SetScript then
+                btn:SetScript("OnClick", onToggle)
+            end
+            listPool[#listPool + 1] = btn
+        end
         y = y + 22
     end
 
@@ -1141,13 +1153,21 @@ local function render()
         end
         local completedList = (act and act.completed) or {}
         if #completedList > 0 then
-            heading("DONE", #completedList)
-            local doneR, doneG, doneB = U.hexRGB(C.done)
-            for _, q in ipairs(completedList) do
-                local top = y
-                -- Green check-dot instead of the old grey bullet; text stays dim.
-                disc(10, top + 3, 4, doneR, doneG, doneB, 1)
-                line(q.name, C.dim, 16)
+            -- Collapsible DONE section, collapsed by default; the marker
+            -- mirrors the state so the header reads as clickable.
+            local collapsed = U.state.doneCollapsed ~= false
+            heading((collapsed and "+ DONE" or "- DONE"), #completedList, function()
+                U.state.doneCollapsed = not (U.state.doneCollapsed ~= false)
+                render()
+            end)
+            if not collapsed then
+                local doneR, doneG, doneB = U.hexRGB(C.done)
+                for _, q in ipairs(completedList) do
+                    local top = y
+                    -- Green check-dot instead of the old grey bullet; text stays dim.
+                    disc(10, top + 3, 4, doneR, doneG, doneB, 1)
+                    line(q.name, C.dim, 16)
+                end
             end
         end
 
@@ -1585,7 +1605,7 @@ end
 -- Minimized ("map only") mode state lives on U (already a render upvalue,
 -- so Lua 5.1's 60-upvalue budget for render() is untouched). minW is the
 -- map width in pixels, changed with Ctrl+wheel in minimized mode.
-U.state = { minimized = false, minW = 538 }
+U.state = { minimized = false, minW = 538, doneCollapsed = true }
 local MIN_W_MIN, MIN_W_MAX = 320, 820
 
 local function saveFramePos()

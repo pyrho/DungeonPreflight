@@ -468,7 +468,9 @@ local text = allFontText()
 assert(text:find("NEXT (SPF ORDER)", 1, true), "next heading rendered")
 assert(text:find("NEXT (SPF ORDER) \194\183 2 STOPS", 1, true),
     "NEXT header carries its counted suffix")
-assert(text:find("DONE \194\183 2", 1, true), "DONE header carries its count")
+assert(text:find("+ DONE \194\183 2", 1, true), "DONE header carries its count and collapsed marker")
+assert(not text:find("Muigin and Larion", 1, true),
+    "DONE section is collapsed by default (no completed rows rendered)")
 assert(text:find("FUTURE (LOCKED) \194\183 2", 1, true), "FUTURE header carries its count")
 assert(text:find("IN PROGRESS (NO STOP) \194\183 1", 1, true), "in-progress header carries its count")
 assert(text:find("INSIDE SUNKEN TEMPLE \194\183 1", 1, true), "inside header keeps the dungeon name and a count")
@@ -553,8 +555,8 @@ assert(text:find("Jammal'an the Prophet - objective location unknown", 1, true),
 assert(not text:find("The Ancient Egg - objective location unknown", 1, true), "routed in-progress quest not duplicated")
 assert(text:find("INSIDE SUNKEN TEMPLE", 1, true) and text:find("The Essence of Eraniku", 1, true), "inside quests rendered")
 assert(text:find("Acquire Quest token for quest 9102 (inside)", 1, true), "item steps rendered")
-assert(text:find("DONE", 1, true) and text:find("Muigin and Larion", 1, true)
-    and text:find("A Finished Task", 1, true), "completed quests rendered in the done timeline")
+assert(text:find("DONE", 1, true) and not text:find("Muigin and Larion", 1, true)
+    and not text:find("A Finished Task", 1, true), "completed quests stay hidden while DONE is collapsed")
 assert(text:find("quest 3447: turn-in text differs from inside pin", 1, true), "warnings rendered")
 assert(text:find("27m02s", 1, true), "SPF estimate in the subtitle")
 assert(text:find("Azeroth - route overview", 1, true), "single world map titled")
@@ -572,10 +574,11 @@ end
 assert(canvasSized, "map canvas sized to the world art aspect ratio (518x259 plot)")
 assert(canvasBorderCleared, "map canvas border removed")
 assert(textureCount - texBefore >= 15, "timeline discs, connectors and map pins drawn")
--- 5 list glyphs (2 done dots + 2 action discs + 1 greyed done-substep disc)
+-- 3 list glyphs (2 action discs + 1 greyed done-substep disc; DONE rows are
+-- collapsed so their green dots are not drawn)
 -- + 2 stop badges x 2 discs + 2 locked future markers x 2 discs
 -- (the route number chips are round client textures now, never masked)
-assert(maskCount - masksBefore == 13, "list glyphs and map pins masked (delta " .. tostring(maskCount - masksBefore) .. ")")
+assert(maskCount - masksBefore == 11, "list glyphs and map pins masked (delta " .. tostring(maskCount - masksBefore) .. ")")
 assert(markerSets - markerBefore == 0, "numbered marker badges replaced by card number tabs")
 local flyPos = text:find("Fly to Stormwind City (2m05s)", 1, true)
 assert(flyPos and eggPos < flyPos and flyPos < graysonPos, "travel legs render inside their destination card, under its title")
@@ -738,7 +741,7 @@ for _, t in ipairs(panelTexs) do
         greenDots = greenDots + 1
     end
 end
-assert(greenDots == 2, "done rows carry the green check-dot (got " .. greenDots .. ")")
+assert(greenDots == 0, "collapsed DONE draws no check-dot rows (got " .. greenDots .. ")")
 -- Secondary groups are tinted inset panels: dark wash on BACKGROUND plus a
 -- 3px left tick on ARTWORK, amber for warning lines, slate for the rest.
 local amberPanels, slatePanels, amberTicks, slateTicks = 0, 0, 0, 0
@@ -797,6 +800,40 @@ facingStub = nil
 ns.SunkenUI.Refresh()
 assert(arrowRotsAfterRefresh() == rotsBefore, "missing GetPlayerFacing rotates nothing")
 print("ok   route order, sections, completed quests and single continent map render from a priced plan")
+
+-- DONE toggle: expanding shows the completed rows and flips the marker; a
+-- second click collapses them again. Header button is a transparent hit area.
+local doneToggle = buttonsByText()["DONE"]
+assert(doneToggle and doneToggle.scripts and doneToggle.scripts.OnClick,
+    "DONE header is a clickable button")
+fontStrings = {}
+doneToggle.scripts.OnClick()
+local expandedText = allFontText()
+assert(expandedText:find("- DONE \194\183 2", 1, true),
+    "expanded DONE header flips its marker")
+assert(expandedText:find("Muigin and Larion", 1, true)
+    and expandedText:find("A Finished Task", 1, true),
+    "expanded DONE lists the completed quests")
+local greenExpanded = 0
+local function countGreen(root)
+    for _, c in ipairs(root.children or {}) do
+        if c.kind == "Texture" and c._rgba and c._w == 8 and c._h == 8
+            and math.abs(c._rgba[1] - 0.498) < 0.01 and math.abs(c._rgba[2] - 0.690) < 0.01
+            and math.abs(c._rgba[3] - 0.412) < 0.01 then
+            greenExpanded = greenExpanded + 1
+        end
+        countGreen(c)
+    end
+end
+countGreen(panelFrame())
+assert(greenExpanded == 2, "expanded DONE rows carry the green check-dot (got " .. greenExpanded .. ")")
+fontStrings = {}
+buttonsByText()["DONE"].scripts.OnClick()
+local recollapsedText = allFontText()
+assert(recollapsedText:find("+ DONE \194\183 2", 1, true)
+    and not recollapsedText:find("Muigin and Larion", 1, true),
+    "second click collapses DONE again")
+print("ok   DONE section toggles collapsed/expanded from its header")
 
 -- Map view: wheel zooms, left-drag pans (art follows cursor), double-click resets.
 local mapCanvasFrame

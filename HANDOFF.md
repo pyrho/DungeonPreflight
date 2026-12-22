@@ -1,5 +1,21 @@
 # Quest Route — handoff
 
+> **Latest update, 2026-12-23 00:45 CET (0.8.48-dev: DONE section collapsible, collapsed by default):**
+> Player: make DONE collapsible and collapsed by default.
+> - `SunkenUI.render`: when `act.completed` is non-empty the heading reads `+ DONE · N` while
+>   collapsed and `- DONE · N` when expanded; a transparent 340x18 Button over the header row
+>   (`qrText = "DONE"`) toggles `U.state.doneCollapsed` and re-renders. Completed rows (green
+>   check-dot + dim name) render only when expanded. State lives in `U.state.doneCollapsed`
+>   (default `true`), session-scoped like `minimized`.
+> - `sunken_ui` tests: default render asserts `+ DONE · 2` header and no completed rows / no
+>   green dots (mask delta 13 -> 11 while collapsed); a new toggle test clicks the header twice,
+>   checking expanded rows + 2 green dots and re-collapse. `sunken_ui` passes; 15 suites +
+>   foreverrules OK. zip `QuestRoute-0.8.48-dev.zip` 87,855 bytes, SHA-256
+>   `afde84e37d42c9ef156a2e3222c502ee2e9c36847764759f8ccd9258c1b6c308`. Built on master
+>   c31d5cd in a separate worktree (travel-engine branch lives in questroute-migration).
+> **Probe owed**: install, `/reload`, open panel: DONE shows `+ DONE · N` with rows hidden;
+> click it -> rows appear, marker `- DONE · N`; click again -> collapsed.
+
 > **Latest update, 2026-12-23 00:10 CET (0.8.47-dev: current step keeps finished substeps greyed):**
 > Player: in the current step (always step 1) grey out substeps that are already completed.
 > - `ChainPlanner.buildStops` now emits `stop.substeps` = `{ {id, kind, label, phase}, ... }`
