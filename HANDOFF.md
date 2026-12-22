@@ -1,5 +1,30 @@
 # Quest Route — handoff
 
+> **Latest update, 2026-12-22 23:35 CET (0.8.45-dev: panel preview follows quest progress without a running journey):**
+> Player: after the "In Search of the Temple" turn-in he was not sure a PathLab journey was even
+> running — likely the panel was showing a preview plan only. Preview (`Plan pickups`, no Go) had
+> no watcher at all: AutoReplan only runs for an owned journey, so the panel stayed frozen.
+> New preview watch in `SunkenTemple.lua`:
+> - A lazily created event frame (QUEST_ACCEPTED/TURNED_IN/REMOVED/LOG_UPDATE, BAG_UPDATE_DELAYED,
+>   PLAYER_LEVEL_UP, PLAYER_REGEN_ENABLED) debounces 0.5s and runs only when the panel is open
+>   (`SunkenUI.IsOpen()`), no AutoReplan watch is armed (the journey watch owns updates then),
+>   no pricing is in flight, and a before/after/both plan phase is on screen.
+> - Unchanged stop set (same `actionKey` as `lastPlan`): updates `lastActions`, `lastForecast`,
+>   persists and redraws — no SPF re-pricing, so DONE / IN PROGRESS / locked lists move live.
+> - Changed stop set: calls `Begin(phase, false, { silent = true })`; `silent` suppresses every
+>   `ns.Print` in Begin (new local `say()`), accepts the live player position as origin like an
+>   automatic replan, and never calls `Send`/`NavigateRoute` — PathLab ownership is untouched.
+> - Combat defers the refresh to `PLAYER_REGEN_ENABLED`.
+> Tests (`auto_flow.lua`): preview without a journey moves a turned-in hand-in from NEXT to DONE
+> with no goal sent, redraws the open panel and no chat spam; bag progress re-prices 2 stops -> 1
+> silently with no PathLab goal. `auto_flow` passes; 14 suites + foreverrules OK. zip
+> `QuestRoute-0.8.45-dev.zip` 86,604 bytes, SHA-256
+> `23af13f217112bfa444a2727a2cef8a0fcac65cc94d90797355575d519118fdb`.
+> **Probe owed**: install `QuestRoute-0.8.45-dev.zip`, `/reload`, open the panel and press only
+> `Plan pickups` (no Go), then accept/turn in/progress a quest (or loot an item goal): DONE/NEXT
+> update within ~1s, chat stays quiet, no PathLab route appears. With a running Go pickups
+> journey the 0.8.43/0.8.44 behavior still applies; `/qr probe` shows `watch=true`.
+
 > **Latest update, 2026-12-22 23:05 CET (0.8.44-dev: emptied frontier drops the stale priced plan):**
 > Player retest: turned in "In Search of the Temple" in Stormwind and expected the old step 1 to
 > move to DONE; the panel did not update.

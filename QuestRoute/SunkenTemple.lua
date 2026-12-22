@@ -298,6 +298,88 @@ local function actionKey(plan)
     return table.concat(parts, "|")
 end
 
+-- ---------------------------------------------------------------------------
+-- Panel preview watch: while a plan is on screen and no QuestRoute journey
+-- is running, quest progress must still move steps between NEXT, DONE and
+-- IN PROGRESS. It never navigates and never takes ownership of PathLab: it
+-- only recomputes the preview (re-pricing only when the stop set changed).
+-- ---------------------------------------------------------------------------
+local previewFrame, previewPending, previewCombatQueued = nil, false, false
+
+local function previewInCombat()
+    if type(InCombatLockdown) == "function" then
+        local ok, value = pcall(InCombatLockdown)
+        if ok and type(value) == "boolean" then return value end
+    end
+    return false
+end
+
+local function previewEligible()
+    if ns.AutoReplan and ns.AutoReplan.IsWatching() then return nil end
+    if Sunken.pricing then return nil end
+    if not (ns.SunkenUI and type(ns.SunkenUI.IsOpen) == "function" and ns.SunkenUI.IsOpen()) then return nil end
+    local phase = (Sunken.lastPlan and Sunken.lastPlan.phase)
+        or (Sunken.lastActions and Sunken.lastActions.phase)
+    if phase ~= "before" and phase ~= "after" and phase ~= "both" then return nil end
+    return phase
+end
+
+local function previewTick()
+    local phase = previewEligible()
+    if not phase then return end
+    if previewInCombat() then previewCombatQueued = true; return end
+    local snapshot = Sunken.Read()
+    if not snapshot then return end
+    local actions = Sunken.Actions(snapshot, phase)
+    if not actions then return end
+    local plan = Sunken.lastPlan
+    if plan and plan.phase == phase and actionKey(actions) == plan.actionKey then
+        -- Only the lists around the route changed (DONE / IN PROGRESS /
+        -- locked steps): update them without re-pricing the same stops.
+        Sunken.lastActions = actions
+        local state = ns.CharacterState and ns.CharacterState.Read(snapshot)
+        if state and ns.ChainPlanner and ns.ChainPlanner.Forecast then
+            Sunken.lastForecast = ns.ChainPlanner.Forecast(snapshot, phase, state)
+        end
+        persistState()
+        if ns.SunkenUI and ns.SunkenUI.Refresh then ns.SunkenUI.Refresh() end
+        return
+    end
+    Sunken.Begin(phase, false, { silent = true })
+end
+
+local function previewChanged()
+    if previewPending then return end
+    if not previewEligible() then return end
+    if not (C_Timer and type(C_Timer.After) == "function") then return end
+    previewPending = true
+    C_Timer.After(0.5, function()
+        previewPending = false
+        previewTick()
+    end)
+end
+
+local function ensurePreviewFrame()
+    if previewFrame then return previewFrame end
+    if type(CreateFrame) ~= "function" then return nil end
+    previewFrame = CreateFrame("Frame")
+    previewFrame:SetScript("OnEvent", function(_, event)
+        if event == "PLAYER_REGEN_ENABLED" then
+            if previewCombatQueued then
+                previewCombatQueued = false
+                previewChanged()
+            end
+            return
+        end
+        previewChanged()
+    end)
+    for _, event in ipairs({ "QUEST_ACCEPTED", "QUEST_TURNED_IN", "QUEST_REMOVED", "QUEST_LOG_UPDATE",
+        "BAG_UPDATE_DELAYED", "PLAYER_LEVEL_UP", "PLAYER_REGEN_ENABLED" }) do
+        previewFrame:RegisterEvent(event)
+    end
+    return previewFrame
+end
+
 local function startWatch(phase, initiallyEmpty)
     if not ns.AutoReplan then return nil, "automatic replanning unavailable" end
     local function signature(nextPhase)
@@ -318,36 +400,44 @@ end
 
 function Sunken.Begin(phase, sendOnReady, opts)
     opts = opts or {}
+    -- silent refreshes (preview watch) recompute the panel without chat spam
+    local function say(fmt, ...)
+        if opts.silent then return end
+        ns.Print(fmt, ...)
+    end
     if not sendOnReady and not opts.automatic and ns.AutoReplan and ns.AutoReplan.IsWatching() then
-        ns.Print("QuestRoute journey is active; its automatic updates remain on. Cancel it before a new preview.")
+        say("QuestRoute journey is active; its automatic updates remain on. Cancel it before a new preview.")
         return
     end
     Sunken.Cancel(opts.automatic)
+    if not sendOnReady and not opts.automatic then
+        if ensurePreviewFrame then ensurePreviewFrame() end
+    end
     local function finish(ok, reason)
         if opts.done then opts.done(ok, reason) end
     end
     local token = generation
     local origin = ns.PlayerSpot()
-    if not origin then ns.Print("Player position unavailable; try outside the instance, off taxi."); finish(false, "position"); return end
+    if not origin then say("Player position unavailable; try outside the instance, off taxi."); finish(false, "position"); return end
     local started = GetTime and GetTime()
-    if type(started) ~= "number" then ns.Print("Client clock unavailable; cannot price journey."); finish(false, "clock"); return end
+    if type(started) ~= "number" then say("Client clock unavailable; cannot price journey."); finish(false, "clock"); return end
     local snapshot, err = Sunken.Read()
     local dungeonName = Sunken.DungeonName()
-    if not snapshot then ns.Print("%s: %s", dungeonName, err); finish(false, err); return end
+    if not snapshot then say("%s: %s", dungeonName, err); finish(false, err); return end
     dungeonName = snapshot.dungeon or snapshot.name or dungeonName
     local actions, reason = Sunken.Actions(snapshot, phase)
-    if not actions then ns.Print("%s: %s", dungeonName, reason); finish(false, reason); return end
+    if not actions then say("%s: %s", dungeonName, reason); finish(false, reason); return end
     Sunken.lastActions = actions
     persistState()
     if not opts.automatic then
-        ns.Print("Current actionable steps only; this is not a complete journey. Later steps unlock as quests progress.")
+        say("Current actionable steps only; this is not a complete journey. Later steps unlock as quests progress.")
         local state = ns.CharacterState.Read(snapshot)
         local forecast = state and ns.ChainPlanner.Forecast(snapshot, phase, state)
         Sunken.lastForecast = forecast
         persistState()
         for _, step in ipairs(forecast and forecast.steps or {}) do
             if step.future then
-                ns.Print("Future (locked): take %s — %s %s %.1f,%.1f", step.name,
+                say("Future (locked): take %s — %s %s %.1f,%.1f", step.name,
                     step.location.npc or "quest giver", ns.ZoneName(step.location.z), step.location.x, step.location.y)
             end
         end
@@ -356,8 +446,8 @@ function Sunken.Begin(phase, sendOnReady, opts)
     -- pricing completion re-renders with SPF order, estimate and travel legs.
     Sunken.pricing = { phase = phase, stops = #actions.stops, mode = "estimate", done = 0, total = 0 }
     if ns.SunkenUI and ns.SunkenUI.Refresh then ns.SunkenUI.Refresh() end
-    for _, warning in ipairs(snapshot.warnings or {}) do ns.Print("Warning: %s", warning) end
-    for _, note in ipairs(actions.notes) do ns.Print("Note: %s", note) end
+    for _, warning in ipairs(snapshot.warnings or {}) do say("Warning: %s", warning) end
+    for _, note in ipairs(actions.notes) do say("Note: %s", note) end
     if #actions.stops == 0 then
         Sunken.pricing = nil
         -- No routeable stop is left (e.g. the only hand-in was just turned in):
@@ -366,18 +456,18 @@ function Sunken.Begin(phase, sendOnReady, opts)
         Sunken.lastPlan = nil
         Sunken.lastHearth = nil
         persistState()
-        ns.Print("No routeable quest steps right now; see notes above.")
+        say("No routeable quest steps right now; see notes above.")
         if opts.automatic and ns.AutoReplan then
             local cleared, why = ns.AutoReplan.ClearEmpty()
             if not cleared then
-                ns.Print("Could not clear the outdated QuestRoute journey: %s", tostring(why))
+                say("Could not clear the outdated QuestRoute journey: %s", tostring(why))
                 finish(false, why)
                 return
             end
         elseif sendOnReady and not opts.automatic then
             local watching, why = startWatch(phase, true)
-            if watching then ns.Print("Watching for quest progress; guidance will resume when a step becomes routeable.")
-            else ns.Print("Automatic replanning unavailable: %s", tostring(why)) end
+            if watching then say("Watching for quest progress; guidance will resume when a step becomes routeable.")
+            else say("Automatic replanning unavailable: %s", tostring(why)) end
         end
         if ns.SunkenUI and ns.SunkenUI.Refresh then ns.SunkenUI.Refresh() end
         finish(false, "no_stops")
@@ -385,11 +475,11 @@ function Sunken.Begin(phase, sendOnReady, opts)
     end
     if #actions.stops > 64 then
         Sunken.pricing = nil
-        ns.Print("More than 64 stops; PathLab journeys allow at most 64.")
+        say("More than 64 stops; PathLab journeys allow at most 64.")
         finish(false, "too_many_stops")
         return
     end
-    ns.Print("%s %s: planning %d stops (SPF estimate, PathLab route)...", dungeonName, phase, #actions.stops)
+    say("%s %s: planning %d stops (SPF estimate, PathLab route)...", dungeonName, phase, #actions.stops)
     local function onProgress(mode, doneCount, totalCount)
         if token ~= generation then return end
         local pricing = Sunken.pricing
@@ -405,7 +495,7 @@ function Sunken.Begin(phase, sendOnReady, opts)
         pendingCancel = nil
         Sunken.pricing = nil
         if not result then
-            ns.Print("Could not plan: %s", tostring(why))
+            say("Could not plan: %s", tostring(why))
             if ns.SunkenUI and ns.SunkenUI.Refresh then ns.SunkenUI.Refresh() end
             finish(false, why); return
         end
@@ -416,11 +506,11 @@ function Sunken.Begin(phase, sendOnReady, opts)
         -- as the origin instead of failing (and exhausting retries) on any
         -- movement since Begin() read the old one. Manual pricing still asks
         -- the player to stand still so the shown estimate matches the origin.
-        if now and opts.automatic then
+        if now and (opts.automatic or opts.silent) then
             origin = { z = now.z, x = now.x, y = now.y }
         end
         if not (now and now.z == origin.z and now.x == origin.x and now.y == origin.y) then
-            ns.Print("Position changed while pricing; stand still and replan.")
+            say("Position changed while pricing; stand still and replan.")
             if ns.SunkenUI and ns.SunkenUI.Refresh then ns.SunkenUI.Refresh() end
             finish(false, "position_changed")
             return
@@ -437,22 +527,25 @@ function Sunken.Begin(phase, sendOnReady, opts)
         end
         persistState()
         if ns.SunkenUI and ns.SunkenUI.Refresh then ns.SunkenUI.Refresh() end
-        ns.Print("%s %s — SPF estimate %s; results are not a guaranteed shortest route.",
+        say("%s %s — SPF estimate %s; results are not a guaranteed shortest route.",
             dungeonName, phase, ns.fmtTime(result.seconds))
         for i, stop in ipairs(result.stops) do
-            ns.Print("%d. %s — %s %.1f,%.1f%s", i, stop.npc or "stop", ns.ZoneName(stop.z), stop.x, stop.y,
+            say("%d. %s — %s %.1f,%.1f%s", i, stop.npc or "stop", ns.ZoneName(stop.z), stop.x, stop.y,
                 #stop.actions > 0 and (": " .. table.concat(stop.actions, "; ")) or "")
         end
         if Sunken.lastHearth and ns.HearthHint and ns.HearthHint.Lines then
             for i, ln in ipairs(ns.HearthHint.Lines(Sunken.lastHearth)) do
-                if i == 1 then ns.Print("Hearthstone: %s", ln.text)
-                else ns.Print("  %s", ln.text) end
+                if i == 1 then say("Hearthstone: %s", ln.text)
+                else say("  %s", ln.text) end
             end
         end
         if sendOnReady then
             local sent, failure = Sunken.Send(opts.automatic)
             finish(sent, failure)
-        else ns.Print("Use the Go button or /qr go to start the journey."); finish(true) end
+        else
+            if ensurePreviewFrame then ensurePreviewFrame() end
+            say("Use the Go button or /qr go to start the journey."); finish(true)
+        end
     end, onProgress)
 end
 

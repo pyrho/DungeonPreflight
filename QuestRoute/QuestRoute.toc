@@ -2,7 +2,7 @@
 ## Title: Quest Route
 ## Notes: DungeonJournal quest routing companion — route any journal dungeon's quests with Shortest Path Forever.
 ## Author: Dinesh
-## Version: 0.8.44-dev
+## Version: 0.8.45-dev
 ## SavedVariables: QuestRouteDB
 ## Dependencies: ForeverDungeonJournal
 ## OptionalDeps: ShortestPathForever, PathLab, QuestieDB, EllesmereUI

@@ -122,6 +122,51 @@ for _, q in ipairs(ns.SunkenTemple.lastActions.completed or {}) do doneNames[q.i
 assert(doneNames[1000], 'the turned-in quest is listed as DONE')
 print('ok   emptied frontier drops the stale plan and lists the turn-in as DONE')
 
+-- Panel preview without a running journey must still follow quest progress:
+-- the preview watch updates DONE/NEXT without navigating or taking ownership.
+local savedUI = ns.SunkenUI
+local refreshed = 0
+ns.SunkenUI = { IsOpen = function() return true end, Refresh = function() refreshed = refreshed + 1 end }
+active={};bag={};done={[1001]=true};owner=nil;lastEnd=nil
+ns.SunkenTemple.Cancel(); messages={}
+active={{questID=1000,isComplete=true}}
+ns.SunkenTemple.Begin('before', false); advance(.5)
+assert(ns.SunkenTemple.lastPlan and #ns.SunkenTemple.lastPlan.stops==1 and owner==nil,
+    'preview prices a hand-in plan without sending a journey')
+local subsBeforePreview=#submissions
+messages={}
+done[1000]=true;active={}
+event('QUEST_TURNED_IN');advance(1)
+assert(owner==nil and #submissions==subsBeforePreview,
+    'preview refresh never sends a PathLab goal')
+assert(ns.SunkenTemple.lastPlan==nil and completedHas(1000),
+    'preview refresh moves the turned-in step into DONE and drops its NEXT card')
+assert(refreshed>0,'preview refresh redraws the open panel')
+assert(not table.concat(messages,'\n'):find('No routeable quest steps',1,true),
+    'silent preview refresh does not spam chat')
+print('ok   panel preview follows quest progress without a running journey')
+
+-- Preview progress that changes the stop list re-prices it silently and
+-- still never takes over PathLab navigation.
+active={};bag={};done={};owner=nil;lastEnd=nil
+ns.SunkenTemple.Cancel(); messages={}
+active={{questID=1000,isComplete=false}}
+ns.SunkenTemple.Begin('before', false); advance(.5)
+assert(ns.SunkenTemple.lastPlan and #ns.SunkenTemple.lastPlan.stops==2 and owner==nil,
+    'preview plans both item goals without navigating')
+refreshed=0; messages={}
+bag[301]=3
+event('BAG_UPDATE_DELAYED'); advance(1)
+assert(owner==nil and #submissions==subsBeforePreview,
+    'preview re-pricing never sends a PathLab goal')
+assert(ns.SunkenTemple.lastPlan and #ns.SunkenTemple.lastPlan.stops==1
+    and ns.SunkenTemple.lastPlan.stops[1].z==104,
+    'preview re-prices the remaining objective after the bag update')
+assert(not table.concat(messages,'\n'):find('planning',1,true),
+    'preview re-pricing stays quiet in chat')
+ns.SunkenUI = savedUI
+print('ok   preview re-pricing follows changed stops without noise')
+
 -- Another addon takes ownership during the asynchronous estimate, before SPF
 -- has dispatched its subscription callbacks.
 active={};done[1000]=nil;done[1001]=nil;owner=nil;lastEnd=nil
