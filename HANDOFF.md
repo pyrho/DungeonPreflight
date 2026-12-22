@@ -1,5 +1,21 @@
 # Quest Route — handoff
 
+> **Latest update, 2026-12-22 03:20 CET (0.8.40-dev: Maximize button clickable — drag strip no longer covers it):**
+> Player: the Maximize button in minimized mode does nothing. Cause: the 24px mouse-enabled
+> drag strip (`minBar`, `EnableMouse(true)` + drag) spanned the whole map width from x=8 and
+> overlapped the Maximize button (TOP anchored -8,-3, 84x22) at the right end; both are children
+> of `frame` at its default +1 frame level, so the strip swallowed the click.
+> Fix: in minimized render the strip is now `math.max(80, viewW - 92)` wide (stops before the
+> button); `maximizeBtn` is raised to `frame:GetFrameLevel() + 5` when the API exists so it is
+> above the strip regardless of draw order.
+> Tests: `sunken_ui.lua` fake gains GetFrameLevel/SetFrameLevel; asserts the button's frame
+> level is above the strip's and the strip width is <= viewW-92+1 while minimized. 14 suites +
+> foreverrules OK. zip `QuestRoute-0.8.40-dev.zip` SHA-256
+> `b901c7125cf5169dd087713222fce78f7173465365d782bed709d258e13247ae`.
+> **Probe owed**: install `QuestRoute-0.8.40-dev.zip`, `/reload`, minimize with `-`, then click
+> Maximize: the full 960x560 panel returns; clicking/dragging the strip left of the button still
+> moves the window.
+
 > **Latest update, 2026-12-22 03:00 CET (0.8.39-dev: Hybrid routing backend — PathLab navigates, SPF is the hidden estimate oracle):**
 > Player chose the hybrid after reviewing PathLab's addon API: SPF's Estimate matrix stays the
 > cost oracle (exact tour ordering + ETAs, PlanRoute preview legs) but QuestRoute never calls

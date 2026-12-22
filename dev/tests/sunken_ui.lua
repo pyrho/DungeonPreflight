@@ -123,6 +123,8 @@ local function newObject(kind, template)
     f.SetPoint = function(_, ...) f._point = { ... } end
     f.GetPoint = function() return "CENTER", nil, nil, 3, 44 end
     f.GetParent = function() return f.parent end
+    f.GetFrameLevel = function() return f._level or 1 end
+    f.SetFrameLevel = function(_, l) f._level = l end
     f.SetParent = function(_, p) f.parent = p end
     f.ClearAllPoints = function() f._point = nil end
     f.SetFrameStrata = function() end
@@ -832,6 +834,20 @@ assert(panelFrame()._w == 554, "minimized frame wraps the map column (538 + 16)"
 assert(buttonsByText()["Close"].shown == false, "close button hidden while minimized")
 assert(buttonsByText()["Plan pickups"].shown == false, "action buttons hidden while minimized")
 assert(buttonsByText()["Maximize"].shown == true, "maximize button shown while minimized")
+do
+    -- The drag strip must not cover the Maximize button; the button sits on a
+    -- higher frame level than the strip anyway.
+    local mb, bar
+    for _, f in ipairs(frames) do
+        if f.kind == "Button" and buttonLabel(f) == "Maximize" then mb = f end
+    end
+    for _, f in ipairs(panelFrame().children or {}) do
+        if f.kind == "Frame" and f._w and f._h == 24 and f.scripts and f.scripts.OnDragStart then bar = f end
+    end
+    assert(mb and bar, "maximize button and drag strip exist")
+    assert((mb._level or 0) > (bar._level or 0), "maximize button is above the drag strip")
+    assert(bar._w <= 538 - 92 + 1, "drag strip stops before the Maximize button (width " .. tostring(bar._w) .. ")")
+end
 local mvMini = ns.SunkenTemple.MapView()
 ctrlDown = true
 local widthBefore = panelFrame()._w

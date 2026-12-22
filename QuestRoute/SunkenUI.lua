@@ -1285,7 +1285,8 @@ local function render()
         frame:SetSize(viewW + 16, 30 + canvasH + 8)
         mapScroll:SetSize(viewW, canvasH)
         if mapHolder then mapHolder:SetWidth(viewW) end
-        if minBar then minBar:SetSize(viewW, 24) end
+        -- Keep the drag strip clear of the Maximize button on the right.
+        if minBar then minBar:SetSize(math.max(80, viewW - 92), 24) end
     end
     if dungeonName() ~= mapViewDungeon then
         mapViewDungeon = dungeonName()
@@ -1860,6 +1861,14 @@ function Sunken.Open()
         minBar:Hide()
         maximizeBtn = flatButton(frame, "Maximize", "TOPRIGHT", "TOPRIGHT", -8, -3, 84, 22,
             function() setMinimized(false) end)
+        -- Above the drag strip (both are children of frame at its default +1
+        -- level; the strip is mouse-enabled and used to swallow the click).
+        if maximizeBtn.SetFrameLevel and frame.GetFrameLevel then
+            local okLvl, flvl = pcall(frame.GetFrameLevel, frame)
+            if okLvl and type(flvl) == "number" then
+                pcall(maximizeBtn.SetFrameLevel, maximizeBtn, flvl + 5)
+            end
+        end
         maximizeBtn:Hide()
 
         -- ESC closing comes from UISpecialFrames registration below; plain
