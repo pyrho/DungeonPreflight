@@ -95,6 +95,33 @@ assert(#submissions==beforeEmpty+1 and submissions[#submissions][1].map==102,
     'later progress resumes after a locally emptied journey')
 print('ok   empty frontiers clear stale guidance and resume on progress')
 
+-- A turn-in that empties the frontier must drop the old priced plan too, so
+-- the panel cannot keep showing its stale NEXT card beside the new DONE list.
+active={};bag={};done={[1001]=true};owner=nil;lastEnd=nil
+active={{questID=1000,isComplete=true}}
+ns.SunkenTemple.ReplanAndGo();advance(.5)
+assert(ns.SunkenTemple.lastPlan and ns.SunkenTemple.lastPlan.stops
+    and #ns.SunkenTemple.lastPlan.stops==1 and owner=='QuestRoute',
+    'ready hand-in is planned and sent')
+local function completedHas(id)
+    for _, q in ipairs((ns.SunkenTemple.lastActions or {}).completed or {}) do
+        if q.id==id then return true end
+    end
+    return false
+end
+assert(ns.SunkenTemple.lastActions and not completedHas(1000),
+    'the hand-in quest is not completed yet')
+done[1000]=true;active={}
+event('QUEST_TURNED_IN');advance(1)
+assert(ns.SunkenTemple.lastPlan==nil,
+    'emptying the frontier clears the old priced plan instead of leaving stale NEXT cards')
+assert(owner==nil and ns.AutoReplan.IsWatching(),
+    'the emptied journey is cleared while the watch stays armed')
+local doneNames={}
+for _, q in ipairs(ns.SunkenTemple.lastActions.completed or {}) do doneNames[q.id]=true end
+assert(doneNames[1000], 'the turned-in quest is listed as DONE')
+print('ok   emptied frontier drops the stale plan and lists the turn-in as DONE')
+
 -- Another addon takes ownership during the asynchronous estimate, before SPF
 -- has dispatched its subscription callbacks.
 active={};done[1000]=nil;done[1001]=nil;owner=nil;lastEnd=nil

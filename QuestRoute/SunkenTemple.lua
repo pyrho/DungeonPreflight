@@ -360,6 +360,12 @@ function Sunken.Begin(phase, sendOnReady, opts)
     for _, note in ipairs(actions.notes) do ns.Print("Note: %s", note) end
     if #actions.stops == 0 then
         Sunken.pricing = nil
+        -- No routeable stop is left (e.g. the only hand-in was just turned in):
+        -- drop the old priced plan so the panel cannot keep rendering its
+        -- stale NEXT cards beside the updated DONE list.
+        Sunken.lastPlan = nil
+        Sunken.lastHearth = nil
+        persistState()
         ns.Print("No routeable quest steps right now; see notes above.")
         if opts.automatic and ns.AutoReplan then
             local cleared, why = ns.AutoReplan.ClearEmpty()

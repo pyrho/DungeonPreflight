@@ -1,5 +1,27 @@
 # Quest Route — handoff
 
+> **Latest update, 2026-12-22 23:05 CET (0.8.44-dev: emptied frontier drops the stale priced plan):**
+> Player retest: turned in "In Search of the Temple" in Stormwind and expected the old step 1 to
+> move to DONE; the panel did not update.
+> - `SunkenTemple.Begin` `#actions.stops == 0` branch now clears `Sunken.lastPlan` and
+>   `Sunken.lastHearth` and persists before refreshing. `SunkenUI.render` prefers
+>   `plan.stops` over `act.stops`, so whenever a turn-in emptied the frontier the panel kept
+>   drawing the old NEXT card (step 1) next to the freshly updated DONE list, even though
+>   `AutoReplan.ClearEmpty()` had already cancelled the PathLab goal. Now the card is gone and
+>   the quest appears only under DONE.
+> - New test in `auto_flow.lua` ("emptied frontier drops the stale plan and lists the turn-in as
+>   DONE"): a ready hand-in is planned/sent, turning it in with nothing left to route clears
+>   `lastPlan`, cancels the journey, keeps the watch armed and lists the quest in `completed`.
+>   `auto_flow` passes; 14 suites + foreverrules OK. zip `QuestRoute-0.8.44-dev.zip` 85,712 bytes
+>   SHA-256 `02f8141859d1ea45784cd56f9f078fc2e58b40a615f101ab36520c43d6a32815`.
+> **Still unverified in game**: whether the 0.8.43 watch was actually armed/suspended during the
+> turn-in. `/qr probe` now prints `watch=... suspended=...` (0.8.43+); ask the player for that
+> line if the panel still stays stale after 0.8.44. If the probe has no `watch=` line, the
+> installed build is older than 0.8.43.
+> **Probe owed**: install `QuestRoute-0.8.44-dev.zip`, `/reload`, Go pickups, turn in a route
+> hand-in: the turned-in quest leaves NEXT and appears under DONE (if other stops remain the list
+> re-plans to them); `/qr probe` line `QR PROBE watch=true ... suspended=nil`.
+
 > **Latest update, 2026-12-22 22:39 CET (0.8.43-dev: automatic replan survives movement during pricing):**
 > Player: the planned route did not seem to update when quest objectives were completed.
 > Cause found in `SunkenTemple.Begin`'s pricing completion: it required the player's map position
