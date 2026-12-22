@@ -30,7 +30,7 @@ _G.ForeverDungeonJournal_NS={DB={['Sunken Temple']={entrance={mapID=103,x=.4,y=.
 local toc=assert(io.open('QuestRoute/QuestRoute.toc','r'))
 for line in toc:lines() do
     line=line:match('^%s*(.-)%s*$')
-    if line~='' and line:sub(1,1)~='#' then assert(loadfile('QuestRoute/'..line))('QuestRoute',ns) end
+    if line~='' and line:sub(1,1)~='#' then assert(loadfile('QuestRoute/'..line:gsub('\\','/')))('QuestRoute',ns) end
 end
 toc:close()
 ns.API=function() return ShortestPathForever and ShortestPathForever.API or nil end

@@ -57,7 +57,7 @@ _G.ForeverDungeonJournal_NS={DB={['Sunken Temple']={quests={
 local toc=assert(io.open('QuestRoute/QuestRoute.toc'))
 for line in toc:lines() do
  line=line:match('^%s*(.-)%s*$')
- if line~='' and line:sub(1,1)~='#' then assert(loadfile('QuestRoute/'..line))('QuestRoute',ns) end
+ if line~='' and line:sub(1,1)~='#' then assert(loadfile('QuestRoute/'..line:gsub('\\','/')))('QuestRoute',ns) end
 end
 toc:close()
 ns.API=function() return API end

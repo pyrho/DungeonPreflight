@@ -7,6 +7,7 @@
 ## Dependencies: ForeverDungeonJournal
 ## OptionalDeps: ShortestPathForever, PathLab, QuestieDB, EllesmereUI
 ## X-Category: Quests
+## X-License: GPL-3.0-or-later
 
 Core.lua
 Nav.lua
@@ -20,3 +21,11 @@ Inns.lua
 HearthHint.lua
 SunkenTemple.lua
 SunkenUI.lua
+Travel\Routes.lua
+Travel\Transports.lua
+Travel\Taxi.lua
+Travel\Portals.lua
+Travel\Teleports.lua
+Travel\Zones.lua
+Travel\Walks.lua
+Travel\TravelSpeeds.lua
