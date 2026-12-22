@@ -122,6 +122,9 @@ local function newObject(kind, template)
     f.SetHeight = function() end
     f.SetPoint = function(_, ...) f._point = { ... } end
     f.GetPoint = function() return "CENTER", nil, nil, 3, 44 end
+    f.GetParent = function() return f.parent end
+    f.SetParent = function(_, p) f.parent = p end
+    f.ClearAllPoints = function() f._point = nil end
     f.SetFrameStrata = function() end
     f.EnableMouse = function() end
     f.SetMovable = function() end
@@ -369,6 +372,23 @@ for _, f in ipairs(frames) do
     if f.kind == "Button" and buttonLabel(f) == "QuestRoute" then djCount = djCount + 1 end
 end
 assert(djCount == 1, "header injection is idempotent")
+-- DJ's Tracking button appears with the quests panel: QuestRoute moves next
+-- to it (same parent, anchored right of the Tracking button).
+local djQuestLeft = CreateFrame("Frame", nil, djHeader)
+local djTrackBtn = CreateFrame("Button", nil, djQuestLeft, "UIPanelButtonTemplate")
+djTrackBtn.qrText = "Track"
+ForeverDungeonJournalFrame.questTrackButton = djTrackBtn
+djEvents.scripts.OnEvent(djEvents, "PLAYER_LOGIN")
+assert(djBtn.parent == djQuestLeft, "QuestRoute button reparented beside DJ's Tracking button")
+assert(djBtn._point and djBtn._point[1] == "LEFT" and djBtn._point[2] == djTrackBtn
+    and djBtn._point[3] == "RIGHT" and djBtn._point[4] == 6 and djBtn._point[5] == 0,
+    "QuestRoute button anchored right of the Tracking button")
+djEvents.scripts.OnEvent(djEvents, "PLAYER_LOGIN")
+local djCountAfter = 0
+for _, f in ipairs(frames) do
+    if f.kind == "Button" and buttonLabel(f) == "QuestRoute" then djCountAfter = djCountAfter + 1 end
+end
+assert(djCountAfter == 1, "moving beside Tracking keeps a single button")
 ForeverDungeonJournal_NS.GetSelectedDungeon = nil
 ns.SunkenTemple.currentDungeon = "Sunken Temple"
 djBtn.scripts.OnClick()

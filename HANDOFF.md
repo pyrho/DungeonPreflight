@@ -1,5 +1,27 @@
 # Quest Route — handoff
 
+> **Latest update, 2026-12-22 02:32 CET (0.8.38-dev: QuestRoute's DJ button moved beside DJ's Tracking button):**
+> Player: the injected QuestRoute button sat over the tab strip (it was anchored to DJ's
+> dungeonRouteButton/lfgButton/dungeonLocationButton in the header panel). DJ's own quests-panel
+> button is `ForeverDungeonJournalFrame.questTrackButton` (label "Track"/"Tracking", parent
+> `questLeftPanel`, created by FDJ.CreateQuestTrackButton during journal build and positioned by
+> FDJ.UpdateQuestTrackButton — it re-points itself relative to `journal.questRouteButton` when DJ
+> has one, so anchoring to the button follows it).
+> `tryInjectDJButton` now: prefers `djFrame.questTrackButton` — parents our button to its parent
+> and anchors `LEFT <track> RIGHT +6`; when questTrackButton is absent falls back to the old
+> anchors; when already injected, re-anchors (SetParent + ClearAllPoints + SetPoint) as soon as
+> questTrackButton exists (runs on PLAYER_LOGIN/PLAYER_ENTERING_WORLD and on every panel open).
+> Frame level taken from the new parent when available. Button stays skinned/text/OnClick as
+> before.
+> Tests: `sunken_ui.lua` fake gains GetParent/SetParent/ClearAllPoints; asserts injection still
+> works before questTrackButton exists (fallback parent header), then after adding
+> questTrackButton the button reparents to questLeft and is anchored LEFT track RIGHT +6, still a
+> single button. 13 suites + foreverrules OK. zip `QuestRoute-0.8.38-dev.zip` SHA-256
+> `531c4684559c65daf65d122ccb63a72ac9523f0a49782755e0a67207b30d097c`.
+> **Probe owed**: install `QuestRoute-0.8.38-dev.zip`, `/reload`, open DungeonJournal on a dungeon
+> with quests (Quests tab): the QuestRoute button sits immediately right of the Track/Tracking
+> button; clicking it selects that dungeon and opens the panel; it is no longer over the Map tab.
+
 > **Latest update, 2026-12-22 02:28 CET (0.8.37-dev: hand-in state read from C_QuestLog.IsComplete — quests ready to turn in no longer routed back to their objective):**
 > Player report: panel step 1 said "Objective: The Stone Circle" (The Barrens 62.5,38.5) while
 > DungeonJournal's own tracker showed The Stone Circle 1/1 (objectives done, ready for turn-in).

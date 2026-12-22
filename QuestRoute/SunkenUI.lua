@@ -1935,23 +1935,43 @@ local function djNamespace()
 end
 
 tryInjectDJButton = function()
-    if djButton then return true end
     local djFrame = _G.ForeverDungeonJournalFrame
     if type(djFrame) ~= "table" then return false end
     local header = djFrame.headerPanel
     if type(header) ~= "table" then return false end
+    -- The player wants QuestRoute beside DungeonJournal's own Tracking
+    -- button (quests panel, under "Quests | x/y"). That button is built with
+    -- the quests panel, after the header already exists, so re-anchor ours
+    -- whenever it turns up.
+    local track = djFrame.questTrackButton
+    local trackParent = track and track.GetParent and track:GetParent() or nil
+    if djButton then
+        if track and trackParent and djButton.SetParent and djButton.GetParent then
+            local okP, cur = pcall(djButton.GetParent, djButton)
+            if not okP or cur ~= trackParent then
+                pcall(djButton.SetParent, djButton, trackParent)
+                if djButton.ClearAllPoints then pcall(djButton.ClearAllPoints, djButton) end
+                djButton:SetPoint("LEFT", track, "RIGHT", 6, 0)
+            end
+        end
+        return true
+    end
     local fdj = djNamespace()
     local anchor = djFrame.dungeonRouteButton or djFrame.lfgButton or djFrame.dungeonLocationButton
-    local b = CreateFrame("Button", nil, header, "UIPanelButtonTemplate")
+    local parent = trackParent or header
+    local b = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
     b.qrText = "QuestRoute"
     b:SetSize(118, 30)
-    if anchor then
+    if track then
+        b:SetPoint("LEFT", track, "RIGHT", 6, 0)
+    elseif anchor then
         b:SetPoint("LEFT", anchor, "RIGHT", 6, 0)
     else
         b:SetPoint("TOPRIGHT", header, "TOPRIGHT", -10, -16)
     end
-    if header.GetFrameLevel and b.SetFrameLevel then
-        local ok, lvl = pcall(header.GetFrameLevel, header)
+    local lvlSrc = (parent.GetFrameLevel and parent) or header
+    if lvlSrc.GetFrameLevel and b.SetFrameLevel then
+        local ok, lvl = pcall(lvlSrc.GetFrameLevel, lvlSrc)
         if ok and type(lvl) == "number" then pcall(b.SetFrameLevel, b, lvl + 4) end
     end
     if b.SetText then b:SetText("QuestRoute") end
