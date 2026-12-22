@@ -11,11 +11,11 @@ local addonName, ns = ...
 -- timers; every timer carries the watch generation, so Stop() or a new Start() makes a
 -- queued timer inert without needing to cancel it.
 --
--- Ownership, read from the SPF 2.x contract (CurrentStop/Active/Ended):
+-- Ownership, read from the routing API 2.x contract (CurrentStop/Active/Ended):
 --   CurrentStop(OWNER) ~= nil              our route is under way
 --   nil, "none" + Active() == false        our journey ended; Ended(OWNER) says why
 --   nil, "none" + Active() == true         someone else's journey: never hijack, stop watching
---   nil, "loading"                         SPF is not ready yet: ask again, then suspend
+--   nil, "loading"                         routing API not ready yet: ask again, then suspend
 -- A quest event may only send when this watch has seen the journey belong to QuestRoute at
 -- least once, so an untrusted nil owner with no history never triggers a replan.
 --
@@ -64,7 +64,7 @@ local WATCH_EVENTS = {
 
 local DEFAULTS = {
     delay = 0.5,        -- debounce after a burst of quest events
-    probeDelay = 0.5,   -- re-check delay while SPF is loading or ownership is unclear
+    probeDelay = 0.5,   -- re-check delay while the routing API is loading or ownership is unclear
     maxProbes = 4,      -- consecutive unclear reads before the watch suspends
     jobTimeout = 30,    -- a job that never calls done() suspends the watch
     sendWait = 5,       -- the default job waits this long for the journey to appear
@@ -99,7 +99,7 @@ local function guidanceBlocked(A)
     local _, reason = A.Guidance()
     if reason == "disabled" then return true end
     if reason ~= "paused" then return false end
-    -- SPF also reports "paused" while a held stop's area is being worked.
+    -- The routing API also reports "paused" while a held stop's area is being worked.
     -- Journey.guided is the documented player guidance switch.
     if type(A.Journey) == "function" then
         local journey = A.Journey()
@@ -478,7 +478,7 @@ function AutoReplan.OnEvent(event)
 end
 
 -- The parent calls this right after its own NavigateRoute succeeded, so a watch started
--- before SPF reported the new stop still counts as owning it.
+-- before the routing API reported the new stop still counts as owning it.
 function AutoReplan.NoteSent(signature)
     local w = watch
     if not w then return false end

@@ -90,14 +90,18 @@ local navSec = facade.Estimate(1429, 0.6142, 0.3047, 1439, 0.5437, 0.3640)
 assert(type(navSec) == "number" and navSec > 240 and navSec < 600, "Nav own oracle " .. tostring(navSec))
 local firstLeg = facade.Estimate("player", nil, nil, 1439, 0.5437, 0.3640)
 assert(type(firstLeg) == "number" and firstLeg > 240 and firstLeg < 600, "Nav player origin " .. tostring(firstLeg))
--- SPF still wins when present.
-ShortestPathForever = { API = { version = 2, Estimate = function() return 42 end } }
-assert(facade.Estimate(1429, 0.6142, 0.3047, 1439, 0.5437, 0.3640) == 42, "SPF preferred when installed")
--- SPF refusal keeps its reason instead of falling to our oracle.
-ShortestPathForever = { API = { version = 2, Estimate = function() return nil, "combat" end } }
-local refused, why = facade.Estimate(1429, 0.6142, 0.3047, 1439, 0.5437, 0.3640)
-assert(refused == nil and why == "combat", "SPF combat refusal passes through")
+-- A leftover SPF global is ignored: the own engine answers, not SPF.
+ShortestPathForever = { API = { version = 2, Estimate = function() return 42 end,
+    PlanRoute = function() error("SPF PlanRoute must not be called") end } }
+local ownAgain = facade.Estimate(1429, 0.6142, 0.3047, 1439, 0.5437, 0.3640)
+assert(type(ownAgain) == "number" and math.abs(ownAgain - alliance) < 15, "SPF ignored: " .. tostring(ownAgain))
+local planLegs
+facade.PlanRoute("QuestRoute", { map = 1429, x = 0.6142, y = 0.3047 }, { map = 1439, x = 0.5437, y = 0.3640 },
+    function(route) planLegs = route end)
+assert(planLegs and #planLegs.legs == 1 and math.abs(planLegs.legs[1].seconds - alliance) < 15,
+    "preview leg priced by the own engine")
 ShortestPathForever = nil
-
+-- Nav.TravelReady reports the engine when C_Map has the projection call.
+assert(ns.Nav.TravelReady() == true, "TravelReady true with C_Map + Travel data")
 print(string.format("ok   travel engine: Alliance SW->Aub %.0fs, Horde %.0fs, IF->SW tram %.0fs, bind %.0fs, ui %.0fs",
     alliance, horde, tram, bind, ui))

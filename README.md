@@ -1,8 +1,8 @@
 # QuestRoute 0.8.1-dev — DungeonJournal companion for every journal dungeon
 
 **Experimental.** This build reads the installed Exehn DungeonJournal, evaluates your live quest
-state for the selected dungeon, and prices the currently actionable steps with Shortest Path
-Forever. It has been probed in the game client for Sunken Temple (probe + priced plan); the
+state for the selected dungeon, and prices the currently actionable steps with its own travel-cost
+engine (built on vendored Shortest Path Forever data, see THIRD_PARTY.md). It has been probed in the game client for Sunken Temple (probe + priced plan); the
 panel, DungeonJournal header button and other dungeons are covered by offline tests only until probed.
 When EllesmereUI is installed the panel registers with its Skinning API and follows your
 EUI theme (font, accent colour, shell, buttons); without it, it falls back to a flat dark
@@ -16,10 +16,13 @@ style in the EUI accent colour.
 - **PathLab** (`PathlabAPI` version 3 or later) routes every journey: QuestRoute sends PathLab
   one goal per stop (`SetGoal` with owner "QuestRoute", hold), advances on its "arrived" event and
   clears the goal on cancel/finish. PathLab is required to press Go.
-- **Shortest Path Forever** API 2.13+ is used only as the hidden cost oracle: its `Estimate`
-  prices every stop pair for the ordering and ETAs, its `PlanRoute` draws the preview travel
-  legs. QuestRoute never calls SPF's `NavigateRoute`, so SPF shows no tracker or route. Without
-  SPF the estimate falls back to a zone-distance heuristic (rough ordering).
+- **No SPF or other estimator addon is needed**: QuestRoute prices every stop pair itself
+  (`QuestRoute/Travel/Engine.lua`): known faction flight paths, boats, zeppelins, tram, lifts,
+  portals, class teleports and hearthstone bind, plus baked walk times between docks, flight
+  masters and portals. The data (`QuestRoute/Travel/*.lua`) is vendored from Shortest Path
+  Forever (GPL-3.0-or-later) and QuestRoute is released under GPL-3.0-or-later
+  (`LICENSE`, `THIRD_PARTY.md`). Without C_Map or the data the estimate falls back to a
+  zone-distance heuristic (rough ordering).
 - Dungeon quests, chain steps and their locations are read from the installed journal at
   runtime for the selected dungeon. Neither DungeonJournal code nor its authored data/notes
   is bundled. QuestieDB is optional and is not used by this build.
@@ -30,10 +33,12 @@ style in the EUI accent colour.
   actionable steps. The route is the actionable frontier, not the complete pre-dungeon
   journey: steps unlock as quests progress and automatic replanning follows. Unknown gates,
   objective locations, and inside/item steps are shown in the panel, never invented as stops.
-- SPF's live-origin estimate reflects its current knowledge of travel and its enabled/
-  available teleports. Transient loading/combat refusals are retried for up to 10 seconds. Later fixed-origin legs do not model future hearth cooldowns. For
-  up to 12 stops the ordering is the exact optimum over SPF's directed estimates; beyond
-  that a greedy heuristic is used.
+- The engine estimates are offline travel-model figures: flights are gated by faction (and
+  by known flight nodes when available), boats/zeppelins/tram/lifts wait half their period,
+  walking uses baked yards between fixed places and straight lines elsewhere. They are
+  ordering estimates, not a guaranteed fastest route. Later fixed-origin legs do not model
+  future hearth cooldowns. For up to 12 stops the ordering is the exact optimum over the
+  engine's directed estimates; beyond that a greedy heuristic is used.
 
 ## Install on the Windows game PC
 
@@ -47,9 +52,9 @@ Stand still outside combat and open `/qr` — or open any dungeon in DungeonJour
 its **QuestRoute** header button. The panel shows, for the selected dungeon:
 
 - a step list in three sections: **Done** (completed quests as muted lines with small
-  grey bullets), **Next** (route stops as cards in SPF order — soft ground, accent bar,
+  grey bullets), **Next** (route stops as cards in priced order — soft ground, accent bar,
   `N · NPC - Zone coords` title, then the hop's travel legs and actions as glyph lines;
-  hovering a card highlights its journey part on the map; while SPF pricing runs, a loader
+  hovering a card highlights its journey part on the map; while pricing runs, a loader
   with phase and counts shows and no steps are displayed until pricing finishes), and
   **Future** (locked steps continuing the numbering, as muted cards),
 - in-progress quests with no routable stop, inside-only steps, item steps, and journal
@@ -72,7 +77,7 @@ point is known.
 ## Verification
 
 Host tests cover a synthetic DJ schema, chain ordering (choice/breadcrumb/item steps),
-quest state, the panel render and dungeon switching, stale snapshots, SPF estimate delegation and the PathLab goal chain (dev/tests/pathlab_nav.lua).
+quest state, the panel render and dungeon switching, stale snapshots, the own travel engine (dev/tests/travel_engine.lua, travel_data.lua) and the PathLab goal chain (dev/tests/pathlab_nav.lua).
 An offline smoke test also loaded the published DungeonJournal 3.0.14 data under stubbed
 client APIs. Neither proves the installed journal, a journey, or the panel in game.
 First run `/qr probe`, then **Plan pickups**, and paste the output. Do not follow a route

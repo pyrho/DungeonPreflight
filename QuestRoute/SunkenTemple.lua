@@ -511,7 +511,7 @@ function Sunken.Begin(phase, sendOnReady, opts)
         end
     end
     -- Show planner-order steps/forecast immediately, with the pricing loader;
-    -- pricing completion re-renders with SPF order, estimate and travel legs.
+    -- pricing completion re-renders with priced order, estimate and travel legs.
     Sunken.pricing = { phase = phase, stops = #actions.stops, mode = "estimate", done = 0, total = 0 }
     if ns.SunkenUI and ns.SunkenUI.Refresh then ns.SunkenUI.Refresh() end
     for _, warning in ipairs(snapshot.warnings or {}) do say("Warning: %s", warning) end
@@ -547,7 +547,7 @@ function Sunken.Begin(phase, sendOnReady, opts)
         finish(false, "too_many_stops")
         return
     end
-    say("%s %s: planning %d stops (SPF estimate, PathLab route)...", dungeonName, phase, #actions.stops)
+    say("%s %s: planning %d stops (travel estimate, PathLab route)...", dungeonName, phase, #actions.stops)
     local function onProgress(mode, doneCount, totalCount)
         if token ~= generation then return end
         local pricing = Sunken.pricing
@@ -596,7 +596,7 @@ function Sunken.Begin(phase, sendOnReady, opts)
         end
         persistState()
         if ns.SunkenUI and ns.SunkenUI.Refresh then ns.SunkenUI.Refresh() end
-        say("%s %s — SPF estimate %s; results are not a guaranteed shortest route.",
+        say("%s %s — travel estimate %s; results are not a guaranteed shortest route.",
             dungeonName, phase, ns.fmtTime(result.seconds))
         for i, stop in ipairs(result.stops) do
             say("%d. %s — %s %.1f,%.1f%s", i, stop.npc or "stop", ns.ZoneName(stop.z), stop.x, stop.y,
@@ -639,7 +639,7 @@ function Sunken.ReplanAndGo()
         end
     end
     -- Reuse an existing priced plan when still roughly at its origin and the
-    -- quest state is unchanged: no SPF recomputation needed.
+    -- quest state is unchanged: no re-pricing needed.
     local plan = Sunken.lastPlan
     if plan and plan.phase == "before" and #plan.stops > 0 and not Sunken.pricing then
         if nearOrigin(ns.PlayerSpot(), plan.origin) then
@@ -722,10 +722,10 @@ function Sunken.Probe()
     local api = ns.API()
     local nav = ns.Nav
     local pathlab = nav and nav.PathLab()
-    ns.Print("QR PROBE build=%s/%s date=%s interface=%s routing=%s.%s SPF=%s PathLab=%s Estimate=%s Navigate=%s",
+    ns.Print("QR PROBE build=%s/%s date=%s interface=%s routing=%s.%s engine=%s PathLab=%s Estimate=%s Navigate=%s",
         tostring(version), tostring(build), tostring(buildDate), tostring(interface),
         tostring(api and api.version), tostring(api and api.minor),
-        tostring(nav and nav.Spf() ~= nil), tostring(pathlab and pathlab.version),
+        tostring(nav and nav.TravelReady and nav.TravelReady()), tostring(pathlab and pathlab.version),
         tostring(api and type(api.Estimate)), tostring(api and type(api.NavigateRoute)))
     local snapshot, err = Sunken.Read()
     if snapshot then

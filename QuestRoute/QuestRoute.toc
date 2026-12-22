@@ -1,11 +1,11 @@
 ## Interface: 16001
 ## Title: Quest Route
-## Notes: DungeonJournal quest routing companion — route any journal dungeon's quests with Shortest Path Forever.
+## Notes: DungeonJournal quest routing companion — route any journal dungeon's quests with PathLab.
 ## Author: Dinesh
 ## Version: 0.8.48-dev
 ## SavedVariables: QuestRouteDB
 ## Dependencies: ForeverDungeonJournal
-## OptionalDeps: ShortestPathForever, PathLab, QuestieDB, EllesmereUI
+## OptionalDeps: PathLab, QuestieDB, EllesmereUI
 ## X-Category: Quests
 ## X-License: GPL-3.0-or-later
 

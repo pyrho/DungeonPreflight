@@ -2,18 +2,16 @@ local addonName, ns = ...
 
 -- Nav: QuestRoute's routing backend.
 --
--- Two addons, one contract (the v2.x facade the planner, auto-replan and UI
--- already speak: Estimate, PlanRoute, NavigateRoute, Cancel, CurrentStop,
--- Active, Ended, Guidance, Journey, Subscribe):
---   * SPF (ShortestPathForever.API) is the hidden cost oracle ONLY: its
---     Estimate prices every stop pair for the ordering and the ETAs, its
---     PlanRoute paints the preview travel legs. SPF never receives
---     NavigateRoute, so it draws no tracker and owns no journey.
---   * PathLab (PathlabAPI v3+) does the journey: QuestRoute keeps the stop
+-- One contract (the v2.x facade the planner, auto-replan and UI already
+-- speak: Estimate, PlanRoute, NavigateRoute, Cancel, CurrentStop, Active,
+-- Ended, Guidance, Journey, Subscribe):
+--   * the cost oracle is QuestRoute's own travel engine (Travel/Engine.lua
+--     over the vendored travel data: flights, boats, zeppelins, tram, lifts,
+--     portals, teleports and baked walks). A zone-distance heuristic is the
+--     last-resort fallback when the engine or C_Map cannot answer;
+--   * PathLab (PathlabAPI v3+) drives the journey: QuestRoute keeps the stop
 --     list and sets PathLab goals one stop at a time (hold=true), advancing
 --     on PathLab's "arrived" event, clearing the goal on cancel/finish.
--- Without SPF the estimate falls back to a zone-distance heuristic so the
--- panel still plans; PathLab is required to drive a journey.
 
 local Nav = {}
 ns.Nav = Nav
@@ -21,8 +19,8 @@ local OWNER = "QuestRoute"
 Nav.OWNER = OWNER
 
 -- Own cost oracle (QuestRoute/Travel/Engine.lua over the vendored travel
--- data): used whenever SPF is absent or cannot answer, before the zone
--- heuristic. Falls back silently when the travel data or C_Map is missing.
+-- data): prices stop pairs; a nil answer falls back to the zone heuristic.
+-- Exposed on Nav.TravelSeconds, the one seam tests replace.
 local function travelSeconds(from, to)
     local Travel = ns.Travel
     if not (Travel and type(Travel.WorldPoint) == "function" and type(Travel.Context) == "function") then
@@ -46,15 +44,14 @@ local function isFraction(v)
     return type(v) == "number" and v == v and v >= 0 and v <= 1
 end
 
--- SPF v1/v2 API that answers Estimate (the cost oracle).
-function Nav.Spf()
-    local S = ShortestPathForever
-    if type(S) ~= "table" then return nil end
-    local A = S.API
-    if type(A) ~= "table" then return nil end
-    if A.version ~= 1 and A.version ~= 2 then return nil end
-    if type(A.Estimate) ~= "function" then return nil end
-    return A
+-- TravelReady() reports whether the own travel engine can answer right now
+-- (the journal probe and /qr probe print its state).
+function Nav.TravelReady()
+    local Travel = ns.Travel
+    if not (Travel and type(Travel.WorldPoint) == "function" and type(Travel.Context) == "function") then
+        return false
+    end
+    return C_Map ~= nil and type(C_Map.GetWorldPosFromMapPos) == "function"
 end
 
 -- PathLab addon API v3+ (the journey/navigation driver).
@@ -84,9 +81,9 @@ local function continentOf(z)
     return nil
 end
 
--- Zone-distance heuristic used only when SPF cannot answer: seconds across
--- one zone by map-percent distance, flat flight guess between zones, more
--- across continents.
+-- Zone-distance heuristic used only when the travel engine cannot answer:
+-- seconds across one zone by map-percent distance, flat guess between zones,
+-- more across continents.
 local function heuristicSeconds(from, to)
     -- from/to use 0-1 map fractions on both axes.
     if from.z == to.z then
@@ -104,31 +101,19 @@ local function estimate(mapOrPlayer, x, y, toMap, tx, ty)
         return nil, "invalid"
     end
     local to = { z = toMap, x = tx, y = ty }
-    local S = Nav.Spf()
     if mapOrPlayer == "player" then
-        if S then
-            local ok, sec, why = pcall(S.Estimate, "player", nil, nil, toMap, tx, ty)
-            if ok and type(sec) == "number" then return sec end
-            if ok and (why == "combat" or why == "loading" or why == "invalid") then return nil, why end
-        end
         local spot = ns.PlayerSpot and ns.PlayerSpot()
         if not (spot and type(spot.z) == "number") then return nil, "loading" end
         local from = { z = spot.z, x = spot.x / 100, y = spot.y / 100 }
-        local own = travelSeconds(from, to)
+        local own = Nav.TravelSeconds(from, to)
         if own then return own end
         return heuristicSeconds(from, to)
     end
     if type(mapOrPlayer) ~= "number" or not (isFraction(x) and isFraction(y)) then
         return nil, "invalid"
     end
-    if S then
-        local ok, sec, why = pcall(S.Estimate, mapOrPlayer, x, y, toMap, tx, ty)
-        if ok and type(sec) == "number" then return sec end
-        if ok and (why == "combat" or why == "loading" or why == "invalid") then return nil, why end
-        -- "unreachable" or a refused call: fall through to our own oracle
-    end
     local from = { z = mapOrPlayer, x = x, y = y }
-    local own = travelSeconds(from, to)
+    local own = Nav.TravelSeconds(from, to)
     if own then return own end
     return heuristicSeconds(from, to)
 end
@@ -144,19 +129,8 @@ end
 
 local function planRoute(owner, from, to, cb)
     if type(cb) ~= "function" or type(to) ~= "table" then return nil, "invalid" end
-    local S = Nav.Spf()
-    if S and type(S.PlanRoute) == "function" then
-        local fired = false
-        local function wrap(route, reason)
-            if fired then return end
-            fired = true
-            cb(route, reason)
-        end
-        local ok, first = pcall(S.PlanRoute, owner, from, to, wrap)
-        if ok then return first end
-        return nil, "error"
-    end
-    -- No SPF: synthesise one heuristic leg so the preview cards still read.
+    -- One priced leg (own travel engine, heuristic as last resort) so the
+    -- preview cards still read.
     local fromTbl
     if from == "player" then
         local spot = ns.PlayerSpot and ns.PlayerSpot()
@@ -176,7 +150,7 @@ local function planRoute(owner, from, to, cb)
         return true
     end
     local sameZone = fromTbl.map == toMap
-    local secs = travelSeconds({ z = fromTbl.map, x = fromTbl.x, y = fromTbl.y },
+    local secs = Nav.TravelSeconds({ z = fromTbl.map, x = fromTbl.x, y = fromTbl.y },
         { z = toMap, x = tx, y = ty })
     if not secs then
         secs = heuristicSeconds({ z = fromTbl.map, x = fromTbl.x, y = fromTbl.y },
@@ -375,7 +349,7 @@ end
 local facade = {
     version = 2,
     minor = 18,
-    backend = "SPF estimate + PathLab route",
+    backend = "Travel engine + PathLab route",
     Estimate = estimate,
     PlanRoute = planRoute,
     NavigateRoute = navigateRoute,

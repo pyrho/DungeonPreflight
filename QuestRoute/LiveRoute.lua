@@ -1,7 +1,7 @@
 local addonName, ns = ...
 
--- SPF costs are directional and character-specific. Collect one estimate per timer tick;
--- never substitute synthetic costs when SPF cannot answer.
+-- Estimates are directional and character-specific. Collect one estimate per timer tick;
+-- never substitute synthetic costs when the oracle cannot answer.
 local LiveRoute = {}
 ns.LiveRoute = LiveRoute
 local activeCancel
@@ -49,7 +49,7 @@ function LiveRoute.Start(stops, finish, callback, progressCb)
         end
         return nil
     end
-    -- Travel legs between consecutive ordered stops, via SPF PlanRoute.
+    -- Travel legs between consecutive ordered stops, via the routing PlanRoute.
     -- Sequential: a new PlanRoute call from the same owner replaces the
     -- pending one. Failures simply leave that hop without travel lines.
     local function collectTravel(finalResult, orderedIndices)
@@ -232,7 +232,7 @@ function LiveRoute.Start(stops, finish, callback, progressCb)
         if type(seconds) ~= "number" or seconds < 0 then
             if reason == "unreachable" then seconds = false
             elseif reason == "loading" or reason == "combat" or reason == nil then
-                -- SPF has not answered yet (first pricing of the session, or
+                -- The oracle has not answered yet (first pricing of the session, or
                 -- combat): retry this job instead of aborting the whole plan.
                 loadRetries = loadRetries + 1
                 if loadRetries > 40 then done(nil, reason or "loading"); return end

@@ -6,14 +6,14 @@ local addonName, ns = ...
 -- from a handful of seeds, keeping quest-chain order; nothing is sent to the client
 -- until /qr go and /qr back.
 
--- Routing API: Nav.lua owns the facade (SPF estimate oracle + PathLab
+-- Routing API: Nav.lua owns the facade (own travel-cost engine + PathLab
 -- journey). ns.API stays replaceable by tests.
 local function API()
     if type(ns.API) ~= "function" then return nil end
     return ns.API()
 end
 
-local FALLBACK_IN_ZONE = 240   -- seconds across a zone when SPF cannot answer
+local FALLBACK_IN_ZONE = 240   -- seconds across a zone when the engine cannot answer
 local FALLBACK_CROSS    = 300
 
 local function cost(a, b)
@@ -30,8 +30,8 @@ local function cost(a, b)
     return FALLBACK_CROSS, false
 end
 
--- First leg from where the player stands: SPF counts the hearthstone, Astral Recall and class
--- teleports only for a literal "player" origin, so the opening leg asks with that.
+-- First leg from where the player stands: the estimate is asked with a literal "player" origin
+-- so an engine can count hearthstone, Astral Recall and class teleports for the opening leg.
 local function costFromPlayer(b)
     local A = API()
     if A and A.Estimate and b then
@@ -459,7 +459,7 @@ function ns.Probe()
     local nav = ns.Nav
     ns.Print("Navigator: PathLab=%s   Estimator: %s",
         tostring(nav and nav.PathLab() ~= nil),
-        tostring(nav and nav.Spf() ~= nil and "SPF" or "zone heuristic"))
+        tostring(nav and nav.TravelReady and nav.TravelReady() and "travel engine" or "zone heuristic"))
     local p = ns.PlayerSpot()
     if p then
         ns.Print("You: %s %.1f,%.1f", ns.ZoneName(p.z), p.x, p.y)
@@ -475,6 +475,6 @@ function ns.Probe()
     if d then
         local c = cost(p, d.ent)
         ns.Print("Estimate you -> %s entrance: %s (%s)", d.n, fmtTime(c),
-            ns.Nav and ns.Nav.Spf() and "SPF estimate" or "zone heuristic")
+            ns.Nav and ns.Nav.TravelReady and ns.Nav.TravelReady() and "travel estimate" or "zone heuristic")
     end
 end

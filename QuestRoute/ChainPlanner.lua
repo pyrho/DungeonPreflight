@@ -1330,7 +1330,7 @@ end
 
 -- An OR prerequisite is a player choice, not a list of mandatory pickups.
 -- Until one option is active or complete, describe the options without sending
--- any of them to SPF. In particular, do not pick a faction-specific branch by
+-- any of them to the routing API. In particular, do not pick a faction-specific branch by
 -- sorting IDs or by estimated distance.
 local function choiceHolds(normalized, view, relevant)
     local held, reported, fulfilled, requiredDirectly = {}, {}, {}, {}

@@ -410,7 +410,7 @@ mmb.scripts.OnDragStop(mmb)
 assert(math.abs((_G.QuestRouteDB or {}).minimapAngle or 99) < 0.001, "minimap drag persists the angle")
 print("ok   minimap button toggles the panel and drags with persisted angle")
 
--- Render a priced plan: SPF order wins over planner order, and every
+-- Render a priced plan: priced order wins over planner order, and every
 -- section (future, in-progress, inside, item steps, completed, warnings)
 -- plus the per-zone map is populated.
 local eggStop = { z = 1425, x = 57.6, y = 86.8, npc = "Ancient Egg",
@@ -465,8 +465,8 @@ local atlasBefore, stringBefore, hearthBefore = atlasSets, stringSetCount, heart
 local markerBefore, framesBefore = markerSets, #frames
 ns.SunkenUI.Refresh()
 local text = allFontText()
-assert(text:find("NEXT (SPF ORDER)", 1, true), "next heading rendered")
-assert(text:find("NEXT (SPF ORDER) \194\183 2 STOPS", 1, true),
+assert(text:find("NEXT (ROUTE ORDER)", 1, true), "next heading rendered")
+assert(text:find("NEXT (ROUTE ORDER) \194\183 2 STOPS", 1, true),
     "NEXT header carries its counted suffix")
 assert(text:find("+ DONE \194\183 2", 1, true), "DONE header carries its count and collapsed marker")
 assert(not text:find("Muigin and Larion", 1, true),
@@ -480,11 +480,11 @@ assert(text:find("HEARTHSTONE", 1, true), "hearthstone heading rendered")
 assert(text:find("Bind your hearthstone at stop 2 (Brohann Caskbelly) at Innkeeper Shyria (31.0, 43.5) in Stormwind City", 1, true),
     "hearthstone hint says where (innkeeper + coords) and when")
 assert(text:find("about 10m00s saved", 1, true), "hearthstone hint quotes the saving")
-assert(text:find("HEARTHSTONE", 1, true) and text:find("NEXT (SPF ORDER)", 1, true)
+assert(text:find("HEARTHSTONE", 1, true) and text:find("NEXT (ROUTE ORDER)", 1, true)
     and text:find("HEARTHSTONE", 1, true) < text:find("DONE", 1, true), "hint sits above the step list")
 local eggPos = text:find("Ancient Egg", 1, true)
 local graysonPos = text:find("Lord Grayson Shadowbreaker", 1, true)
-assert(eggPos and graysonPos and eggPos < graysonPos, "route list follows SPF order, not planner order")
+assert(eggPos and graysonPos and eggPos < graysonPos, "route list follows priced order, not planner order")
 local function hasExactFontText(wanted)
     for _, fs in ipairs(fontStrings) do
         if fs.text == wanted then return true end
@@ -508,7 +508,7 @@ local function colorIs(fs, r, g, b)
         and math.abs(fs._color[2] - g) < 0.01 and math.abs(fs._color[3] - b) < 0.01
         and fs._color[4] == 1
 end
-assert(colorIs(exactFont("NEXT (SPF ORDER) \194\183 2 STOPS"), 0.22, 0.85, 0.97),
+assert(colorIs(exactFont("NEXT (ROUTE ORDER) \194\183 2 STOPS"), 0.22, 0.85, 0.97),
     "section headings use the live EUI accent")
 local ulCount = 0
 for _, fs in ipairs(fontStrings) do
@@ -558,7 +558,7 @@ assert(text:find("Acquire Quest token for quest 9102 (inside)", 1, true), "item 
 assert(text:find("DONE", 1, true) and not text:find("Muigin and Larion", 1, true)
     and not text:find("A Finished Task", 1, true), "completed quests stay hidden while DONE is collapsed")
 assert(text:find("quest 3447: turn-in text differs from inside pin", 1, true), "warnings rendered")
-assert(text:find("27m02s", 1, true), "SPF estimate in the subtitle")
+assert(text:find("27m02s", 1, true), "estimate in the subtitle")
 assert(text:find("Azeroth - route overview", 1, true), "single world map titled")
 assert(not text:find("Off this map: Tanaris", 1, true), "Tanaris plots on the world map via its continent rect")
 assert(not text:find("Numbers = route stops", 1, true), "map legend removed")
@@ -610,7 +610,7 @@ ns.SunkenTemple.pricing = { mode = "estimate", done = 12, total = 25 }
 fontStrings = {}
 ns.SunkenUI.Refresh()
 local pricingText = allFontText()
-assert(pricingText:find("Pricing routes via SPF... 12/25", 1, true), "pricing loader shows phase and progress while computing")
+assert(pricingText:find("Pricing routes... 12/25", 1, true), "pricing loader shows phase and progress while computing")
 assert(pricingText:find("Planning route via Shortest Path Forever", 1, true), "pricing placeholder shown instead of steps")
 assert(not pricingText:find("Brohann Caskbelly", 1, true), "no interim steps shown while pricing")
 ns.SunkenTemple.pricing = nil

@@ -7,7 +7,7 @@ ver=$(grep -m1 '^## Version:' QuestRoute/QuestRoute.toc | sed 's/.*: *//')
 echo "== checks"
 lua5.1 dev/tests/run.lua | tail -1
 lua5.1 dev/tests/ui.lua | tail -1
-lua5.1 dev/tests/spf_contract.lua | tail -1
+lua5.1 dev/tests/travel_contract.lua | tail -1
 lua5.1 dev/tests/live_route.lua | tail -1
 lua5.1 dev/tests/sunken_source.lua | tail -1
 lua5.1 dev/tests/journal_data.lua | tail -1

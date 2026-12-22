@@ -3,7 +3,7 @@ local addonName, ns = ...
 local Sunken = ns.SunkenTemple
 if not Sunken then return end
 
--- Panel presentation only: the planner and SPF decide the route, this frame
+-- Panel presentation only: the planner decides the route, this frame
 -- renders the last computed plan. Normal actions stay buttons, not slash
 -- commands. When EllesmereUI is present the panel registers with its
 -- documented Skinning API (Shell/Panel/Button/Font primitives, live accent
@@ -619,8 +619,8 @@ U.plotPlayerMarker = function(px, py)
     return marker
 end
 
--- Mode icons for travel leg endpoints, using the same client art SPF's own
--- map pins wear (taxinode_*, flightmasterferry, its bundled zeppelin file);
+-- Mode icons for travel leg endpoints, using client atlas art where it exists
+-- (taxinode_*, flightmasterferry);
 -- hearthstone teleports wear the Hearthstone item icon itself. Atlas art is
 -- checked with C_Texture.GetAtlasInfo before use, file art by SetTexture's
 -- result; anything unavailable falls back to a small mode-coloured dot.
@@ -667,7 +667,7 @@ local function plotModeIcon(px, py, kind)
     elseif kind == "boat" then
         drawn = tryAtlas("flightmasterferry")
     elseif kind == "zeppelin" then
-        drawn = tryFile("Interface\\AddOns\\ShortestPathForever\\media\\Zeppelin")
+        drawn = false   -- no client atlas for zeppelins: mode dot fallback
     elseif kind == "lift" then
         drawn = tryAtlas("poi-door-arrow-up")
     elseif kind == "tram" then
@@ -726,7 +726,7 @@ local function render()
 
     local statusParts = {}
     if plan and type(plan.seconds) == "number" then
-        statusParts[#statusParts + 1] = "SPF estimate " .. fmtTime(plan.seconds)
+        statusParts[#statusParts + 1] = "estimate " .. fmtTime(plan.seconds)
     end
     statusParts[#statusParts + 1] = #stops .. " route stops"
     if #futureSteps > 0 then
@@ -745,8 +745,8 @@ local function render()
             loaderFrame:Show()
             loaderText:Show()
             local label = pricing.mode == "travel" and "Planning travel legs"
-                or pricing.mode == "loading" and "Waiting for SPF"
-                or "Pricing routes via SPF"
+                or pricing.mode == "loading" and "Waiting for position"
+                or "Pricing routes"
             loaderText:SetText(label .. "... " .. (pricing.done or 0) .. "/" .. (pricing.total or 0))
             skinFont(loaderText, 11)
         else
@@ -800,7 +800,7 @@ local function render()
     end
     -- Section header: accent label with the counted " · N" suffix and a 1px
     -- accent underline spanning the column (340px at x=6). The section words
-    -- stay recognisable (DONE · 5, NEXT (SPF ORDER) · 3 STOPS, FUTURE
+    -- stay recognisable (DONE · 5, NEXT (ROUTE ORDER) · 3 STOPS, FUTURE
     -- (LOCKED) · 11 ...). The client font has no bold face, so the header
     -- reads as one through the accent colour, the size step and the rule.
     local function heading(label, count, onToggle)
@@ -928,7 +928,7 @@ local function render()
         elseif kind == "boat" then
             drawn = tryAtlas("flightmasterferry")
         elseif kind == "zeppelin" then
-            drawn = tryFile("Interface\\AddOns\\ShortestPathForever\\media\\Zeppelin")
+            drawn = false   -- no client atlas for zeppelins: mode dot fallback
         elseif kind == "lift" then
             drawn = tryAtlas("poi-door-arrow-up")
         elseif kind == "tram" then
@@ -1027,7 +1027,7 @@ local function render()
         return h
     end
     -- One step card: soft ground, accent bar for live cards, hover lifts the
-    -- ground and shows this hop's map highlight (dest = SPF order index).
+    -- ground and shows this hop's map highlight (dest = route order index).
     -- Ground and bar are textures on listHolder itself at BACKGROUND/ARTWORK:
     -- textures on the card Button (a child frame, frame level above the
     -- holder) drew ON TOP of the holder's OVERLAY fontstrings and greyed
@@ -1172,7 +1172,7 @@ local function render()
         end
 
         if #stops > 0 then
-            heading("NEXT (SPF ORDER)", #stops .. (#stops == 1 and " STOP" or " STOPS"))
+            heading("NEXT (ROUTE ORDER)", #stops .. (#stops == 1 and " STOP" or " STOPS"))
             for i, stop in ipairs(stops) do
                 local cardTop = y
                 local card = cardFrame(i, false)

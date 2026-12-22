@@ -1,5 +1,5 @@
--- Nav facade (hybrid): SPF is the hidden estimate oracle, PathLab v3 drives
--- the journey goal by goal. Run: lua5.1 dev/tests/pathlab_nav.lua
+-- Nav facade: the own travel engine prices pairs, PathLab v3 drives the
+-- journey goal by goal. Run: lua5.1 dev/tests/pathlab_nav.lua
 local ns = {}
 ns.ZoneName = function(z)
     return ({ [1] = "Zone One", [2] = "Zone Two", [3] = "Zone Three" })[z] or ("Zone " .. tostring(z))
@@ -45,30 +45,28 @@ assert(A.Guidance() == nil and select(2, A.Guidance()) == "disabled", "guidance 
 assert(A.Ended("QuestRoute") == nil and select(2, A.Ended("QuestRoute")) == "loading", "ended reports loading without PathLab")
 print("ok   no PathLab: fallback legs, refused journey, guidance/ended report it")
 
--- 3. SPF present: Estimate and PlanRoute delegate (the hidden oracle), NavigateRoute never reaches SPF.
-local spfNavigateCalls = 0
-local spfPlanCalls = 0
-ShortestPathForever = { API = {
-    version = 2, minor = 18,
-    Estimate = function(map, x, y, to, tx, ty)
-        assert(tx >= 0 and tx <= 1 and ty >= 0 and ty <= 1, "SPF called with fractions")
-        if map ~= "player" then assert(x >= 0 and x <= 1 and y >= 0 and y <= 1) end
-        return 77
-    end,
-    PlanRoute = function(owner, from, to, cb)
-        spfPlanCalls = spfPlanCalls + 1
-        cb({ legs = { { mode = "flight", text = "Fly to Zone Two", seconds = 41 } } })
-        return true
-    end,
-    NavigateRoute = function() spfNavigateCalls = spfNavigateCalls + 1; return true end,
-} }
-assert(A.Estimate(1, 0.1, 0.1, 2, 0.9, 0.9) == 77, "Estimate delegates to SPF when present")
-assert(A.Estimate("player", nil, nil, 2, 0.9, 0.9) == 77, "player origin delegates to SPF too")
+-- 3. Own travel engine: Estimate and PlanRoute use Nav.TravelSeconds with
+--    0-1 fractions; a nil answer falls back to the zone heuristic.
+local ownCalls = {}
+local realTravelSeconds = Nav.TravelSeconds
+Nav.TravelSeconds = function(from, to)
+    ownCalls[#ownCalls + 1] = { from = from, to = to }
+    assert(from.z and from.x >= 0 and from.x <= 1 and from.y >= 0 and from.y <= 1, "engine from fractions")
+    assert(to.z and to.x >= 0 and to.x <= 1 and to.y >= 0 and to.y <= 1, "engine to fractions")
+    return 77
+end
+assert(A.Estimate(1, 0.1, 0.1, 2, 0.9, 0.9) == 77, "Estimate uses the own travel engine")
+assert(A.Estimate("player", nil, nil, 2, 0.9, 0.9) == 77, "player origin uses the own engine too")
+local playerFrom = ownCalls[#ownCalls].from
+assert(playerFrom.z == 1 and math.abs(playerFrom.x - 0.5) < 0.011, "player origin converted from PlayerSpot percent")
 legs = nil
 A.PlanRoute("QuestRoute", { map = 1, x = 0.1, y = 0.1 }, { map = 2, x = 0.9, y = 0.9 },
     function(route) legs = route end)
-assert(spfPlanCalls == 1 and legs.legs[1].seconds == 41, "PlanRoute delegates to SPF")
-print("ok   SPF stays the estimate oracle (Estimate + PlanRoute)")
+assert(legs and #legs.legs == 1 and legs.legs[1].seconds == 77, "PlanRoute leg priced by the own engine")
+Nav.TravelSeconds = function() return nil end
+assert(A.Estimate(1, 0.5, 0.5, 2, 0.5, 0.5) == 300, "nil engine answer falls back to the heuristic")
+Nav.TravelSeconds = realTravelSeconds
+print("ok   own travel engine prices Estimate and PlanRoute, heuristic last resort")
 
 -- 4. PathLab v3 journey: goals set one stop at a time, advancing on "arrived".
 local goals, nextID, setCalls, cleared = {}, 0, {}, {}
@@ -106,7 +104,6 @@ local started, goalID = A.NavigateRoute("QuestRoute", stops)
 assert(started and #goals == 1, "starting the journey sets the first PathLab goal")
 assert(goals[1].map == 1 and goals[1].x == 0.2 and goals[1].title == "Stop One"
     and goals[1].owner == "QuestRoute" and goals[1].hold == true, "goal carries stop, owner and hold")
-assert(spfNavigateCalls == 0, "SPF never receives NavigateRoute")
 local cur = A.CurrentStop("QuestRoute")
 assert(cur and cur.index == 1 and cur.title == "Stop One", "CurrentStop reports the active stop")
 assert(A.Active() == true, "Active while the journey runs")
@@ -163,4 +160,4 @@ emit("cleared", liveID)
 local whyEnded = A.Ended("QuestRoute")
 assert(whyEnded == "cleared", "an external clear ends the journey as cleared")
 print("ok   external clear ends the journey")
-print("ok   Nav hybrid facade: heuristic fallback, SPF oracle, PathLab goal chain")
+print("ok   Nav facade: heuristic fallback, own travel engine, PathLab goal chain")
