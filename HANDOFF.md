@@ -1,5 +1,26 @@
 # Quest Route — handoff
 
+> **Latest update, 2026-12-22 05:06 CET (0.8.42-dev: step number badge is a round client texture, title bigger and aligned):**
+> Player: the step-number circle was aliased and not aligned with the title; title needs emphasis.
+> - `chip()` no longer builds a masked colour square (`disc` + TempPortraitAlphaMask, jagged at 18px).
+>   It draws two client textures vertex-coloured: face `Interface\\Minimap\\UI-Minimap-Background`
+>   18px tinted accent, ring `Interface\\Minimap\\MiniMap-TrackingBorder` 22px tinted near-black
+>   (ARTWORK sublevel 0/1, below the number fontstring).
+> - New `titleRow(text, number)`: creates the title fontstring (size 13 vs 11px body, pure white,
+>   line box 22px) and the chip anchored `CENTER … LEFT` to that fontstring, so the badge centre is
+>   exactly the title's text middle at any font size; the badge number is anchored `CENTER` to the
+>   face texture. NEXT cards call `titleRow(...)` instead of `chip(...)` + `line(..., 12)`.
+> - Future cards still show "N · name" dim at 12px (unchanged).
+> Tests: sunken_ui mask delta 14 -> 12 (chips no longer masked); asserts 2 chip faces with
+> `_texturePath` UI-Minimap-Background (18px, accent vertex colour, anchored CENTER to the title's
+> LEFT), 2 TrackingBorder rings, and the number anchored to the face centre. 14 suites +
+> foreverrules OK. zip `QuestRoute-0.8.42-dev.zip` SHA-256
+> `9b095a55c218dd98c3da31efbfac82d706ca02ff4dfbc975e36de288a9d18345`.
+> **Probe owed**: install `QuestRoute-0.8.42-dev.zip`, `/reload`, open the panel: the numbered
+> badge is a smooth round disc with a dark ring, its centre level with the title text, title
+> reads larger than the step lines. If the ring tint looks too heavy, say so — sizes are in
+> `chip()` (CHIP 18, ring CHIP+4).
+
 > **Latest update, 2026-12-22 04:56 CET (0.8.41-dev: HearthHint names a real innkeeper, never an inn-less zone):**
 > Player: HEARTHSTONE told him to bind in Western Plaguelands, which has no inn. Zones are not
 > bindable: only an innkeeper is. New `QuestRoute/Inns.lua` (toc before HearthHint): 42 innkeepers

@@ -568,9 +568,10 @@ end
 assert(canvasSized, "map canvas sized to the world art aspect ratio (518x259 plot)")
 assert(canvasBorderCleared, "map canvas border removed")
 assert(textureCount - texBefore >= 15, "timeline discs, connectors and map pins drawn")
--- 4 list glyphs (2 done dots + 2 action discs) + 2 route number chips
+-- 4 list glyphs (2 done dots + 2 action discs)
 -- + 2 stop badges x 2 discs + 2 locked future markers x 2 discs
-assert(maskCount - masksBefore == 14, "list glyphs, chips and map pins masked (delta " .. tostring(maskCount - masksBefore) .. ")")
+-- (the route number chips are round client textures now, never masked)
+assert(maskCount - masksBefore == 12, "list glyphs and map pins masked (delta " .. tostring(maskCount - masksBefore) .. ")")
 assert(markerSets - markerBefore == 0, "numbered marker badges replaced by card number tabs")
 local flyPos = text:find("Fly to Stormwind City (2m05s)", 1, true)
 assert(flyPos and eggPos < flyPos and flyPos < graysonPos, "travel legs render inside their destination card, under its title")
@@ -700,16 +701,30 @@ local function collectTextures(root, out)
     return out
 end
 local panelTexs = collectTextures(panelFrame())
-local chipDiscs = 0
+local chipFaces, chipRings = {}, {}
 for _, t in ipairs(panelTexs) do
-    if t._w == 18 and t._h == 18 and t._rgba
-        and math.abs(t._rgba[1] - 0.22) < 0.01 and math.abs(t._rgba[2] - 0.85) < 0.01
-        and math.abs(t._rgba[3] - 0.97) < 0.01 then
-        chipDiscs = chipDiscs + 1
-    end
+    if t._texturePath == "Interface\\Minimap\\UI-Minimap-Background" then chipFaces[#chipFaces + 1] = t end
+    if t._texturePath == "Interface\\Minimap\\MiniMap-TrackingBorder" then chipRings[#chipRings + 1] = t end
 end
 assert(#chipFonts == 2, "one route number chip per NEXT card (got " .. #chipFonts .. ")")
-assert(chipDiscs == 2, "each chip is an 18px accent disc (got " .. chipDiscs .. ")")
+assert(#chipFaces == 2 and #chipRings == 2,
+    "each chip is a round client texture badge (face + ring), not a masked square (faces "
+    .. #chipFaces .. ", rings " .. #chipRings .. ")")
+for _, t in ipairs(chipFaces) do
+    assert(t._w == 18 and t._h == 18, "chip face is 18px")
+    assert(t._vcolor and math.abs(t._vcolor[1] - 0.22) < 0.01
+        and math.abs(t._vcolor[2] - 0.85) < 0.01 and math.abs(t._vcolor[3] - 0.97) < 0.01,
+        "chip face is vertex-coloured to the accent")
+    assert(t._point and t._point[1] == "CENTER" and t._point[3] == "LEFT",
+        "chip face is anchored to the title's own middle-left (vertical alignment)")
+    local anchor = t._point and t._point[2]
+    assert(type(anchor) == "table" and type(anchor.text) == "string"
+        and anchor.text:find(" - ", 1, true), "chip anchors to the card title FontString")
+end
+for _, fs in ipairs(chipFonts) do
+    assert(fs._qrChipFace and fs._point and fs._point[2] == fs._qrChipFace,
+        "chip number is anchored to the centre of its badge face")
+end
 -- DONE rows: green check-dot in C.done (7fb069) instead of a grey bullet.
 local greenDots = 0
 for _, t in ipairs(panelTexs) do

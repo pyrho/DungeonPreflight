@@ -943,19 +943,76 @@ local function render()
         end
         return leg.mode
     end
-    -- Route number chip: an 18px accent disc with the white route number
-    -- centred in it, drawn before the card title instead of an "N · " prefix.
-    -- The disc sits on ARTWORK (below the OVERLAY text) so the number reads;
-    -- the number is the same index plotBadge stamps on the map pin.
-    local function chip(cx, top, number)
-        disc(cx, top, CHIP / 2, accR, accG, accB, 0.92, true)
+    -- Route number chip: the route number on a client-drawn round badge
+    -- (Blizzard's minimap backdrop disc + tracking ring, vertex-coloured).
+    -- Whole textures rather than an alpha-masked colour square, whose hard
+    -- edge aliased at 18px. The badge anchors to the TITLE FontString's
+    -- middle-left, so the chip and the title line up exactly whatever the
+    -- font metrics, and the number centres on the disc's own centre.
+    local TITLE_SIZE = 13
+    local TITLE_LINE = 22
+    local function chip(titleFs, number)
+        local face = listHolder:CreateTexture(nil, "ARTWORK")
+        if face.SetDrawLayer then pcall(face.SetDrawLayer, face, "ARTWORK", 0) end
+        face:SetSize(CHIP, CHIP)
+        face:SetPoint("CENTER", titleFs, "LEFT", -(CHIP / 2 + 6), 0)
+        local okT = face.SetTexture and pcall(face.SetTexture, face,
+            "Interface\\Minimap\\UI-Minimap-Background")
+        if okT then
+            if face.SetVertexColor then face:SetVertexColor(accR, accG, accB, 1) end
+        else
+            face:SetColorTexture(accR, accG, accB, 0.92)
+        end
+        listPool[#listPool + 1] = face
+        local ring = listHolder:CreateTexture(nil, "ARTWORK")
+        if ring.SetDrawLayer then pcall(ring.SetDrawLayer, ring, "ARTWORK", 1) end
+        ring:SetSize(CHIP + 4, CHIP + 4)
+        ring:SetPoint("CENTER", face, "CENTER", 0, 0)
+        local okR = ring.SetTexture and pcall(ring.SetTexture, ring,
+            "Interface\\Minimap\\MiniMap-TrackingBorder")
+        if okR then
+            if ring.SetVertexColor then ring:SetVertexColor(0.06, 0.07, 0.09, 1) end
+        else
+            ring:Hide()
+        end
+        listPool[#listPool + 1] = ring
         local fs = listHolder:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
         fs:SetWidth(CHIP)
         fs:SetJustifyH("CENTER")
-        fs:SetPoint("CENTER", listHolder, "TOPLEFT", cx, -(top + CHIP / 2))
-        U.paintText(fs, tostring(number), C.text, 12)
+        fs:SetPoint("CENTER", face, "CENTER", 0, 0)
+        U.paintText(fs, tostring(number), C.text, 11)
         listPool[#listPool + 1] = fs
         fs._qrChip = true
+        fs._qrChipFace = face
+        return fs
+    end
+    -- Card title row: the step title in a larger white face (13px vs 11px
+    -- body) with the route number chip beside it, vertically centred on the
+    -- title text itself.
+    local function titleRow(text, number)
+        local indent = CARD_PADX + CHIP + 6
+        local width = 340 - indent
+        local fs = listHolder:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        fs:SetJustifyH("LEFT")
+        fs:SetWidth(width)
+        fs:SetPoint("TOPLEFT", listHolder, "TOPLEFT", 6 + indent, -y)
+        U.paintText(fs, esc(text), C.text, TITLE_SIZE)
+        listPool[#listPool + 1] = fs
+        if number then chip(fs, number) end
+        local wraps = 1
+        local measured = false
+        if fs.GetStringWidth then
+            local okW, sw = pcall(fs.GetStringWidth, fs)
+            if okW and type(sw) == "number" and sw > 0 then
+                wraps = math.ceil(sw / width)
+                measured = true
+            end
+        end
+        if not measured and #text > 44 then wraps = 2 end
+        if wraps < 1 then wraps = 1 elseif wraps > 4 then wraps = 4 end
+        local h = wraps == 1 and TITLE_LINE or wraps * TITLE_LINE - 2
+        y = y + h
+        return h
     end
     -- One step card: soft ground, accent bar for live cards, hover lifts the
     -- ground and shows this hop's map highlight (dest = SPF order index).
@@ -1104,8 +1161,7 @@ local function render()
                 if type(stop.x) == "number" and type(stop.y) == "number" then
                     where = where .. " " .. string.format("%.1f,%.1f", stop.x, stop.y)
                 end
-                chip(CARD_X + CARD_PADX + CHIP / 2, y + 1, i)
-                line((stop.npc or "stop") .. " - " .. where, C.text, CARD_PADX + CHIP + 6, 12)
+                titleRow((stop.npc or "stop") .. " - " .. where, i)
                 local legs = plan and plan.travel and plan.travel[i] or nil
                 if legs then
                     for _, leg in ipairs(legs) do
