@@ -1980,6 +1980,7 @@ end
 ns.SunkenUI = {
     Refresh = function()
         if frame then render() end
+        if ns.Hud and ns.Hud.Refresh then ns.Hud.Refresh() end
     end,
     Open = Sunken.Open,
     Toggle = function()
@@ -1995,6 +1996,20 @@ ns.SunkenUI = {
     Minimized = function() return U.state.minimized end,
     ToggleMinimized = function()
         if frame then setMinimized(not U.state.minimized) end
+    end,
+    Skin = function() return skin end,
+    -- The world map with the numbered steps (minimized panel mode), toggled
+    -- from the HUD: closed -> open map-only; full panel -> map-only; map-only
+    -- -> closed. It never switches a different dungeon's stale plan in.
+    MapOnlyOpen = function() return isOpen and U.state.minimized == true end,
+    ToggleMapOnly = function()
+        if isOpen and U.state.minimized then
+            isOpen = false
+            if frame then frame:Hide() end
+            return
+        end
+        if not isOpen then Sunken.Open() end
+        if frame and not U.state.minimized then setMinimized(true) end
     end,
 }
 

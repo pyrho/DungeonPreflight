@@ -1,5 +1,46 @@
 # Quest Route — handoff
 
+> **Latest update, 2026-12-23 00:59 CET (0.8.54-dev: HUD with current step, PathLab ETA and a map button — `feat/hud` merged):**
+> Player asked for a QuestRoute HUD placeable via EUI's unlock mode (fallback: Blizzard Edit mode) showing the
+> current step and the ETA from PathLab to the current goal, with a button toggling the world map with the steps.
+> Merged into master on top of `7b29aa6` (0.8.53-dev); version bumped to 0.8.54-dev because master already
+> carried 0.8.53.
+> - New `QuestRoute/Hud.lua` (toc after `SunkenUI.lua`), frame `QuestRouteHudFrame` (300px wide, dynamic height,
+>   solid 90% panel fill + 1px accent border, EUI accent/panel colour + font via the panel's skin getters/globals).
+>   States: active journey -> `STEP i/n` from `ns.API().CurrentStop("QuestRoute")` (title/npc/zone/coords from the
+>   priced plan stop when the index matches, else the facade stop's title/map/coords); preview plan -> `NEXT 1/n`
+>   from `SunkenTemple.lastPlan.stops[1]`; `Sunken.pricing` -> `Planning route...`; otherwise hidden unless in a
+>   placement mode. Step line = `NPC - Zone x,y`; detail = the stop's actions, clamped to 2 wrapped lines.
+> - ETA = `PathlabAPI.GetGoal()` (v3 `Way.lua` exposes `Pathlab.eta()` as `seconds`) and only while
+>   `goal.owner == "QuestRoute"`: `planning` -> `ETA ...`, `noway` -> `no route`, `arrived` -> `arrived`, numeric
+>   seconds -> `ETA 2m 10s` (ceil), no PathLab / no goal / foreign owner -> `ETA -`. A 1 s `C_Timer.NewTicker`
+>   refreshes the countdown while an active journey is shown; cancelled on hide / when ETA is not live.
+> - `Map` button -> `ns.SunkenUI.ToggleMapOnly()` (new in `SunkenUI.lua`): closed -> opens the panel in map-only
+>   mode (the panel's world-map overview with the numbered steps), full panel -> map-only, map-only -> closes.
+>   `SunkenUI.MapOnlyOpen()` highlights the button; `SunkenUI.Skin()` exposes the panel's EUI skin table;
+>   `SunkenUI.Refresh` also calls `ns.Hud.Refresh()`; Hud subscribes to `ns.API().Subscribe` for started/advanced/
+>   ended events.
+> - Placement: EUI Unlock Mode via `EllesmereUI:RegisterUnlockElements(EllesmereUI.MakeUnlockElement{...})`,
+>   key `QuestRouteHud` (label `QuestRoute HUD`, group `QuestRoute`, ownsPosition/noSpecLayout/noResize,
+>   savePos/loadPos/clearPos/applyPos into `QuestRouteDB.hudPos = {point, relPoint, x, y}`) plus
+>   `RegisterUnlockModeListener` (discard restores the pre-session anchor). Fallback without the EUI unlock API:
+>   `EditMode.Enter`/`EditMode.Exit` via `EventRegistry` turns the HUD into a drag handle (placeholder
+>   `QuestRoute HUD`, blue wash; drag saves a CENTER/CENTER offset; default anchor TOP/TOP 0,-100).
+>   Same element contract as PathLab `Mover.lua`/`Status.lua` (checked against cached pathlab 2.17.0 source and
+>   EUI 10.2.3 `EllesmereUI.lua` MakeUnlockElement whitelist / `EUI_UnlockMode*.lua`).
+> - Tests: new `dev/tests/hud.lua` (preview/active/pricing states, ETA states incl. foreign owner, ticker refresh
+>   + cancel, Map button, EUI element position round-trip and discard restore, Edit Mode drag, facade subscribe);
+>   `sunken_ui.lua` adds `ToggleMapOnly` open/close/reopen/maximize checks; `release.sh` runs `hud.lua`.
+>   All 18 suites + foreverrules OK.
+> - Zip `QuestRoute-0.8.54-dev.zip` 248,244 bytes, SHA-256
+>   `31cc94029b34fee1c414994bc66ec12f6a52e0fa82700794f427ce397f46ff22`.
+> **Probe owed**: install the zip, `/reload`. With no plan the HUD is hidden; Plan pickups -> HUD shows
+> `NEXT 1/n`, step title + actions, `ETA -`; Go pickups -> `STEP 1/n`, ETA counts down from PathLab
+> (`ETA 4m 30s` style) every second; advancing the step moves STEP i/n. Click `Map` -> panel opens map-only
+> (world map with numbered steps); click again -> closes; open the full panel then `Map` -> map-only.
+> EUI: Unlock Mode shows a `QuestRoute HUD` mover under QuestRoute; drag + save persists; discard restores.
+> Without EUI unlock: Blizzard Edit Mode shows the placeholder HUD and dragging moves it.
+
 > **Latest update, 2026-12-23 01:20 CET (0.8.53-dev: zone labels + flight-node import/scan fix):**
 > Player report: route said "Walk to the dock in Thousand Needles" (really Theramore, Dustwallow
 > Marsh) and "Take the ship to Wetlands" while PathLab flew Gadgetzan->Theramore first.

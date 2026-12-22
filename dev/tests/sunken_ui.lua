@@ -919,6 +919,21 @@ assert(buttonsByText()["Close"].shown == true and buttonsByText()["Maximize"].sh
 assert(buttonsByText()["Plan pickups"].shown == true, "action buttons restored")
 print("ok   minimized mode: map only, Maximize restores, Ctrl+wheel resizes")
 
+-- HUD Map button seam: ToggleMapOnly opens/switches to/closes the map-only
+-- world-map view (the panel's map with the numbered steps).
+assert(ns.SunkenUI.MapOnlyOpen() == false, "full panel is not map-only")
+ns.SunkenUI.ToggleMapOnly()
+assert(panelFrame().shown and ns.SunkenUI.Minimized() and ns.SunkenUI.MapOnlyOpen(),
+    "ToggleMapOnly switches the open panel to the map-only world map")
+ns.SunkenUI.ToggleMapOnly()
+assert(not panelFrame().shown and not ns.SunkenUI.MapOnlyOpen(),
+    "ToggleMapOnly closes an open map-only view")
+ns.SunkenUI.ToggleMapOnly()
+assert(panelFrame().shown and ns.SunkenUI.Minimized(), "ToggleMapOnly reopens the map-only view")
+ns.SunkenUI.ToggleMinimized()
+assert(panelFrame().shown and not ns.SunkenUI.Minimized(), "Maximize returns to the full panel")
+print("ok   ToggleMapOnly: open map-only, close, reopen, maximize restores full panel")
+
 -- Empty state renders guidance instead of erroring, close/escape hide.
 ns.SunkenTemple.lastPlan, ns.SunkenTemple.lastActions, ns.SunkenTemple.lastForecast = nil, nil, nil
 fontStrings = {}

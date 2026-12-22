@@ -1,0 +1,342 @@
+-- HUD contract: current step + PathLab ETA text, the Map button (routes to
+-- the panel's map-only overview), EllesmereUI Unlock Mode registration and
+-- the Blizzard Edit Mode drag fallback, against a fake frame/EUI/PathLab.
+local ns = { SunkenTemple = {} }
+ns.SunkenTemple.lastPlan = nil
+ns.SunkenTemple.pricing = nil
+ns.ZoneName = function(z)
+    return ({ [1444] = "Stormwind City" })[z] or ("Zone " .. tostring(z))
+end
+
+local mapToggles, mapOpen = 0, false
+ns.SunkenUI = {
+    Skin = function() return nil end,
+    ToggleMapOnly = function()
+        mapToggles = mapToggles + 1
+        mapOpen = not mapOpen
+    end,
+    MapOnlyOpen = function() return mapOpen end,
+}
+
+local goal
+local subs, unsubbed = {}, false
+local api = {
+    CurrentStop = function() return nil, "none" end,
+    Subscribe = function(fn)
+        subs[#subs + 1] = fn
+        return function() unsubbed = true end
+    end,
+}
+ns.API = function() return api end
+local fakePathlab = { GetGoal = function() return goal end }
+ns.Nav = { PathLab = function() return fakePathlab end }
+
+-- EllesmereUI Unlock Mode stub: records the registered element and listener.
+local euiUnlock = false
+local registered, unlockListener = {}, nil
+EllesmereUI = {
+    MakeUnlockElement = function(opts) return opts end,
+    RegisterUnlockElements = function(_, elements)
+        for _, elem in ipairs(elements) do registered[elem.key] = elem end
+    end,
+    RegisterUnlockModeListener = function(_, owner, fn) unlockListener = fn end,
+    IsUnlockModeActive = function() return euiUnlock end,
+    GetAccentColor = function() return 0.22, 0.85, 0.97 end,
+}
+-- Blizzard Edit Mode fallback stub.
+local editCallbacks = {}
+EventRegistry = {
+    RegisterCallback = function(_, name, fn) editCallbacks[name] = fn end,
+}
+
+-- Fake client objects.
+QuestRouteDB = {}
+UIParent = {
+    _cx = 500, _cy = 400,
+    GetCenter = function(self) return self._cx, self._cy end,
+    GetWidth = function() return 1000 end,
+    GetHeight = function() return 800 end,
+}
+local frames, fontStrings, tickers = {}, {}, {}
+local function newObject(kind, template)
+    local f = { kind = kind, template = template, scripts = {}, children = {}, shown = false }
+    f.SetSize = function(_, w, h) f._w, f._h = w, h end
+    f.GetSize = function() return f._w or 0, f._h or 0 end
+    f.SetWidth = function(_, w) f._w = w end
+    f.SetHeight = function(_, h) f._h = h end
+    f.SetPoint = function(_, ...) f._point = { ... } end
+    f.ClearAllPoints = function() f._point = nil end
+    f.GetParent = function() return f.parent end
+    f.GetCenter = function()
+        if f._cx then return f._cx, f._cy end
+        return nil, nil
+    end
+    f.GetFrameLevel = function() return 1 end
+    f.SetFrameLevel = function() end
+    f.SetFrameStrata = function() end
+    f.SetClampedToScreen = function() end
+    f.EnableMouse = function() end
+    f.SetMovable = function() end
+    f.RegisterForDrag = function() end
+    f.StartMoving = function() f.moving = true end
+    f.StopMovingOrSizing = function() f.moving = false end
+    f.SetScript = function(_, name, fn)
+        if f.kind == "Frame" and (name == "OnDoubleClick" or name == "OnEscapePressed") then
+            error("script type not supported by this object")
+        end
+        f.scripts[name] = fn
+    end
+    f.Show = function() f.shown = true end
+    f.Hide = function() f.shown = false if f.scripts and f.scripts.OnHide then f.scripts.OnHide(f) end end
+    f.IsShown = function() return f.shown == true end
+    f.SetJustifyH = function() end
+    f.SetNonSpaceWrap = function() end
+    f.SetText = function(_, text)
+        f.text = text
+        if kind == "FontString" then
+            local seen = false
+            for _, fs in ipairs(fontStrings) do if fs == f then seen = true break end end
+            if not seen then fontStrings[#fontStrings + 1] = f end
+        end
+    end
+    f.GetText = function() return f.text end
+    f.SetTextColor = function(_, r, g, b, a) f._color = { r, g, b, a } end
+    f.SetColorTexture = function(_, r, g, b, a)
+        assert(type(r) == "number" and type(g) == "number" and type(b) == "number")
+        f._rgba = { r, g, b, a or 1 }
+    end
+    f.SetAllPoints = function() end
+    if template == "BackdropTemplate" then
+        f.SetBackdrop = function() end
+        f.SetBackdropColor = function(_, r, g, b, a) f._bdColor = { r, g, b, a } end
+        f.SetBackdropBorderColor = function(_, r, g, b, a) f._bdBorder = { r, g, b, a } end
+    end
+    f.CreateFontString = function(self)
+        local fs = newObject("FontString")
+        self.children[#self.children + 1] = fs
+        return fs
+    end
+    f.CreateTexture = function(self)
+        local tex = newObject("Texture")
+        self.children[#self.children + 1] = tex
+        return tex
+    end
+    return f
+end
+CreateFrame = function(kind, name, parent, template)
+    local f = newObject(kind, template)
+    f.name = name
+    f.parent = parent
+    if type(parent) == "table" and parent.children then
+        parent.children[#parent.children + 1] = f
+    end
+    frames[#frames + 1] = f
+    return f
+end
+C_Timer = {
+    NewTicker = function(_, fn)
+        local t = { fn = fn, canceled = false }
+        tickers[#tickers + 1] = t
+        return { Cancel = function() t.canceled = true end }
+    end,
+}
+
+local function hudFrame()
+    for _, f in ipairs(frames) do
+        if f.name == "QuestRouteHudFrame" then return f end
+    end
+end
+local function hudText()
+    local parts = {}
+    local hud = hudFrame()
+    if not hud then return "" end
+    for _, child in ipairs(hud.children) do
+        if child.kind == "FontString" and type(child.text) == "string" and child.text ~= "" then
+            parts[#parts + 1] = child.text
+        end
+    end
+    return table.concat(parts, "\n")
+end
+
+assert(loadfile("QuestRoute/Hud.lua"))("QuestRoute", ns)
+assert(ns.Hud and type(ns.Hud.Refresh) == "function", "Hud module exposed")
+assert(registered.QuestRouteHud, "HUD registers with EUI Unlock Mode at load")
+assert(registered.QuestRouteHud.group == "QuestRoute" and registered.QuestRouteHud.label == "QuestRoute HUD")
+assert(registered.QuestRouteHud.ownsPosition == true and registered.QuestRouteHud.noResize == true
+    and registered.QuestRouteHud.noSpecLayout == true, "unlock element owns its position")
+assert(type(editCallbacks["EditMode.Enter"]) == "function"
+    and type(editCallbacks["EditMode.Exit"]) == "function", "Edit Mode fallback callbacks registered")
+
+-- 1. Idle: nothing to show and no placement mode -> no HUD frame created.
+ns.Hud.Refresh()
+assert(hudFrame() == nil, "idle HUD stays hidden and uncreated")
+
+-- 2. Preview plan: NEXT 1/n from the priced plan's first stop, no PathLab goal.
+ns.SunkenTemple.lastPlan = { stops = {
+    { npc = "Giver", z = 1444, x = 45.2, y = 71.1, actions = { "take The Test", "turn in Other" } },
+    { npc = "Second", z = 1444, x = 10, y = 20, actions = { "take Second" } },
+    { npc = "Third", z = 1444, x = 30, y = 40, actions = {} },
+} }
+goal = nil
+ns.Hud.Refresh()
+local hud = hudFrame()
+assert(hud and hud.shown, "HUD shows for a preview plan")
+local text = hudText()
+assert(text:find("NEXT 1/3", 1, true), "preview header NEXT i/n: " .. text)
+assert(text:find("Giver - Stormwind City 45.2,71.1", 1, true), "step title with zone and coords")
+assert(text:find("Take The Test; Turn in Other", 1, true), "step actions listed")
+assert(text:find("ETA -", 1, true), "no PathLab goal -> dash ETA")
+print("ok   preview plan: NEXT step, title, actions, dash ETA")
+
+-- 3. Active journey: STEP i/n from the facade, ETA from PathLab's goal.
+api.CurrentStop = function()
+    return { index = 2, total = 3, map = 1444, title = "Second", x = 0.10, y = 0.20 }
+end
+goal = { owner = "QuestRoute", state = "route", seconds = 95.4 }
+ns.Hud.Refresh()
+text = hudText()
+assert(text:find("STEP 2/3", 1, true), "active header STEP i/n: " .. text)
+assert(text:find("Second - Stormwind City 10.0,20.0", 1, true), "active stop matches the plan stop")
+assert(text:find("Take Second", 1, true), "active stop actions")
+assert(text:find("ETA 1m 36s", 1, true), "PathLab ETA rounded up: " .. text)
+assert(#tickers >= 1 and not tickers[#tickers].canceled, "1s ticker armed while the journey is live")
+
+goal = { owner = "QuestRoute", state = "route", seconds = 45 }
+ns.Hud.Refresh()
+assert(hudText():find("ETA 45s", 1, true), "sub-minute ETA")
+goal = { owner = "QuestRoute", state = "route", seconds = 3705 }
+ns.Hud.Refresh()
+assert(hudText():find("ETA 1h 1m", 1, true), "hour ETA")
+goal = { owner = "QuestRoute", state = "planning" }
+ns.Hud.Refresh()
+assert(hudText():find("ETA ...", 1, true), "planning state")
+goal = { owner = "QuestRoute", state = "arrived", seconds = 0 }
+ns.Hud.Refresh()
+assert(hudText():find("arrived", 1, true), "arrived state")
+goal = { owner = "QuestRoute", state = "noway" }
+ns.Hud.Refresh()
+assert(hudText():find("no route", 1, true), "noway state")
+goal = { owner = "AnotherAddon", state = "route", seconds = 30 }
+ns.Hud.Refresh()
+assert(hudText():find("ETA -", 1, true) and not hudText():find("ETA 30s", 1, true),
+    "a foreign PathLab goal is not this step's ETA")
+print("ok   active journey: STEP i/n and PathLab ETA states")
+
+-- The ticker's callback refreshes a visible HUD (ETA ticks down each second).
+goal = { owner = "QuestRoute", state = "route", seconds = 60 }
+ns.Hud.Refresh()
+local liveTicker = tickers[#tickers]
+goal.seconds = 58.2
+liveTicker.fn()
+assert(hudText():find("ETA 59s", 1, true), "ticker refresh updates the ETA")
+print("ok   ticker keeps the ETA current")
+
+-- 4. PathLab absent: step still shown, ETA dashed.
+local realPathlab = ns.Nav.PathLab
+ns.Nav.PathLab = function() return nil end
+ns.Hud.Refresh()
+assert(hudText():find("STEP 2/3", 1, true) and hudText():find("ETA -", 1, true), "no PathLab -> dash ETA")
+ns.Nav.PathLab = realPathlab
+
+-- 5. Pricing / empty states.
+ns.SunkenTemple.lastPlan = nil
+ns.SunkenTemple.pricing = { mode = "estimate", done = 0, total = 3 }
+api.CurrentStop = function() return nil, "none" end
+ns.Hud.Refresh()
+text = hudText()
+assert(hud.shown and text:find("Planning route...", 1, true) and text:find("QUESTROUTE", 1, true),
+    "pricing placeholder shown")
+ns.SunkenTemple.pricing = nil
+ns.Hud.Refresh()
+assert(not hud.shown, "empty state hides the HUD")
+assert(tickers[#tickers].canceled, "ticker cancelled when the HUD hides")
+local canceledBefore = 0
+for _, t in ipairs(tickers) do if t.canceled then canceledBefore = canceledBefore + 1 end end
+assert(canceledBefore >= 1, "no ticker left running")
+print("ok   pricing placeholder, empty hide, ticker cancel")
+
+-- 6. Map button toggles the panel's map-only view (world map with steps).
+ns.SunkenTemple.lastPlan = { stops = { { npc = "Giver", z = 1444, x = 45.2, y = 71.1 } } }
+ns.Hud.Refresh()
+local mapBtn
+for _, f in ipairs(frames) do
+    if f.kind == "Button" and f.qrText == "Map" then mapBtn = f end
+end
+assert(mapBtn, "Map button exists on the HUD")
+mapBtn.scripts.OnClick(mapBtn)
+assert(mapToggles == 1, "Map button toggles map-only view on")
+mapBtn.scripts.OnClick(mapBtn)
+assert(mapToggles == 2, "Map button toggles map-only view off")
+print("ok   Map button toggles the map-only route overview")
+
+-- 7. EUI Unlock Mode: savePos/loadPos/clearPos round-trip through QuestRouteDB.
+local elem = registered.QuestRouteHud
+assert(elem.getFrame() == hud, "getFrame returns the HUD frame")
+local w, h = elem.getSize()
+assert(type(w) == "number" and w == 300 and type(h) == "number" and h > 40, "getSize reports the HUD size")
+elem.savePos("QuestRouteHud", "CENTER", "CENTER", 120, -40)
+assert(QuestRouteDB.hudPos[1] == "CENTER" and QuestRouteDB.hudPos[2] == "CENTER"
+    and QuestRouteDB.hudPos[3] == 120 and QuestRouteDB.hudPos[4] == -40, "savePos stored in QuestRouteDB")
+assert(hud._point and hud._point[1] == "CENTER" and hud._point[2] == UIParent
+    and hud._point[3] == "CENTER" and hud._point[4] == 120 and hud._point[5] == -40,
+    "savePos applied to the HUD frame")
+local pos = elem.loadPos("QuestRouteHud")
+assert(pos.point == "CENTER" and pos.relPoint == "CENTER" and pos.x == 120 and pos.y == -40,
+    "loadPos round-trips")
+elem.clearPos("QuestRouteHud")
+assert(QuestRouteDB.hudPos == nil, "clearPos removes the saved anchor")
+assert(hud._point[1] == "TOP" and hud._point[2] == UIParent and hud._point[3] == "TOP",
+    "clearPos returns the HUD to the default anchor")
+print("ok   EUI unlock element position persistence")
+
+-- Unlock Mode session: HUD is shown placeable with a placeholder when empty,
+-- and a discarded session restores the pre-session anchor.
+ns.SunkenTemple.lastPlan = nil
+ns.SunkenTemple.pricing = nil
+QuestRouteDB.hudPos = { "CENTER", "CENTER", 11, -22 }
+euiUnlock = true
+unlockListener(true)
+assert(hud.shown, "HUD visible during Unlock Mode even with no plan")
+text = hudText()
+assert(text:find("QuestRoute HUD", 1, true), "placeholder text in placement mode")
+elem.savePos("QuestRouteHud", "CENTER", "CENTER", 77, 88)
+assert(QuestRouteDB.hudPos[3] == 77, "drag during unlock saved")
+unlockListener(false, "discard")
+assert(QuestRouteDB.hudPos[3] == 11 and QuestRouteDB.hudPos[4] == -22, "discard restored the anchor")
+euiUnlock = false
+unlockListener(false, "save")
+ns.Hud.Refresh()
+assert(not hud.shown, "HUD hides again after unlock with no plan")
+print("ok   EUI Unlock Mode session show/restore")
+
+-- 8. Default Edit Mode fallback: drag placement without EUI unlock.
+QuestRouteDB.hudPos = nil
+editCallbacks["EditMode.Enter"]()
+assert(hud.shown and hudText():find("QuestRoute HUD", 1, true), "Edit Mode shows the placeable HUD")
+hud.scripts.OnDragStart(hud)
+assert(hud.moving, "drag starts in Edit Mode")
+hud._cx, hud._cy = 620, 440
+hud.scripts.OnDragStop(hud)
+assert(not hud.moving, "drag stops")
+assert(QuestRouteDB.hudPos and QuestRouteDB.hudPos[1] == "CENTER" and QuestRouteDB.hudPos[2] == "CENTER",
+    "Edit Mode drag saved a centered anchor")
+assert(QuestRouteDB.hudPos[3] == 120 and QuestRouteDB.hudPos[4] == 40,
+    "Edit Mode drag saved the screen offset")
+editCallbacks["EditMode.Exit"]()
+assert(not hud.shown, "Edit Mode exit hides the empty HUD")
+print("ok   Edit Mode fallback drag placement")
+
+-- 9. Nav events refresh the HUD (Subscribe callback wired).
+goal = { owner = "QuestRoute", state = "route", seconds = 30 }
+api.CurrentStop = function()
+    return { index = 1, total = 1, map = 1444, title = "Giver", x = 0.45, y = 0.71 }
+end
+ns.SunkenTemple.lastPlan = { stops = { { npc = "Giver", z = 1444, x = 45.2, y = 71.1 } } }
+ns.Hud.Refresh()
+assert(#subs == 1, "subscribed once to the routing facade")
+subs[1]({ advanced = true })
+assert(hudText():find("STEP 1/1", 1, true), "facade event refreshes the HUD")
+assert(not unsubbed, "subscription stays live")
+print("ok   routing facade events refresh the HUD")
+
+print("hud: all assertions passed")

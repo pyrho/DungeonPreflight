@@ -1,4 +1,4 @@
-# QuestRoute 0.8.53-dev — DungeonJournal companion for every journal dungeon
+# QuestRoute 0.8.54-dev — DungeonJournal companion for every journal dungeon
 
 **Experimental.** This build reads the installed Exehn DungeonJournal, evaluates your live quest
 state for the selected dungeon, and prices the currently actionable steps with its own travel-cost
@@ -75,6 +75,16 @@ After the run, **Go hand-ins** recalculates completed outside hand-ins from your
 position. **Cancel journey** cancels only QuestRoute's PathLab goal. The label 'pickups'
 includes current actionable prerequisite objectives and hand-ins when a trustworthy outside
 point is known.
+
+The **HUD** (small movable frame, shown whenever a plan or active journey exists) shows the
+current step — `STEP i/n` while the PathLab journey runs (the routing facade's current stop),
+`NEXT 1/n` for a priced preview — with the step's NPC, zone/coords and actions, plus PathLab's
+ETA to that goal (`PathlabAPI.GetGoal().seconds` while the goal is QuestRoute's: planning, no
+route, arrived, or the live countdown). No PathLab goal means a dash, never an invented ETA.
+Its **Map** button toggles the panel's map-only world map with the numbered steps. Place it in
+**EllesmereUI Unlock Mode** (element `QuestRoute HUD`, group `QuestRoute`); without the EUI
+unlock API, open Blizzard's Edit Mode and drag the HUD. Position is saved in
+`QuestRouteDB.hudPos`.
 
 ## Verification
 
