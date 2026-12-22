@@ -168,7 +168,12 @@ function Sunken.LegacyActions(snapshot, phase)
         if isDone(id) then return end
         local log = active[id]
         if log then
-            if log.isComplete == true or log.isComplete == 1 then add(q.hand, "hand in " .. q.name, id)
+            local ready = log.isComplete == true or log.isComplete == 1
+            if not ready and type(qlog.IsComplete) == "function" then
+                local ok, value = pcall(qlog.IsComplete, id)
+                ready = ok and value == true
+            end
+            if ready then add(q.hand, "hand in " .. q.name, id)
             else notes[#notes + 1] = q.name .. " — in progress" end
             return
         end

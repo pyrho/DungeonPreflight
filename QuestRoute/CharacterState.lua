@@ -41,9 +41,19 @@ function CharacterState.Read(snapshot)
             end
             if secret(info.isComplete) then return nil, "quest completion state unavailable" end
             if secret(info.isHidden) then return nil, "quest visibility unavailable" end
+            -- C_QuestLog.IsComplete is the client's own "ready to turn in"
+            -- answer (DungeonJournal and EllesmereUI both read it for that):
+            -- GetInfo's isComplete flag alone has been seen false for a quest
+            -- whose objectives are already done, which sent the planner back
+            -- to the objective instead of the hand-in.
+            local ready = false
+            if type(qlog.IsComplete) == "function" then
+                local ok, value = pcall(qlog.IsComplete, info.questID)
+                if ok and not secret(value) and value == true then ready = true end
+            end
             if info.isHidden then active[info.questID] = "unknown"
             elseif info.isComplete == -1 then active[info.questID] = "failed"
-            elseif info.isComplete == true or info.isComplete == 1 then active[info.questID] = "complete"
+            elseif info.isComplete == true or info.isComplete == 1 or ready then active[info.questID] = "complete"
             elseif info.isComplete == nil or info.isComplete == false or info.isComplete == 0 then
                 active[info.questID] = "active"
             else return nil, "unrecognised quest completion state" end

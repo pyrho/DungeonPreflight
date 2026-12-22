@@ -130,7 +130,15 @@ local function defaultSignature()
         for i = 1, (CQL.GetNumQuestLogEntries() or 0) do
             local info = CQL.GetInfo(i)
             if type(info) == "table" and not info.isHeader and info.questID then
-                out[#out + 1] = tostring(info.questID) .. ":" .. (info.isComplete and "1" or "0")
+                -- C_QuestLog.IsComplete is the client's own ready-to-turn-in
+                -- answer; GetInfo's isComplete can stay false when it flips.
+                local ready = false
+                if type(CQL.IsComplete) == "function" then
+                    local okR, value = pcall(CQL.IsComplete, info.questID)
+                    if okR and value == true then ready = true end
+                end
+                out[#out + 1] = tostring(info.questID) .. ":"
+                    .. ((info.isComplete or ready) and "1" or "0")
             end
         end
         table.sort(out)

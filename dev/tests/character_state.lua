@@ -32,6 +32,19 @@ active[1].isComplete = nil
 local incomplete = assert(ns.CharacterState.Read(snapshot))
 assert(incomplete.quest[1] == 'active', 'a non-complete active quest must stay active')
 print('ok   nil log completion remains active')
+-- GetInfo.isComplete can stay false for a quest whose objectives are done;
+-- C_QuestLog.IsComplete is the client's own ready-to-turn-in answer.
+active = {{questID=1,isComplete=false}}
+C_QuestLog.IsComplete = function(id) return id == 1 end
+local readyByAPI = assert(ns.CharacterState.Read(snapshot))
+assert(readyByAPI.quest[1] == 'complete', 'IsComplete=true marks an active quest ready to hand in')
+C_QuestLog.IsComplete = function() return false end
+local notReady = assert(ns.CharacterState.Read(snapshot))
+assert(notReady.quest[1] == 'active', 'IsComplete=false keeps the quest active')
+C_QuestLog.IsComplete = nil
+local noAPI = assert(ns.CharacterState.Read(snapshot))
+assert(noAPI.quest[1] == 'active', 'missing IsComplete falls back to GetInfo.isComplete')
+print('ok   ready-to-turn-in reads C_QuestLog.IsComplete over GetInfo.isComplete')
 active = {}
 C_QuestLog.IsQuestFlaggedCompleted = function() return false end
 snapshot.quests[5] = {id=5, repeatable=true}

@@ -1,5 +1,28 @@
 # Quest Route — handoff
 
+> **Latest update, 2026-12-22 02:28 CET (0.8.37-dev: hand-in state read from C_QuestLog.IsComplete — quests ready to turn in no longer routed back to their objective):**
+> Player report: panel step 1 said "Objective: The Stone Circle" (The Barrens 62.5,38.5) while
+> DungeonJournal's own tracker showed The Stone Circle 1/1 (objectives done, ready for turn-in).
+> Root cause: CharacterState.Read decided active-vs-ready from `C_QuestLog.GetInfo(i).isComplete`,
+> which on this client stays false for a quest whose objectives are already done; DungeonJournal
+> (Core/Journal.lua) and EllesmereUI both use `C_QuestLog.IsComplete(questID)` for that answer.
+> Fixes:
+> - `CharacterState.Read`: for each log entry also calls `C_QuestLog.IsComplete(questID)` (pcall,
+>   secret-guarded, kept only when it returns boolean true); failed (-1) and hidden still win; the
+>   ready-to-turn-in state is now `isComplete==true/1 OR IsComplete==true`. Missing API falls back
+>   to GetInfo.isComplete as before.
+> - `AutoReplan.defaultSignature`: includes `C_QuestLog.IsComplete(id)` in the per-quest signature
+>   so an objective flipping to complete still triggers the debounced replan.
+> - `SunkenTemple.LegacyActions`: same ready check for the legacy action list.
+> Tests: `character_state.lua` asserts IsComplete=true -> 'complete', IsComplete=false -> 'active',
+> missing IsComplete falls back to GetInfo; 13 suites + foreverrules OK. zip
+> `QuestRoute-0.8.37-dev.zip` SHA-256
+> `76ffe1fa3d5ad1cd28fe4fa2da81dd258a98421b135e2991bed6a79911820e00`.
+> **Probe owed**: install `QuestRoute-0.8.37-dev.zip`, `/reload`, Plan pickups on Sunken Temple:
+> The Stone Circle now appears as a hand-in step ("Hand in: The Stone Circle") at Marvon's
+> location in Tanaris instead of "Objective: The Stone Circle" in the Barrens; quests with
+> unfinished objectives still show Objective steps.
+
 > **Latest update, 2026-12-22 02:17 CET (0.8.35-dev: left column polish — counted headers, stop chips, card borders, green done dots, inset groups, column frame):**
 > Player approved design option A (six items) for the left column; nothing else touched (map column,
 > buttons, minimap button, minimized mode, hearth hint and all planning code unchanged).
