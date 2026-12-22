@@ -1038,6 +1038,16 @@ The join:
    quest tables — harmless, but `/qr hyjal` prints "nothing to route".
 6. `GetBindLocation` returns an inn/subzone name, not coordinates, so the bind cannot be priced; the
    addon only compares it loosely against the recommended hub's zone name.
+7. **Check: do the plan's steps account for the currently bound hearthstone?** (player, 2026-12-22)
+   SPF's `Estimate("player", ...)` does count the bound hearthstone in its opening number, but the
+   panel's steps/travel legs come from `PlanRoute` between fixed stop coordinates, which never
+   include a hearthstone leg. So the SPF estimate may be cheaper than the sum of the shown legs,
+   and the step list never tells the player to hearth. Verify: probe Plan pickups with a hearth
+   bind that shortens a leg to a hand-in hub (e.g. bound to Stormwind, hand-ins in Stormwind);
+   compare the panel's SPF estimate with the sum of the card legs for hop 1 and look for a missing
+   "Use Hearthstone" line. If confirmed, make the travel lines (LiveRoute / plan.travel) include
+   the hearth leg — e.g. price hop 1 from "player" in PlanRoute or synthesise a hearth leg from
+   `GetBindLocation` + cooldown — and tell the player when the bind helps (ties into HearthHint).
 
 ## Pitfalls
 
