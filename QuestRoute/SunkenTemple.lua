@@ -748,6 +748,17 @@ function Sunken.Probe()
     if not pathlab then
         ns.Print("QR PROBE PathLab not detected: journeys use native map pins (auto-advance nearby)")
     end
+    if ns.Travel and type(ns.Travel.Context) == "function" then
+        local okCtx, ctx = pcall(ns.Travel.Context)
+        if okCtx and type(ctx) == "table" then
+            local nTaxi, nSpell = 0, 0
+            for _ in pairs(ctx.knownTaxis or {}) do nTaxi = nTaxi + 1 end
+            for _ in pairs(ctx.knownSpells or {}) do nSpell = nSpell + 1 end
+            ns.Print("QR PROBE travel side=%s class=%s taxis=%d teleports=%d bind=%s stoneReady=%s",
+                tostring(ctx.faction), tostring(ctx.class), nTaxi, nSpell,
+                tostring(ctx.bind ~= nil), tostring(ctx.hearthstoneReady))
+        end
+    end
     if ns.AutoReplan then
         local w = ns.AutoReplan.Status()
         ns.Print("QR PROBE watch=%s phase=%s busy=%s dirty=%s probes=%s everOwned=%s suspended=%s",

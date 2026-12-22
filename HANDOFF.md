@@ -1,5 +1,32 @@
 # Quest Route — handoff
 
+> **Latest update, 2026-12-23 01:20 CET (0.8.53-dev: zone labels + flight-node import/scan fix):**
+> Player report: route said "Walk to the dock in Thousand Needles" (really Theramore, Dustwallow
+> Marsh) and "Take the ship to Wetlands" while PathLab flew Gadgetzan->Theramore first.
+> Root causes: (a) vendored zone rects overlap; the old "smallest rect" pick put Theramore
+> dock in Thousand Needles; (b) the live session had no learned flight nodes, so the engine
+> priced walks+boats only (22m09s) and skipped the Gadgetzan->Theramore flight + onward flights
+> (PathLab 12m51s).
+> - Zone lookup: `Travel` now asks the client first (`C_Map.GetMapPosFromWorldPos` +
+>   `GetMapInfoAtPosition`), falls back to the nearest-centre containing rect; zone names fall
+>   back to `C_Map.GetMapInfo(id).name` (covers Forever's new zones). `ZonePoint` rect fallback
+>   fixed to real axes (u against world y, v against world x) - round-trips Auberdine/Tanaris.
+> - Flight nodes: scan accepts `C_TaxiMap.GetAllTaxiNodes` `node.state` (Enum.FlightPathState
+>   Current/Reachable) as well as `TaxiNodeGetType`; Context imports saved node ids from
+>   `PathlabSaved.nodes`, `ShortestPathForeverCharDB.taxi` and `RXPCData.flightPaths` when
+>   QuestRouteDB.flightNodes is empty, so existing PathLab users get their network immediately.
+> - `/qr probe` in Sunken mode now prints `QR PROBE travel side=.. class=.. taxis=N teleports=N
+>   bind=bool stoneReady=bool`.
+> - Tests: travel_engine zone label/ZonePoint checks (Theramore -> Dustwallow, no Thousand
+>   Needles), travel_context state scan + PathLab import. 17 suites + foreverrules OK.
+> - Zip `QuestRoute-0.8.53-dev.zip` 242,077 bytes, SHA-256
+>   `341062cb03eaa22c19e6e6f60d7e93cc50192966e5422dcfe1d6f6b894e61979`.
+> **Probe owed**: install, `/reload`, `/qr probe`: `travel ... taxis=N` should be > 0 without
+> opening a flight master (PathLab import) - re-plan from Tanaris: first legs should show
+> Walk to Gadgetzan / Fly to Theramore / Walk to the dock in Dustwallow Marsh / Take the ship
+> to Wetlands; no "Thousand Needles" label. Note: boat wait still uses period/2, so ETAs can
+> be ~1-2 min above PathLab's live countdown.
+
 > **Latest update, 2026-12-23 01:05 CET (0.8.51-dev: step cards drop their outline):**
 > Player UI fix: keep the left vertical accent line and the ground behind each step, remove the
 > 1px accent border around the card.

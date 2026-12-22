@@ -89,15 +89,37 @@ local function gapYards(ax, ay, bx, by)
     return math.sqrt(dx * dx + dy * dy)
 end
 
--- Zone uiMapID and name for a world point, from the vendored zone regions
--- (the smallest containing region wins where regions overlap).
+-- Zone uiMapID for a world point. The client is authoritative when it can
+-- project (GetMapPosFromWorldPos + GetMapInfoAtPosition); the vendored zone
+-- regions overlap by design (Zones.lua says so), so the fallback takes the
+-- containing region whose centre is nearest rather than the smallest box.
 local function zoneAt(map, x, y)
-    local bestId, bestArea
+    if C_Map and type(C_Map.GetMapPosFromWorldPos) == "function" and type(CreateVector2D) == "function" then
+        local ok, uiMap, point = pcall(C_Map.GetMapPosFromWorldPos, map, CreateVector2D(x, y))
+        if ok and type(uiMap) == "number" and point then
+            local okXY, u, v = pcall(function()
+                local vx, vy = point:GetXY()
+                return vx, vy
+            end)
+            if okXY and type(u) == "number" and type(v) == "number" then
+                if type(C_Map.GetMapInfoAtPosition) == "function" then
+                    local okInfo, info = pcall(C_Map.GetMapInfoAtPosition, uiMap, u, v)
+                    if okInfo and type(info) == "table" and type(info.mapID) == "number" then
+                        return info.mapID
+                    end
+                end
+                if ns.Zones and ns.Zones[uiMap] then return uiMap end
+            end
+        end
+    end
+    local bestId, bestDistance
     for id, zone in pairs(ns.Zones or {}) do
         if zone.map == map and x >= zone.minX and x <= zone.maxX and y >= zone.minY and y <= zone.maxY then
-            local area = (zone.maxX - zone.minX) * (zone.maxY - zone.minY)
-            if not bestArea or area < bestArea then
-                bestId, bestArea = id, area
+            local cx, cy = (zone.minX + zone.maxX) / 2, (zone.minY + zone.maxY) / 2
+            local dx, dy = x - cx, y - cy
+            local distance = dx * dx + dy * dy
+            if not bestDistance or distance < bestDistance then
+                bestId, bestDistance = id, distance
             end
         end
     end
@@ -107,7 +129,15 @@ Travel.ZoneAt = zoneAt
 
 local function zoneNameAt(map, x, y)
     local id = zoneAt(map, x, y)
-    return id and ns.ZoneNames and ns.ZoneNames[id] or nil
+    if not id then return nil end
+    if ns.ZoneNames and ns.ZoneNames[id] then return ns.ZoneNames[id] end
+    if C_Map and type(C_Map.GetMapInfo) == "function" then
+        local ok, info = pcall(C_Map.GetMapInfo, id)
+        if ok and type(info) == "table" and type(info.name) == "string" and info.name ~= "" then
+            return info.name
+        end
+    end
+    return nil
 end
 
 -- ---------------------------------------------------------------------------
@@ -170,34 +200,86 @@ end
 -- The flight master window is the only client view that says which flight
 -- nodes this character knows: slots 1..NumTaxiNodes whose TaxiNodeGetType is
 -- CURRENT or REACHABLE (same rule SPF uses).
+-- Borrow known flight nodes from addons that already track them (PathLab's
+-- saved node ids, or SPF / RXP equivalently), so a character who used those
+-- keeps its flight network without having to reopen a flight master.
+local function importTaxiNodes(saved)
+    saved.flightNodes = saved.flightNodes or {}
+    local imported = false
+    local function take(id)
+        if type(id) == "number" and ns.TaxiNodes and ns.TaxiNodes[id] and not saved.flightNodes[id] then
+            saved.flightNodes[id] = true
+            imported = true
+        end
+    end
+    local pathlab = rawget(_G, "PathlabSaved")
+    if type(pathlab) == "table" and type(pathlab.nodes) == "table" then
+        for _, learned in pairs(pathlab.nodes) do
+            if type(learned) == "table" then
+                for id, known in pairs(learned) do
+                    if known == true then take(id) end
+                end
+            end
+        end
+    end
+    local spf = rawget(_G, "ShortestPathForeverCharDB")
+    if type(spf) == "table" and type(spf.taxi) == "table" then
+        for id, known in pairs(spf.taxi) do
+            if known == true then take(id) end
+        end
+    end
+    local rxp = rawget(_G, "RXPCData")
+    if type(rxp) == "table" and type(rxp.flightPaths) == "table" then
+        for id, known in pairs(rxp.flightPaths) do
+            if known == true then take(id) end
+        end
+    end
+    if imported then contextDirty = true end
+end
+
 local function learnTaxiNodes()
     local saved = rawget(_G, "QuestRouteDB")
     if type(saved) ~= "table" then return end
     if type(C_TaxiMap) ~= "table" or type(C_TaxiMap.GetAllTaxiNodes) ~= "function"
-            or type(GetTaxiMapID) ~= "function" or type(NumTaxiNodes) ~= "function"
-            or type(TaxiNodeGetType) ~= "function" then
+            or type(GetTaxiMapID) ~= "function" then
         return
     end
+    importTaxiNodes(saved)
     local okMap, uiMap = pcall(GetTaxiMapID)
     if not okMap or type(uiMap) ~= "number" then return end
     local okNodes, nodes = pcall(C_TaxiMap.GetAllTaxiNodes, uiMap)
     if not okNodes or type(nodes) ~= "table" then return end
-    local bySlot = {}
+    local states = Enum and Enum.FlightPathState
+    local current = states and states.Current
+    local reachable = states and states.Reachable
+    local bySlot, stateBySlot = {}, {}
     for _, node in ipairs(nodes) do
-        if type(node) == "table" and type(node.slotIndex) == "number"
-                and type(node.nodeID) == "number" and ns.TaxiNodes and ns.TaxiNodes[node.nodeID] then
-            bySlot[node.slotIndex] = node.nodeID
+        if type(node) == "table" and type(node.nodeID) == "number" and ns.TaxiNodes and ns.TaxiNodes[node.nodeID] then
+            if type(node.slotIndex) == "number" then
+                bySlot[node.slotIndex] = node.nodeID
+                stateBySlot[node.slotIndex] = node.state
+            elseif node.state ~= nil and (node.state == current or node.state == reachable) then
+                -- No slot list: the new query's own reachable state is the best evidence.
+                if not saved.flightNodes[node.nodeID] then contextDirty = true end
+                saved.flightNodes[node.nodeID] = true
+            end
         end
     end
     local okNum, count = pcall(NumTaxiNodes)
     if not okNum or not readableNumber(count) then return end
-    saved.flightNodes = saved.flightNodes or {}
     local changed = false
     for slot = 1, count do
         local id = bySlot[slot]
         if id then
-            local okType, kind = pcall(TaxiNodeGetType, slot)
-            if okType and (kind == "CURRENT" or kind == "REACHABLE") then
+            local known = false
+            local state = stateBySlot[slot]
+            if state ~= nil and current ~= nil and reachable ~= nil then
+                known = state == current or state == reachable
+            elseif type(TaxiNodeGetType) == "function" then
+                local okType, kind = pcall(TaxiNodeGetType, slot)
+                known = okType and (kind == "CURRENT" or kind == "REACHABLE")
+            end
+            if known then
                 if not saved.flightNodes[id] then changed = true end
                 saved.flightNodes[id] = true
             end
@@ -261,6 +343,7 @@ function Travel.Context()
     local saved = rawget(_G, "QuestRouteDB")
     if type(saved) == "table" then
         saved.flightNodes = saved.flightNodes or {}
+        if next(saved.flightNodes) == nil then importTaxiNodes(saved) end
         ctx.knownTaxis = saved.flightNodes
     end
 
@@ -847,13 +930,18 @@ function Travel.ZonePoint(map, x, y)
         end
     end
     -- Fallback: the vendored zone region containing the point (linear inside
-    -- the region; good enough for leg pins where the client projection fails).
+    -- the region). World x is northing and world y westing: a zone map's
+    -- horizontal axis u runs against world y, its vertical axis v against
+    -- world x (checked on Auberdine/Tanaris against the client taxi coords).
     local uiMapID = zoneAt(map, x, y)
     local rect = uiMapID and ns.Zones and ns.Zones[uiMapID]
     if not rect then return nil end
     local dx, dy = rect.maxX - rect.minX, rect.maxY - rect.minY
     if dx == 0 or dy == 0 then return nil end
-    return uiMapID, (x - rect.minX) / dx * 100, (rect.maxY - y) / dy * 100
+    local u = (rect.maxY - y) / dy * 100
+    local v = (rect.maxX - x) / dx * 100
+    if u < 0 or u > 100 or v < 0 or v > 100 then return nil end
+    return uiMapID, u, v
 end
 
 -- UI map coordinates on both ends: cost only.

@@ -111,6 +111,44 @@ assert(withKnown and withoutKnown and withKnown < withoutKnown - 30,
 QuestRouteDB.flightNodes[5] = true
 T.InvalidateContext()
 
+-- 3b. Import from PathLab's saved flight nodes when QuestRouteDB has none.
+QuestRouteDB = {}
+PathlabSaved = { nodes = { [1] = { [26] = true, [32] = true }, [0] = { [2] = true } } }
+T.Reset()
+local importedCtx = T.Context()
+assert(importedCtx.knownTaxis[26] and importedCtx.knownTaxis[32] and importedCtx.knownTaxis[2],
+    "PathLab known flight nodes imported")
+-- 3c. New node.state scan (Enum.FlightPathState) when TaxiNodeGetType is absent.
+QuestRouteDB = {}
+PathlabSaved = nil
+T.Reset()
+TaxiNodeGetType = nil
+Enum = { FlightPathState = { Current = 1, Reachable = 2, Distant = 3 } }
+local statesBySlot = { [1] = 1, [2] = 2, [3] = 3 }
+C_TaxiMap.GetAllTaxiNodes = function()
+    local list = {}
+    for slot, id in pairs(slotNodes) do list[#list + 1] = { slotIndex = slot, nodeID = id, state = statesBySlot[slot] } end
+    return list
+end
+fire("TAXIMAP_OPENED")
+assert(QuestRouteDB.flightNodes[2] and QuestRouteDB.flightNodes[4] and not QuestRouteDB.flightNodes[5],
+    "node.state CURRENT/REACHABLE learned, DISTANT skipped")
+-- restore the TaxiNodeGetType path for the remaining checks
+Enum = nil
+TaxiNodeGetType = function(slot) return slotKinds[slot] or "NONE" end
+C_TaxiMap.GetAllTaxiNodes = function()
+    local list = {}
+    for slot, id in pairs(slotNodes) do list[#list + 1] = { slotIndex = slot, nodeID = id } end
+    return list
+end
+QuestRouteDB = {}
+T.Reset()
+fire("TAXIMAP_OPENED")
+QuestRouteDB = {}
+T.Reset()
+fire("TAXIMAP_OPENED")
+assert(QuestRouteDB.flightNodes[2] and QuestRouteDB.flightNodes[5], "taxi scan restored")
+
 -- 4. Cooldowns: the hearthstone on cooldown drops out of the context.
 stoneStart, stoneDuration = NOW - 10, 1800
 fire("SPELLS_CHANGED")

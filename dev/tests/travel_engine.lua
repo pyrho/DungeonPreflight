@@ -52,6 +52,26 @@ local bind = T.EstimateWorld(far.map, far.x, far.y, sw.map, sw.x, sw.y,
     { faction = "Alliance", bind = { map = sw.map, x = sw.x, y = sw.y } })
 assert(noBind and bind and bind < noBind, "hearthstone bind must shorten: " .. tostring(noBind) .. " -> " .. tostring(bind))
 
+-- 5b. Zone labels: overlapping vendored zone regions resolve to the right
+--     zone (Theramore dock is Dustwallow Marsh, not Thousand Needles), and
+--     the zone-percent fallback uses northing/westing axes correctly.
+assert(ns.Travel.ZoneAt(1, -4016.4, -4740.6) == 1445, "Theramore dock zone is Dustwallow Marsh")
+assert(ns.Travel.ZoneAt(1, -6933, -4951) == 1446, "Tanaris coast dock zone is Tanaris")
+local zmap, zu, zv = ns.Travel.ZonePoint(1, -6827.2, -4779.9)
+assert(zmap == 1446 and math.abs(zu - 66.1) < 0.3 and math.abs(zv - 20.7) < 0.3,
+    string.format("ZonePoint fallback round-trip: %s %.1f,%.1f", tostring(zmap), zu or -1, zv or -1))
+local htz = ns.Zones[1425]
+local hx, hy = htz.maxX - 0.484 * (htz.maxX - htz.minX), htz.maxY - 0.268 * (htz.maxY - htz.minY)
+local gz = ns.TaxiNodes[39]
+local allTaxis = {}
+for id in pairs(ns.TaxiNodes) do allTaxis[id] = true end
+local _, trailSteps = ns.Travel.PlanWorld(gz.map, gz.x, gz.y, 0, hx, hy, { faction = "Alliance", knownTaxis = allTaxis })
+local trailText = {}
+for _, st in ipairs(trailSteps or {}) do trailText[#trailText + 1] = tostring(st.title or "") end
+local joined = table.concat(trailText, " | ")
+assert(joined:find("Dustwallow Marsh", 1, true), "Theramore dock named by its own zone: " .. joined)
+assert(not joined:find("Thousand Needles", 1, true), "no Thousand Needles mislabel: " .. joined)
+
 -- 6. Unreachable is reported, not guessed: a map outside the data.
 T.Reset()
 assert(T.EstimateWorld(0, 0, 0, 999, 0, 0, { faction = "Alliance" }) == nil, "unknown map is unreachable")
