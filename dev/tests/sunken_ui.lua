@@ -144,6 +144,7 @@ local function newObject(kind, template)
     f.SetColorTexture = function(_, r, g, b, a)
         textureCount = textureCount + 1
         assert(type(r) == "number" and type(g) == "number" and type(b) == "number")
+        f._rgba = { r, g, b, a or 1 }
     end
     f.SetTexCoord = function() end
     f.SetTexture = function(_, fileID)
@@ -208,9 +209,10 @@ local function newObject(kind, template)
         fontStrings[#fontStrings + 1] = fs
         return fs
     end
-    f.CreateTexture = function(self)
+    f.CreateTexture = function(self, name, layer, template, sublevel)
         local tex = newObject("Texture")
         tex._owner = self
+        tex._layer, tex._sublevel = layer, sublevel or 0
         self.children[#self.children + 1] = tex
         return tex
     end
@@ -440,6 +442,14 @@ local markerBefore, framesBefore = markerSets, #frames
 ns.SunkenUI.Refresh()
 local text = allFontText()
 assert(text:find("NEXT (SPF ORDER)", 1, true), "next heading rendered")
+assert(text:find("NEXT (SPF ORDER) \194\183 2 STOPS", 1, true),
+    "NEXT header carries its counted suffix")
+assert(text:find("DONE \194\183 2", 1, true), "DONE header carries its count")
+assert(text:find("FUTURE (LOCKED) \194\183 2", 1, true), "FUTURE header carries its count")
+assert(text:find("IN PROGRESS (NO STOP) \194\183 1", 1, true), "in-progress header carries its count")
+assert(text:find("INSIDE SUNKEN TEMPLE \194\183 1", 1, true), "inside header keeps the dungeon name and a count")
+assert(text:find("ITEM STEPS \194\183 1", 1, true), "item-steps header carries its count")
+assert(text:find("WARNINGS \194\183 1", 1, true), "warnings header carries its count")
 assert(text:find("HEARTHSTONE", 1, true), "hearthstone heading rendered")
 assert(text:find("Set your hearthstone in Stormwind City at stop 2 (Brohann Caskbelly)", 1, true),
     "hearthstone hint says where and when")
@@ -458,6 +468,8 @@ end
 assert(hasExactFontText("1") and hasExactFontText("2"), "next steps carry numbered circle labels")
 assert(not hasExactFontText("3"), "future numbering lives in marker art, not font labels")
 assert(not hasExactFontText("OK"), "done steps are muted bullet lines without disc labels")
+assert(not text:find("1 \194\183 ", 1, true) and not text:find("2 \194\183 ", 1, true),
+    "stop titles no longer carry the 'N · ' text prefix")
 -- Text colours are written on the FontString, no inline |cff codes (which a
 -- tinting skin multiplies down to grey).
 local function exactFont(textWanted)
@@ -470,8 +482,28 @@ local function colorIs(fs, r, g, b)
         and math.abs(fs._color[2] - g) < 0.01 and math.abs(fs._color[3] - b) < 0.01
         and fs._color[4] == 1
 end
-assert(colorIs(exactFont("NEXT (SPF ORDER)"), 0.22, 0.85, 0.97),
+assert(colorIs(exactFont("NEXT (SPF ORDER) \194\183 2 STOPS"), 0.22, 0.85, 0.97),
     "section headings use the live EUI accent")
+local ulCount = 0
+for _, fs in ipairs(fontStrings) do
+    if type(fs.text) == "string" and fs.text:find("\194\183", 1, true) then ulCount = ulCount + 1 end
+end
+assert(ulCount >= 5, "counted headers are the only ' · ' texts left in the column")
+-- Route number chips stand in for the "N · " title prefix: one 18px accent
+-- disc per NEXT card with the white route number centred in it.
+local chipFonts, chipNumbers = {}, {}
+for _, fs in ipairs(fontStrings) do
+    if fs._qrChip then
+        chipFonts[#chipFonts + 1] = fs
+        chipNumbers[#chipNumbers + 1] = fs.text
+    end
+end
+assert(#chipFonts == 2, "one route number chip per NEXT card (got " .. #chipFonts .. ")")
+assert(chipNumbers[1] == "1" and chipNumbers[2] == "2", "chips carry the map route order")
+for _, fs in ipairs(chipFonts) do
+    assert(colorIs(fs, 1, 1, 1), "chip number is pure white")
+    assert(fs._point and fs._point[1] == "CENTER", "chip number is centred in its disc")
+end
 assert(colorIs(exactFont("1"), 1, 1, 1) and colorIs(exactFont("2"), 1, 1, 1),
     "map stop badge numbers are pure white")
 local nextTitleFs, nextLegFs, nextActionFs
@@ -513,9 +545,9 @@ end
 assert(canvasSized, "map canvas sized to the world art aspect ratio (518x259 plot)")
 assert(canvasBorderCleared, "map canvas border removed")
 assert(textureCount - texBefore >= 15, "timeline discs, connectors and map pins drawn")
--- 4 list glyphs (2 done bullets + 2 action discs) + 2 stop badges x 2 discs
--- + 2 locked future markers x 2 discs
-assert(maskCount - masksBefore == 12, "list glyphs and map pins masked (delta " .. tostring(maskCount - masksBefore) .. ")")
+-- 4 list glyphs (2 done dots + 2 action discs) + 2 route number chips
+-- + 2 stop badges x 2 discs + 2 locked future markers x 2 discs
+assert(maskCount - masksBefore == 14, "list glyphs, chips and map pins masked (delta " .. tostring(maskCount - masksBefore) .. ")")
 assert(markerSets - markerBefore == 0, "numbered marker badges replaced by card number tabs")
 local flyPos = text:find("Fly to Stormwind City (2m05s)", 1, true)
 assert(flyPos and eggPos < flyPos and flyPos < graysonPos, "travel legs render inside their destination card, under its title")
@@ -606,6 +638,103 @@ for _, f in ipairs(frames) do
 end
 assert(cardGrounds >= 4, "card grounds drawn for stops and locked cards")
 assert(cardBars >= 2, "live stop cards carry the accent bar on the holder")
+-- Card finish: a faint 1px accent border (four bars on the holder's ARTWORK)
+-- on the live cards only, sized to the finished card; locked cards have none.
+local bordered, borderless = 0, 0
+for _, f in ipairs(frames) do
+    if f._qrBg then
+        if f._qrBorder then
+            bordered = bordered + 1
+            assert(#f._qrBorder == 4, "card border is four thin bars")
+            for i, e in ipairs(f._qrBorder) do
+                assert(e._owner ~= f, "card border is on the holder, not the Button")
+                assert(e._layer == "ARTWORK", "card border sits above the card ground")
+                assert(math.abs(e._rgba[1] - 0.22) < 0.01 and math.abs(e._rgba[2] - 0.85) < 0.01
+                    and math.abs(e._rgba[3] - 0.97) < 0.01, "card border uses the live accent")
+                assert(e._rgba[4] > 0.05 and e._rgba[4] < 0.6, "card border is faint")
+                assert(e._w == 1 or e._h == 1, "card border is 1px thick")
+                if i == 1 or i == 2 then
+                    assert(e._w == 338 and e._h == 1, "card border top/bottom span the card width")
+                else
+                    assert(e._w == 1 and e._h == f._qrBg._h, "card border sides match the card height")
+                end
+            end
+        else
+            borderless = borderless + 1
+        end
+    end
+end
+assert(bordered == 2, "live NEXT cards are outlined (got " .. bordered .. ")")
+assert(borderless == 2, "locked FUTURE cards stay borderless (got " .. borderless .. ")")
+-- Route number chips: an 18px accent disc with the white route number
+-- centred, in route order, standing in for the "N · " title prefix.
+local function collectTextures(root, out)
+    out = out or {}
+    for _, c in ipairs(root.children or {}) do
+        if c.kind == "Texture" then out[#out + 1] = c end
+        collectTextures(c, out)
+    end
+    return out
+end
+local panelTexs = collectTextures(panelFrame())
+local chipDiscs = 0
+for _, t in ipairs(panelTexs) do
+    if t._w == 18 and t._h == 18 and t._rgba
+        and math.abs(t._rgba[1] - 0.22) < 0.01 and math.abs(t._rgba[2] - 0.85) < 0.01
+        and math.abs(t._rgba[3] - 0.97) < 0.01 then
+        chipDiscs = chipDiscs + 1
+    end
+end
+assert(#chipFonts == 2, "one route number chip per NEXT card (got " .. #chipFonts .. ")")
+assert(chipDiscs == 2, "each chip is an 18px accent disc (got " .. chipDiscs .. ")")
+-- DONE rows: green check-dot in C.done (7fb069) instead of a grey bullet.
+local greenDots = 0
+for _, t in ipairs(panelTexs) do
+    if t._rgba and t._w == 8 and t._h == 8
+        and math.abs(t._rgba[1] - 0.498) < 0.01 and math.abs(t._rgba[2] - 0.690) < 0.01
+        and math.abs(t._rgba[3] - 0.412) < 0.01 then
+        greenDots = greenDots + 1
+    end
+end
+assert(greenDots == 2, "done rows carry the green check-dot (got " .. greenDots .. ")")
+-- Secondary groups are tinted inset panels: dark wash on BACKGROUND plus a
+-- 3px left tick on ARTWORK, amber for warning lines, slate for the rest.
+local amberPanels, slatePanels, amberTicks, slateTicks = 0, 0, 0, 0
+local function rgbaIs(t, r, g, b)
+    return t._rgba and math.abs(t._rgba[1] - r) < 0.01 and math.abs(t._rgba[2] - g) < 0.01
+        and math.abs(t._rgba[3] - b) < 0.01
+end
+for _, t in ipairs(panelTexs) do
+    if t._layer == "BACKGROUND" and t._sublevel == -1 and t._h and t._h > 20 then
+        if rgbaIs(t, 0.20, 0.14, 0.05) then amberPanels = amberPanels + 1
+        elseif rgbaIs(t, 0.06, 0.07, 0.09) then slatePanels = slatePanels + 1 end
+    end
+    if t._layer == "ARTWORK" and t._w == 3 and t._h and t._h > 20 then
+        if rgbaIs(t, 0.878, 0.643, 0.345) then amberTicks = amberTicks + 1
+        elseif rgbaIs(t, 0.643, 0.616, 0.702) then slateTicks = slateTicks + 1 end
+    end
+end
+assert(amberPanels == 3, "in-progress, item-steps and warnings panels are amber-washed (got " .. amberPanels .. ")")
+assert(slatePanels == 1, "inside panel is slate-washed (got " .. slatePanels .. ")")
+assert(amberTicks == 3 and slateTicks == 1,
+    "each panel carries a 3px tick in its tone (got " .. amberTicks .. "/" .. slateTicks .. ")")
+-- Column frame: darker column fill behind the list (BACKGROUND -3) and a
+-- faint 1px accent edge (BACKGROUND -2); the scrollbar track is 5% white.
+local colFill, colEdges, trackFaint = 0, 0, 0
+for _, t in ipairs(panelTexs) do
+    if t._layer == "BACKGROUND" and t._sublevel == -3 and t._w == 350 and rgbaIs(t, 0, 0, 0) then
+        colFill = colFill + 1
+    end
+    if t._layer == "BACKGROUND" and t._sublevel == -2 and t._rgba
+        and math.abs(t._rgba[3] - 0.97) < 0.01 then
+        colEdges = colEdges + 1
+    end
+    if t._layer == "BACKGROUND" and t._rgba and t._rgba[4] == 0.05 then trackFaint = trackFaint + 1 end
+end
+assert(colFill >= 1, "column fill drawn behind the list content")
+assert(colEdges == 4 * colFill, "column edge is a 1px frame per render (got "
+    .. colEdges .. " bars for " .. colFill .. " fills)")
+assert(trackFaint >= 1, "scrollbar track reduced to 5% white")
 -- Secret or missing facing never rotates (no arithmetic on a secret value).
 local function arrowRotsAfterRefresh()
     local rots = 0

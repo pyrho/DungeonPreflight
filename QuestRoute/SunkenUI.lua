@@ -220,7 +220,7 @@ local function makeScroll(parent, x, width, height, showBar)
     track:SetWidth(5)
     track:SetPoint("TOPRIGHT", scroll, "TOPRIGHT", -6, 0)
     track:SetPoint("BOTTOMRIGHT", scroll, "BOTTOMRIGHT", -6, 0)
-    track:SetColorTexture(1, 1, 1, 0.07)
+    track:SetColorTexture(1, 1, 1, 0.05)
     local thumb = CreateFrame("Button", nil, scroll)
     thumb:SetWidth(5)
     thumb:SetHeight(40)
@@ -756,7 +756,25 @@ local function render()
     end
 
     local hopHighlights = {}
-    local y = 0
+    -- Column frame: a faint darker wash behind the whole list (BACKGROUND
+    -- sublevel -3, so it never tints the text) plus a 1px accent edge on
+    -- sublevel -2. Sized once the running y cursor is known at the bottom.
+    local COL_X, COL_W = 0, 350
+    local colFill = listHolder:CreateTexture(nil, "BACKGROUND", nil, -3)
+    colFill:SetPoint("TOPLEFT", listHolder, "TOPLEFT", COL_X, 0)
+    colFill:SetSize(COL_W, 10)
+    colFill:SetColorTexture(0, 0, 0, 0.18)
+    local colEdge = {}
+    for i = 1, 4 do
+        local e = listHolder:CreateTexture(nil, "BACKGROUND", nil, -2)
+        e:SetPoint("TOPLEFT", listHolder, "TOPLEFT", COL_X, 0)
+        e:SetSize(1, 10)
+        e:SetColorTexture(accR, accG, accB, 0.10)
+        colEdge[i] = e
+    end
+    listPool[#listPool + 1] = colFill
+    for _, e in ipairs(colEdge) do listPool[#listPool + 1] = e end
+    local y = 4
     local function line(text, hex, indent, fontSize)
         local fs = listHolder:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
         fs:SetJustifyH("LEFT")
@@ -780,22 +798,36 @@ local function render()
         y = y + h
         return h
     end
-    local function heading(text)
-        if y > 0 then y = y + 5 end
+    -- Section header: accent label with the counted " · N" suffix and a 1px
+    -- accent underline spanning the column (340px at x=6). The section words
+    -- stay recognisable (DONE · 5, NEXT (SPF ORDER) · 3 STOPS, FUTURE
+    -- (LOCKED) · 11 ...). The client font has no bold face, so the header
+    -- reads as one through the accent colour, the size step and the rule.
+    local function heading(label, count)
+        if y > 0 then y = y + 6 end
+        local text = label
+        if count ~= nil then text = label .. " \194\183 " .. tostring(count) end
         local fs = listHolder:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
         fs:SetJustifyH("LEFT")
         fs:SetWidth(340)
         fs:SetPoint("TOPLEFT", listHolder, "TOPLEFT", 6, -y)
-        U.paintText(fs, esc(text), accHex, 11)
+        U.paintText(fs, esc(text), accHex, 12)
         listPool[#listPool + 1] = fs
-        y = y + 21
+        local ul = listHolder:CreateTexture(nil, "ARTWORK")
+        ul:SetPoint("TOPLEFT", listHolder, "TOPLEFT", 6, -(y + 16))
+        ul:SetSize(340, 1)
+        ul:SetColorTexture(accR, accG, accB, 0.32)
+        listPool[#listPool + 1] = ul
+        y = y + 22
     end
 
     -- Card layout, adapted from Polestar's StepList proportions: soft ground,
-    -- 2px accent bar on the live card, "N · Title" tab, 13px glyphs per goal
-    -- line with the text column clear of them, measured line heights.
-    local CARD_X, CARD_W, CARD_PADX, CARD_PADT, CARD_PADB, CARD_GAP = 6, 338, 8, 6, 7, 4
+    -- 2px accent bar + 1px accent border on the live card, an 18px route
+    -- number chip before the title, 13px glyphs per goal line with the text
+    -- column clear of them, measured line heights, tighter padding.
+    local CARD_X, CARD_W, CARD_PADX, CARD_PADT, CARD_PADB, CARD_GAP = 6, 338, 8, 6, 7, 6
     local GLYPH = 13
+    local CHIP = 18
     local function topLayer(tex)
         if tex.SetDrawLayer then pcall(tex.SetDrawLayer, tex, "OVERLAY", 3) end
     end
@@ -834,9 +866,12 @@ local function render()
             end
         end
     end
-    local function disc(cx, top, r, red, green, blue, alpha)
+    local function disc(cx, top, r, red, green, blue, alpha, plain)
         local tex = listHolder:CreateTexture(nil, "ARTWORK")
-        topLayer(tex)
+        -- `plain` keeps the disc on ARTWORK (below the OVERLAY fontstrings)
+        -- so a number drawn on top of it stays legible; every other disc is
+        -- raised to OVERLAY so it reads above the card wash and glyphs.
+        if not plain then topLayer(tex) end
         tex:SetSize(r * 2, r * 2)
         tex:SetPoint("TOPLEFT", listHolder, "TOPLEFT", cx - r, -top)
         tex:SetColorTexture(red, green, blue, alpha)
@@ -908,6 +943,20 @@ local function render()
         end
         return leg.mode
     end
+    -- Route number chip: an 18px accent disc with the white route number
+    -- centred in it, drawn before the card title instead of an "N · " prefix.
+    -- The disc sits on ARTWORK (below the OVERLAY text) so the number reads;
+    -- the number is the same index plotBadge stamps on the map pin.
+    local function chip(cx, top, number)
+        disc(cx, top, CHIP / 2, accR, accG, accB, 0.92, true)
+        local fs = listHolder:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        fs:SetWidth(CHIP)
+        fs:SetJustifyH("CENTER")
+        fs:SetPoint("CENTER", listHolder, "TOPLEFT", cx, -(top + CHIP / 2))
+        U.paintText(fs, tostring(number), C.text, 12)
+        listPool[#listPool + 1] = fs
+        fs._qrChip = true
+    end
     -- One step card: soft ground, accent bar for live cards, hover lifts the
     -- ground and shows this hop's map highlight (dest = SPF order index).
     -- Ground and bar are textures on listHolder itself at BACKGROUND/ARTWORK:
@@ -923,12 +972,25 @@ local function render()
         bg:SetPoint("TOPLEFT", listHolder, "TOPLEFT", CARD_X, -y)
         bg:SetSize(CARD_W, 1)
         bg:SetColorTexture(wash[1], wash[2], wash[3], wash[4])
-        local bar
+        local bar, border
         if not muted then
             bar = listHolder:CreateTexture(nil, "ARTWORK")
             bar:SetPoint("TOPLEFT", listHolder, "TOPLEFT", CARD_X, -y)
             bar:SetSize(2, 1)
             bar:SetColorTexture(accR, accG, accB, 0.85)
+            -- 1px accent border on the live card only: four thin bars on the
+            -- holder's ARTWORK (never on the card Button, whose textures
+            -- paint above every holder fontstring), sized in finishCard.
+            border = {}
+            for i = 1, 4 do
+                local e = listHolder:CreateTexture(nil, "ARTWORK")
+                if e.SetDrawLayer then pcall(e.SetDrawLayer, e, "ARTWORK", 1) end
+                e:SetPoint("TOPLEFT", listHolder, "TOPLEFT", CARD_X, -y)
+                e:SetSize(CARD_W, 1)
+                e:SetColorTexture(accR, accG, accB, 0.32)
+                border[i] = e
+                listPool[#listPool + 1] = e
+            end
         end
         if dest then
             local highlights = hopHighlights
@@ -944,7 +1006,7 @@ local function render()
         listPool[#listPool + 1] = card
         listPool[#listPool + 1] = bg
         if bar then listPool[#listPool + 1] = bar end
-        card._qrBg, card._qrBar = bg, bar
+        card._qrBg, card._qrBar, card._qrBorder = bg, bar, border
         return card
     end
     local function finishCard(card, topY)
@@ -952,7 +1014,56 @@ local function render()
         card:SetSize(CARD_W, h)
         if card._qrBg then card._qrBg:SetSize(CARD_W, h) end
         if card._qrBar then card._qrBar:SetSize(2, h) end
+        local border = card._qrBorder
+        if border then
+            local function edge(tex, ex, ey, ew, eh)
+                if tex.ClearAllPoints then tex:ClearAllPoints() end
+                tex:SetPoint("TOPLEFT", listHolder, "TOPLEFT", ex, -ey)
+                tex:SetSize(ew, eh)
+            end
+            edge(border[1], CARD_X, topY, CARD_W, 1)
+            edge(border[2], CARD_X, topY + h - 1, CARD_W, 1)
+            edge(border[3], CARD_X, topY, 1, h)
+            edge(border[4], CARD_X + CARD_W - 1, topY, 1, h)
+        end
         y = y + CARD_PADB + CARD_GAP
+    end
+    -- Secondary groups (in progress, inside, item steps, warnings) sit in a
+    -- tinted inset panel: a dark wash on the holder BACKGROUND plus a 3px
+    -- left tick on ARTWORK, amber for warning lines and muted slate for the
+    -- rest. Rows are indented inside it and the panel pads top and bottom.
+    local INSET_PADX, INSET_PADT, INSET_PADB = 12, 5, 5
+    local function insetStart(amber)
+        local top = y
+        local bg = listHolder:CreateTexture(nil, "BACKGROUND", nil, -1)
+        bg:SetPoint("TOPLEFT", listHolder, "TOPLEFT", CARD_X, -top)
+        bg:SetSize(CARD_W, 1)
+        if amber then
+            bg:SetColorTexture(0.20, 0.14, 0.05, 0.55)
+        else
+            bg:SetColorTexture(0.06, 0.07, 0.09, 0.60)
+        end
+        local tick = listHolder:CreateTexture(nil, "ARTWORK")
+        tick:SetPoint("TOPLEFT", listHolder, "TOPLEFT", CARD_X, -top)
+        tick:SetSize(3, 1)
+        if amber then
+            local wr, wg, wb = U.hexRGB(C.warn)
+            tick:SetColorTexture(wr, wg, wb, 0.90)
+        else
+            local dr, dg, db = U.hexRGB(C.dim)
+            tick:SetColorTexture(dr, dg, db, 0.75)
+        end
+        listPool[#listPool + 1] = bg
+        listPool[#listPool + 1] = tick
+        y = top + INSET_PADT
+        return { top = top, bg = bg, tick = tick }
+    end
+    local function insetEnd(group)
+        if not group then return end
+        local h = y - group.top + INSET_PADB
+        group.bg:SetSize(CARD_W, h)
+        group.tick:SetSize(3, h)
+        y = group.top + h
     end
 
     if pricing then
@@ -973,16 +1084,18 @@ local function render()
         end
         local completedList = (act and act.completed) or {}
         if #completedList > 0 then
-            heading("DONE")
+            heading("DONE", #completedList)
+            local doneR, doneG, doneB = U.hexRGB(C.done)
             for _, q in ipairs(completedList) do
                 local top = y
-                disc(10, top + 3, 4, 0.45, 0.45, 0.48, 1)
+                -- Green check-dot instead of the old grey bullet; text stays dim.
+                disc(10, top + 3, 4, doneR, doneG, doneB, 1)
                 line(q.name, C.dim, 16)
             end
         end
 
         if #stops > 0 then
-            heading("NEXT (SPF ORDER)")
+            heading("NEXT (SPF ORDER)", #stops .. (#stops == 1 and " STOP" or " STOPS"))
             for i, stop in ipairs(stops) do
                 local cardTop = y
                 local card = cardFrame(i, false)
@@ -991,7 +1104,8 @@ local function render()
                 if type(stop.x) == "number" and type(stop.y) == "number" then
                     where = where .. " " .. string.format("%.1f,%.1f", stop.x, stop.y)
                 end
-                line(i .. " \194\183 " .. (stop.npc or "stop") .. " - " .. where, C.text, CARD_PADX, 12)
+                chip(CARD_X + CARD_PADX + CHIP / 2, y + 1, i)
+                line((stop.npc or "stop") .. " - " .. where, C.text, CARD_PADX + CHIP + 6, 12)
                 local legs = plan and plan.travel and plan.travel[i] or nil
                 if legs then
                     for _, leg in ipairs(legs) do
@@ -1001,7 +1115,7 @@ local function render()
                         end
                         local lt = y
                         -- NEXT card text is white (player: sub-steps were not legible).
-                        line(txt, C.text, CARD_PADX + GLYPH + 6)
+                        line(txt, C.text, CARD_PADX + CHIP + 6)
                         glyphTex(CARD_X + CARD_PADX, lt + 7, legGlyphKind(leg), leg.text)
                     end
                 end
@@ -1010,7 +1124,7 @@ local function render()
                     whats = whats:gsub("^%l", string.upper)
                         :gsub("; %l", function(s) return "; " .. string.upper(s:sub(3, 3)) end)
                     local lt = y
-                    line(whats, C.text, CARD_PADX + GLYPH + 6)
+                    line(whats, C.text, CARD_PADX + CHIP + 6)
                     disc(CARD_X + CARD_PADX + 6, lt + 3, 4, accR, accG, accB, 0.75)
                 end
                 finishCard(card, cardTop)
@@ -1021,7 +1135,7 @@ local function render()
         end
 
         if #futureSteps > 0 then
-            heading("FUTURE (LOCKED)")
+            heading("FUTURE (LOCKED)", #futureSteps)
             for i, step in ipairs(futureSteps) do
                 local loc = step.location or {}
                 local tail = ""
@@ -1051,7 +1165,8 @@ local function render()
             end
         end
         if #inProgress > 0 then
-            heading("IN PROGRESS (NO STOP)")
+            heading("IN PROGRESS (NO STOP)", #inProgress)
+            local group = insetStart(true)
             for _, q in ipairs(inProgress) do
                 local why = q.code or "in progress"
                 if q.code == "objective_unknown" or q.code == "objective_missing" then
@@ -1059,35 +1174,55 @@ local function render()
                 elseif q.code == "objective_item" then
                     why = "objective is item-based"
                 end
-                line(q.name .. " - " .. why, C.warn)
+                line(q.name .. " - " .. why, C.warn, INSET_PADX)
             end
+            insetEnd(group)
         end
 
         if act and act.inside and #act.inside > 0 then
-            heading("INSIDE " .. string.upper((act.dungeonName or dungeonName()):gsub("|", "/")))
+            heading("INSIDE " .. string.upper((act.dungeonName or dungeonName()):gsub("|", "/")), #act.inside)
+            local group = insetStart(false)
             for _, q in ipairs(act.inside) do
-                line(q.name .. " - inside (no outside stop)", C.muted)
+                line(q.name .. " - inside (no outside stop)", C.muted, INSET_PADX)
             end
+            insetEnd(group)
         end
 
         if act and act.itemSteps and #act.itemSteps > 0 then
-            heading("ITEM STEPS")
+            heading("ITEM STEPS", #act.itemSteps)
+            local group = insetStart(true)
             for _, s in ipairs(act.itemSteps) do
                 local itemName = (s.item and s.item.name) or s.name or ("item " .. tostring(s.id))
                 line("Acquire " .. itemName .. " for quest " .. tostring(s.forQuest)
-                    .. (s.inside and " (inside)" or ""), C.warn)
+                    .. (s.inside and " (inside)" or ""), C.warn, INSET_PADX)
             end
+            insetEnd(group)
         end
 
         if act and act.snapshotWarnings and #act.snapshotWarnings > 0 then
-            heading("WARNINGS")
+            heading("WARNINGS", #act.snapshotWarnings)
+            local group = insetStart(true)
             for _, w in ipairs(act.snapshotWarnings) do
-                line(w, C.warn)
+                line(w, C.warn, INSET_PADX)
             end
+            insetEnd(group)
         end
     end
 
-    listHolder:SetHeight(math.max(10, y + 16))
+    local colH = math.max(10, y + 16)
+    listHolder:SetHeight(colH)
+    colFill:SetSize(COL_W, colH)
+    do
+        local function colBar(tex, ex, ey, ew, eh)
+            if tex.ClearAllPoints then tex:ClearAllPoints() end
+            tex:SetPoint("TOPLEFT", listHolder, "TOPLEFT", ex, -ey)
+            tex:SetSize(ew, eh)
+        end
+        colBar(colEdge[1], COL_X, 0, COL_W, 1)
+        colBar(colEdge[2], COL_X, colH - 1, COL_W, 1)
+        colBar(colEdge[3], COL_X, 0, 1, colH)
+        colBar(colEdge[4], COL_X + COL_W - 1, 0, 1, colH)
+    end
     listScroll:SetVerticalScroll(0)
 
     -- Single world-map overview: the top-level map (world) holding the

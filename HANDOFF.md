@@ -1,5 +1,46 @@
 # Quest Route — handoff
 
+> **Latest update, 2026-12-22 02:17 CET (0.8.35-dev: left column polish — counted headers, stop chips, card borders, green done dots, inset groups, column frame):**
+> Player approved design option A (six items) for the left column; nothing else touched (map column,
+> buttons, minimap button, minimized mode, hearth hint and all planning code unchanged).
+> (1) **Counted headers.** `heading(label, count)` (nested in `render`) now appends the UTF-8 middle dot
+> and the count — `DONE · 2`, `NEXT (SPF ORDER) · 2 STOPS`, `FUTURE (LOCKED) · 2`,
+> `IN PROGRESS (NO STOP) · 1`, `INSIDE SUNKEN TEMPLE · 1`, `ITEM STEPS · 1`, `WARNINGS · 1` — in the
+> live accent at 12px (the client font has no bold face; accent + size + rule stand in) over a 1px
+> accent underline 340px wide at x=6 (`ARTWORK`, alpha 0.32). HEARTHSTONE stays count-free.
+> (2) **Route number chips.** New `chip(cx, top, n)`: an 18px accent disc (`disc(..., plain)` keeps it
+> on ARTWORK so it draws UNDER the text) with the white number centred (`U.paintText`, 12px, CENTER
+> anchor). The NEXT title is now `"<npc> - <Zone> x,y"` — the `N · ` text prefix is gone — and the
+> chip number is the same `i` that `U.plotBadge` stamps on the map pin.
+> (3) **Card finish.** 1px accent border (alpha 0.32) on live cards only: four 1px bars created in
+> `cardFrame` on `listHolder` ARTWORK (`SetDrawLayer ARTWORK,1`), positioned/sized in `finishCard`
+> from the finished height, stored as `card._qrBorder`. Layering rule kept: ground `BACKGROUND -1`,
+> 2px accent bar and border on the holder's ARTWORK — never on the card Button. Padding tightened to
+> CARD_PADX 8 / CARD_PADT 6 / CARD_PADB 7, CARD_GAP 6; hover lift + map hop highlight scripts untouched.
+> (4) **DONE rows** use a green check-dot (`U.hexRGB(C.done)` = 7fb069, 8px disc) instead of the grey bullet.
+> (5) **Inset groups.** `insetStart(amber)`/`insetEnd(group)` draw a dark wash (`BACKGROUND -1`) plus a
+> 3px left tick on ARTWORK, amber e0a458 for IN PROGRESS / ITEM STEPS / WARNINGS, muted slate for
+> INSIDE; rows indent 12px, panel pads 5px top/bottom, and `listHolder` height still takes all of it.
+> (6) **Column frame.** Black 0.18 wash at x=0, 350 wide (inner width from `makeScroll`) on
+> `BACKGROUND -3` plus a 1px accent edge at alpha 0.10 on `-2`, both sized to the final content height;
+> `listHolder` content now starts at y=4 for the top edge; scrollbar track alpha 07 -> 05.
+> Tests (`dev/tests/sunken_ui.lua`): fake now records `_rgba`/`_layer`/`_sublevel`; new assertions for
+> the counted headers, the two 18px chips with white centred numbers (route order 1,2), no `N · `
+> prefix, four 1px accent border bars on the two live cards and none on the locked ones, two green
+> done dots, 3 amber + 1 slate inset panels each with a 3px tick, the column fill/edge and the 5%
+> track; mask delta 12 -> 14 (chips). Mutation-checked: removing the chip, the border, the green dot,
+> the amber tick, the count suffix, the fill sublevel or the 5% track each fails the suite.
+> `release.sh` passed (13 suites, luac5.1 syntax, foreverrules OK); zip `QuestRoute-0.8.35-dev.zip`
+> SHA-256 `a12afd615477a9cd5d964284114f54c63323feeacb187ffd5835743b503423f1`.
+> **Probe owed**: install `QuestRoute-0.8.35-dev.zip`, `/reload`, Plan pickups: headers read
+> `DONE · N` / `NEXT (SPF ORDER) · N STOPS` / `FUTURE (LOCKED) · N` in the accent with a thin rule
+> under each; each NEXT card opens with a round accent chip carrying 1, 2 ... matching the map pins,
+> the title beside it in white with no `N · ` prefix; live cards show a faint 1px accent outline and
+> the locked ones none; done rows have a green dot; IN PROGRESS / INSIDE / ITEM STEPS / WARNINGS sit
+> in tinted insets with a 3px left tick (amber for warnings); the column has a slightly darker fill
+> with a hairline edge and a fainter scrollbar track; hover still lifts a card and highlights its
+> bowed route leg on the map.
+
 > **Latest update, 2026-12-22 01:54 CET (0.8.34-dev: minimized "map only" mode, Ctrl+wheel resize):**
 > Player asked for (1) a more visually appealing left section — PROPOSAL ONLY, awaiting green light,
 > not implemented — and (2) a minimized mode showing only the map + a Maximize button, resizable
