@@ -98,10 +98,56 @@ assert(type(ownAgain) == "number" and math.abs(ownAgain - alliance) < 15, "SPF i
 local planLegs
 facade.PlanRoute("QuestRoute", { map = 1429, x = 0.6142, y = 0.3047 }, { map = 1439, x = 0.5437, y = 0.3640 },
     function(route) planLegs = route end)
-assert(planLegs and #planLegs.legs == 1 and math.abs(planLegs.legs[1].seconds - alliance) < 15,
-    "preview leg priced by the own engine")
+assert(planLegs and type(planLegs.legs) == "table" and #planLegs.legs >= 2, "preview path is multi-leg")
+local total, sawBoat, sawWalk = 0, false, false
+for _, leg in ipairs(planLegs.legs) do
+    total = total + leg.seconds
+    assert(type(leg.text) == "string" and leg.text ~= "", "leg has text")
+    assert(leg.from and leg.from.z and leg.from.x >= 0 and leg.from.x <= 100, "leg from is a zone percent point")
+    assert(leg.to and leg.to.z and leg.to.x >= 0 and leg.to.x <= 100, "leg to is a zone percent point")
+    if leg.mode == "boat" then sawBoat = true end
+    if leg.mode == "walk" then sawWalk = true end
+end
+assert(math.abs(total - alliance) < 15, "preview legs sum to the estimate: " .. tostring(total))
+assert(sawBoat and sawWalk, "boat path has walking and ship legs")
 ShortestPathForever = nil
+
+-- Multi-leg path: tram, flight, teleport, hearthstone steps.
+local T_ = ns.Travel
+local function modesOf(steps)
+    local list = {}
+    for _, st in ipairs(steps or {}) do list[#list + 1] = st.mode end
+    return table.concat(list, ",")
+end
+local iron = ns.TaxiNodes[6]
+local flightSec, flightSteps = T_.PlanWorld(iron.map, iron.x, iron.y, sw.map, sw.x, sw.y, { faction = "Alliance" })
+assert(type(flightSec) == "number" and modesOf(flightSteps):find("flight", 1, true), "Ironforge->Stormwind flight leg")
+local tramSec, tramSteps = T_.PlanWorld(iron.map, iron.x, iron.y, sw.map, sw.x, sw.y,
+    { faction = "Alliance", knownTaxis = {} })
+assert(type(tramSec) == "number" and modesOf(tramSteps):find("tram", 1, true),
+    "Deeprun Tram leg when no flights are known: " .. modesOf(tramSteps))
+local lake = ns.TaxiNodes[5]
+local flySec, flySteps = T_.PlanWorld(sw.map, sw.x, sw.y, lake.map, lake.x, lake.y, { faction = "Alliance" })
+local flyTitle
+for _, st in ipairs(flySteps or {}) do if st.mode == "flight" then flyTitle = st.title end end
+assert(flySec and flyTitle and flyTitle:find("Fly to Lakeshire", 1, true), "flight leg titled: " .. tostring(flyTitle))
+-- Teleport: Stormwind teleport spell known from Darkshire.
+local dark = ns.TaxiNodes[12]
+local withoutTele = T_.PlanWorld(dark.map, dark.x, dark.y, sw.map, sw.x, sw.y, { faction = "Alliance" })
+local withTeleSec, teleSteps =
+    T_.PlanWorld(dark.map, dark.x, dark.y, sw.map, sw.x, sw.y, { faction = "Alliance", knownSpells = { [3561] = true } })
+local teleTitle
+for _, st in ipairs(teleSteps or {}) do if st.mode == "teleport" then teleTitle = st.title end end
+assert(withoutTele and withTeleSec and withTeleSec < withoutTele, "matching teleport shortens the trip")
+assert(teleTitle == "Teleport: Stormwind", "teleport leg titled: " .. tostring(teleTitle))
+-- Hearthstone bind leg.
+local far2 = { map = 1, x = 9664.14, y = 2526.36 }
+local bindSec, bindSteps = T_.PlanWorld(far2.map, far2.x, far2.y, sw.map, sw.x, sw.y,
+    { faction = "Alliance", bind = { map = sw.map, x = sw.x, y = sw.y } })
+local bindTitle
+for _, st in ipairs(bindSteps or {}) do if st.mode == "teleport" then bindTitle = st.title end end
+assert(bindSec and bindTitle == "Use your Hearthstone", "hearthstone leg titled: " .. tostring(bindTitle))
 -- Nav.TravelReady reports the engine when C_Map has the projection call.
 assert(ns.Nav.TravelReady() == true, "TravelReady true with C_Map + Travel data")
-print(string.format("ok   travel engine: Alliance SW->Aub %.0fs, Horde %.0fs, IF->SW tram %.0fs, bind %.0fs, ui %.0fs",
-    alliance, horde, tram, bind, ui))
+print(string.format("ok   travel engine: Alliance SW->Aub %.0fs, Horde %.0fs, IF->SW flight %.0fs, bind %.0fs, ui %.0fs",
+    alliance, horde, flightSec, bind, ui))

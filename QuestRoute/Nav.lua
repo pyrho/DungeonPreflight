@@ -156,6 +156,42 @@ local function planRoute(owner, from, to, cb)
         return true
     end
     local sameZone = fromTbl.map == toMap
+    -- Own travel engine: priced multi-leg path (walk / flight / ship / zeppelin /
+    -- tram / lift / portal / teleport) with map endpoints when C_Map projects them.
+    local Travel = ns.Travel
+    if Travel and type(Travel.WorldPoint) == "function" and type(Travel.PlanWorld) == "function" then
+        local mapA, ax, ay = Travel.WorldPoint(fromTbl.map, fromTbl.x, fromTbl.y)
+        local mapB, bx, by = Travel.WorldPoint(toMap, tx, ty)
+        if mapA and mapB then
+            local ctx = type(Travel.Context) == "function" and Travel.Context() or nil
+            local okp, secs, steps = pcall(Travel.PlanWorld, mapA, ax, ay, mapB, bx, by, ctx)
+            if okp and type(secs) == "number" and type(steps) == "table" and #steps > 0 then
+                local legs = {}
+                for _, step in ipairs(steps) do
+                    local mode = step.mode or "walk"
+                    local leg = {
+                        mode = mode,
+                        seconds = step.seconds,
+                        text = step.title or ((mode == "walk" and "Walk to " or "Travel to ") .. zoneLabel(to)),
+                    }
+                    if type(Travel.ZonePoint) == "function" then
+                        if step.from then
+                            local m, u, v = Travel.ZonePoint(step.from.map, step.from.x, step.from.y)
+                            if m then leg.from = { z = m, x = u, y = v } end
+                        end
+                        if step.to then
+                            local m, u, v = Travel.ZonePoint(step.to.map, step.to.x, step.to.y)
+                            if m then leg.to = { z = m, x = u, y = v } end
+                        end
+                    end
+                    legs[#legs + 1] = leg
+                end
+                cb({ legs = legs })
+                return true
+            end
+        end
+    end
+    -- Last resort when C_Map cannot project: one synthetic leg.
     local secs = Nav.TravelSeconds({ z = fromTbl.map, x = fromTbl.x, y = fromTbl.y },
         { z = toMap, x = tx, y = ty })
     if not secs then

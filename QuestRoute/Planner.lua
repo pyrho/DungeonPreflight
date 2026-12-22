@@ -49,11 +49,23 @@ function ns.BindInfo()
         if ok and type(v) == "string" and v ~= "" then name = v end
     end
     local left
-    if GetItemCooldown then
-        local start, dur, enable = GetItemCooldown(6948)
-        if start and dur and not (enable == 0 and start == 0) then
-            left = math.max(0, (start + dur) - (GetTime and GetTime() or 0))
-        end
+    -- Hearthstone cooldown: GetItemCooldown is absent on Forever 16001, so
+    -- prefer C_Item.GetItemCooldown and keep the classic call as fallback.
+    local start, dur
+    if type(C_Item) == "table" and type(C_Item.GetItemCooldown) == "function" then
+        local ok, s, d = pcall(C_Item.GetItemCooldown, 6948)
+        if ok then start, dur = s, d end
+    elseif type(GetItemCooldown) == "function" then
+        local ok, s, d, enable = pcall(GetItemCooldown, 6948)
+        if ok and not (enable == 0 and s == 0) then start, dur = s, d end
+    end
+    local readable = function(v)
+        return type(v) == "number" and v == v and not (type(issecretvalue) == "function" and issecretvalue(v))
+    end
+    if readable(start) and readable(dur) and start > 0 and dur > 1.5 then
+        local deadline = start + dur
+        local now = GetTime and GetTime() or 0
+        if deadline > now then left = deadline - now else left = 0 end
     end
     return name, left
 end
@@ -467,10 +479,22 @@ function ns.Probe()
         ns.Print("You: position not readable right now (instance, flight or loading).")
     end
     ns.Print("Side %s, level %d, %d dungeons loaded.", ns.SIDE, ns.PlayerLevel(), #ns.PLAN_DATA)
-    ns.Print("GetBindLocation: %s   GetItemCooldown: %s",
-        tostring(GetBindLocation ~= nil), tostring(GetItemCooldown ~= nil))
+    ns.Print("GetBindLocation: %s   GetItemCooldown: %s   C_Item.GetItemCooldown: %s",
+        tostring(GetBindLocation ~= nil), tostring(GetItemCooldown ~= nil),
+        tostring(type(C_Item) == "table" and type(C_Item.GetItemCooldown) == "function"))
     local bn, bl = ns.BindInfo()
     ns.Print("Bind: %s   Hearth cooldown: %s", tostring(bn), bl and fmtTime(bl) or "none/unknown")
+    if ns.Travel and type(ns.Travel.Context) == "function" then
+        local okCtx, ctx = pcall(ns.Travel.Context)
+        if okCtx and type(ctx) == "table" then
+            local nTaxi, nSpell = 0, 0
+            for _ in pairs(ctx.knownTaxis or {}) do nTaxi = nTaxi + 1 end
+            for _ in pairs(ctx.knownSpells or {}) do nSpell = nSpell + 1 end
+            ns.Print("Travel context: side=%s class=%s taxis=%d teleports=%d bind=%s stoneReady=%s",
+                tostring(ctx.faction), tostring(ctx.class), nTaxi, nSpell, tostring(ctx.bind ~= nil),
+                tostring(ctx.hearthstoneReady))
+        end
+    end
     local d = ns.FindDungeon("bfd")
     if d then
         local c = cost(p, d.ent)

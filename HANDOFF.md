@@ -1,5 +1,40 @@
 # Quest Route — handoff
 
+> **Latest update, 2026-12-23 00:55 CET (0.8.50-dev: travel engine feature-complete — client context wired + multi-leg paths):**
+> Player asked for the own cost matrix to be feature complete (no SPF, PathLab optional).
+> - `Travel/Engine.lua` context (`Travel.Context()`): faction, class, race; known teleports from
+>   `C_SpellBook.IsSpellKnown` / `C_Item.GetItemCount` + `requiresEquip` via `C_Item.IsEquippedItem`,
+>   skipped while on cooldown (`C_Item.GetItemCooldown` / `C_Spell.GetSpellCooldown`, 1.5 s GCD
+>   filter, `GetItemCooldown` fallback); hearthstone bind resolved by `GetBindLocation()` name ->
+>   `ns.Inns` -> `Travel.WorldPoint` world yards, stone ready by item count + cooldown. Cached;
+>   invalidated by SPELLS_CHANGED, BAG_UPDATE_DELAYED, PLAYER_EQUIPMENT_CHANGED,
+>   PLAYER_ENTERING_WORLD, PLAYER_LEVEL_UP, SPELL_UPDATE_COOLDOWN, BAG_UPDATE_COOLDOWN and the taxi
+>   scan; `Travel.InvalidateContext()` seam.
+> - Known flight nodes: flight master window scan (TAXIMAP_OPENED / TAXI_NODE_STATUS_CHANGED while
+>   open / TAXIMAP_CLOSED): slots 1..NumTaxiNodes with TaxiNodeGetType CURRENT or REACHABLE ->
+>   `QuestRouteDB.flightNodes[nodeID]`. Learning starts empty (same rule as SPF): open a flight
+>   master once after install to teach the character's nodes; class flight masters stay auto-known.
+> - Multi-leg paths: `Travel.PlanWorld/Plan` return the winning legs (walk / flight / boat /
+>   zeppelin / tram / lift / portal-teleport / teleport / hearthstone) with titles and world
+>   endpoints; `Travel.ZonePoint` projects endpoints back to zone 0-100 percent (C_Map
+>   GetMapPosFromWorldPos, vendored zone-rect fallback). `Nav.planRoute` emits those legs via the
+>   v2 facade (cards + map lines/icons); a nil projection falls back to the single synthetic leg.
+> - Deeprun Tram now priced: synthetic map 369 places for portal endpoints (ns.Portals) and tram
+>   docks (ns.Docks); Ironforge->Stormwind 261 s by tram when no flight is known.
+> - `Planner.ns.BindInfo` cooldown uses `C_Item.GetItemCooldown` first (`GetItemCooldown` is absent
+>   on 16001 per probe); `/qr probe` prints C_Item cooldown presence + a
+>   `Travel context: side=.. class=.. taxis=N teleports=N bind=bool stoneReady=bool` line.
+> - Tests: new `travel_context.lua` (identity, bind coords, hearthstone/teleport cooldowns, taxi
+>   scan gating + engine effect); `travel_engine.lua` multi-leg checks (boat path sum,
+>   flight/tram/teleport/hearthstone titles, percent endpoints). 17 suites + foreverrules OK.
+> - Zip `QuestRoute-0.8.50-dev.zip` 241,085 bytes, SHA-256
+>   `b155ab536a6c267e98d689cef7415b4fdbf09e89e98ec5c2d42b4563d8fca469`.
+> **Probe owed**: install, `/reload`, open a flight master once (so taxis is non-zero), `/qr probe`:
+> expect engine=true PathLab=3, `Travel context: ... taxis=N` > 0 after the flight master,
+> teleports=N for a mage, bind=true with a bind, stoneReady reflects the stone cooldown. Plan
+> pickups should show multi-leg travel lines (Walk to ... / Fly to ... / Take the ship to ...
+> / Teleport: ...) and map endpoints; Go pickups runs PathLab (or native pins without PathLab).
+
 > **Latest update, 2026-12-23 00:45 CET (0.8.49-dev: SPF dependency dropped, own travel engine, PathLab optional):**
 > Frozen note: this branch rebased onto master 0.8.48-dev (7ec7fdd). The migration moves QuestRoute off
 > Shortest Path Forever and off the hard PathLab dependency.
