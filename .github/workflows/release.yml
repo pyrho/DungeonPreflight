@@ -37,8 +37,8 @@ jobs:
           python3 - "$ver" <<'EOF'
           import os, sys, zipfile
           ver = sys.argv[1]
-          name = "DungeonPreflight-%s.zip" % ver
-          with zipfile.ZipFile(name, "w", zipfile.ZIP_DEFLATED) as z:
+          out_name = "DungeonPreflight-%s.zip" % ver
+          with zipfile.ZipFile(out_name, "w", zipfile.ZIP_DEFLATED) as z:
               with open("DungeonPreflight/DungeonPreflight.toc", encoding="utf-8") as toc:
                   files = [line.strip() for line in toc if line.strip() and not line.startswith("#")]
               files = ["DungeonPreflight.toc"] + files
@@ -50,13 +50,13 @@ jobs:
                       z.writestr(info, source.read())
               for dirpath, dirs, names in os.walk(os.path.join("DungeonPreflight", "Media")):
                   dirs.sort()
-                  for name in sorted(names):
-                      p = os.path.join(dirpath, name)
+                  for entry in sorted(names):
+                      p = os.path.join(dirpath, entry)
                       info = zipfile.ZipInfo(p.replace(os.sep, "/"), (2026, 1, 1, 0, 0, 0))
                       info.compress_type = zipfile.ZIP_DEFLATED
                       with open(p, "rb") as source:
                           z.writestr(info, source.read())
-          print("wrote", name, os.path.getsize(name), "bytes")
+          print("wrote", out_name, os.path.getsize(out_name), "bytes")
           EOF
           echo "version=$ver" >> "$GITHUB_OUTPUT"
           echo "zip=DungeonPreflight-$ver.zip" >> "$GITHUB_OUTPUT"

@@ -42,8 +42,8 @@ with zipfile.ZipFile("DungeonPreflight-%s.zip" % ver, "w", zipfile.ZIP_DEFLATED)
             z.writestr(info, source.read())
     for dirpath, dirs, names in os.walk(os.path.join("DungeonPreflight", "Media")):
         dirs.sort()
-        for name in sorted(names):
-            p = os.path.join(dirpath, name)
+        for entry in sorted(names):
+            p = os.path.join(dirpath, entry)
             info = zipfile.ZipInfo(p.replace(os.sep, "/"), (2026, 1, 1, 0, 0, 0))
             info.compress_type = zipfile.ZIP_DEFLATED
             with open(p, "rb") as source:

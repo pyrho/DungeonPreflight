@@ -18,6 +18,9 @@
 > - Tests: unchanged (workflow only); 18 suites + foreverrules OK; zip rebuilt 25 files.
 > - Zip `DungeonPreflight-0.8.73-dev.zip` 277,838 bytes, SHA-256
 >   `83c504ed16fb0bfa0d0565d1a6ae8b63555724136e2d9e124fdf89a2602a86e7`.
+> - Fix after the first tag run (Actions: billing fixed, `v0.8.73-dev` run 51456944188): `Build addon zip`
+>   failed because the Media loop variable `name` shadowed the zip filename (`getsize('LogoMinimap.tga')`).
+>   Loop variable renamed to `entry` (workflow + release.sh); tag `v0.8.73-dev` moved to the fixed commit.
 
 > **Latest update, 2026-12-23 23:50 CET (0.8.72-dev: addon logo in the panel header + minimap icon; CurseForge project ID in the toc):**
 > Player: reuse the CurseForge avatar artwork inside the addon too, including the minimap icon; and add
