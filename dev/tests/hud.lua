@@ -330,9 +330,16 @@ assert(panelBtn.icon and panelBtn.icon._texturePath:find("micromenu\\menu%-quest
     "Panel button uses EUI's quests icon")
 assert(mapBtn._bdColor and math.abs(mapBtn._bdColor[1] - 0.05) < 0.001 and mapBtn._bdColor[4] == 0.65,
     "idle icon button plate matches EUI Quickdraw")
+-- Top edge pinned: expand/shrink changes only the height (grows downwards).
+QuestRouteDB.hudPos = { "TOP", "TOP", 12, -150 }
+ns.Hud.Refresh()
+local anchorBefore = { hud._point[1], hud._point[3], hud._point[4], hud._point[5] }
 local hCollapsed = hud._h
 mapBtn.scripts.OnClick(mapBtn)
 assert(hud._h > hCollapsed + 150, "Map button expands the HUD with the map")
+assert(hud._point[1] == "TOP" and hud._point[3] == "TOP" and hud._point[4] == anchorBefore[3]
+    and hud._point[5] == anchorBefore[4],
+    "expanded map keeps the TOP anchor so the HUD grows downwards")
 local area
 for _, c in ipairs(hud.children) do
     if c.kind == "Frame" and c._w == 274 and c._h == 170 then area = c end
@@ -359,6 +366,8 @@ assert(mapBtn._bdBorder and math.abs(mapBtn._bdBorder[1] - 0.22) < 0.001 and map
     "expanded map button is accent-lit")
 mapBtn.scripts.OnClick(mapBtn)
 assert(hud._h == hCollapsed, "Map button collapses the HUD back")
+assert(hud._point[1] == "TOP" and hud._point[5] == anchorBefore[4],
+    "collapsed map keeps the TOP anchor (shrinks upwards from the bottom)")
 assert(not area.shown, "inline map hidden when collapsed")
 panelBtn.scripts.OnClick(panelBtn)
 assert(panelOpens == 1, "Panel button opens the main QuestRoute panel")
@@ -369,15 +378,20 @@ local elem = registered.QuestRouteHud
 assert(elem.getFrame() == hud, "getFrame returns the HUD frame")
 local w, h = elem.getSize()
 assert(type(w) == "number" and w == 290 and type(h) == "number" and h > 40, "getSize reports the HUD size")
+local hNow = hud._h
+-- EUI hands CENTER/CENTER; the HUD stores a TOP anchor (top edge = center + h/2)
+-- so toggling the map grows downwards instead of pushing the top edge up.
 elem.savePos("QuestRouteHud", "CENTER", "CENTER", 120, -40)
-assert(QuestRouteDB.hudPos[1] == "CENTER" and QuestRouteDB.hudPos[2] == "CENTER"
-    and QuestRouteDB.hudPos[3] == 120 and QuestRouteDB.hudPos[4] == -40, "savePos stored in QuestRouteDB")
-assert(hud._point and hud._point[1] == "CENTER" and hud._point[2] == UIParent
-    and hud._point[3] == "CENTER" and hud._point[4] == 120 and hud._point[5] == -40,
-    "savePos applied to the HUD frame")
+local topY = -40 + hNow / 2
+assert(QuestRouteDB.hudPos[1] == "TOP" and QuestRouteDB.hudPos[2] == "TOP"
+    and QuestRouteDB.hudPos[3] == 120 and QuestRouteDB.hudPos[4] == topY,
+    "savePos converts the center to a TOP anchor in QuestRouteDB")
+assert(hud._point and hud._point[1] == "TOP" and hud._point[2] == UIParent
+    and hud._point[3] == "TOP" and hud._point[4] == 120 and hud._point[5] == topY,
+    "savePos applied the TOP anchor to the HUD frame")
 local pos = elem.loadPos("QuestRouteHud")
-assert(pos.point == "CENTER" and pos.relPoint == "CENTER" and pos.x == 120 and pos.y == -40,
-    "loadPos round-trips")
+assert(pos.point == "TOP" and pos.relPoint == "TOP" and pos.x == 120 and pos.y == topY,
+    "loadPos round-trips the TOP anchor")
 elem.clearPos("QuestRouteHud")
 assert(QuestRouteDB.hudPos == nil, "clearPos removes the saved anchor")
 assert(hud._point[1] == "TOP" and hud._point[2] == UIParent and hud._point[3] == "TOP",
@@ -413,13 +427,22 @@ assert(hud.moving, "drag starts in Edit Mode")
 hud._cx, hud._cy = 620, 440
 hud.scripts.OnDragStop(hud)
 assert(not hud.moving, "drag stops")
-assert(QuestRouteDB.hudPos and QuestRouteDB.hudPos[1] == "CENTER" and QuestRouteDB.hudPos[2] == "CENTER",
-    "Edit Mode drag saved a centered anchor")
-assert(QuestRouteDB.hudPos[3] == 120 and QuestRouteDB.hudPos[4] == 40,
-    "Edit Mode drag saved the screen offset")
+assert(QuestRouteDB.hudPos and QuestRouteDB.hudPos[1] == "TOP" and QuestRouteDB.hudPos[2] == "TOP",
+    "Edit Mode drag saved a TOP anchor")
+assert(QuestRouteDB.hudPos[3] == 120 and QuestRouteDB.hudPos[4] == 40 + hud._h / 2,
+    "Edit Mode drag saved the top-edge offset (center + height/2)")
 editCallbacks["EditMode.Exit"]()
 assert(not hud.shown, "Edit Mode exit hides the empty HUD")
 print("ok   Edit Mode fallback drag placement")
+
+-- 8b. Legacy saved CENTER/CENTER anchor migrates to a TOP anchor (persisted).
+QuestRouteDB.hudPos = { "CENTER", "CENTER", 30, 60 }
+elem.applyPos()  -- EUI calls applyPosition at login
+assert(QuestRouteDB.hudPos[1] == "TOP" and QuestRouteDB.hudPos[2] == "TOP",
+    "legacy CENTER anchor migrated to TOP in the DB")
+assert(QuestRouteDB.hudPos[3] == 30 and QuestRouteDB.hudPos[4] == 60 + hud._h / 2,
+    "migrated anchor keeps the top edge where the center was")
+print("ok   legacy CENTER anchor migrates to TOP (grows downwards)")
 
 -- 9. Nav events refresh the HUD (Subscribe callback wired).
 goal = { owner = "QuestRoute", state = "route", seconds = 30 }

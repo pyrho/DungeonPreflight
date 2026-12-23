@@ -182,9 +182,45 @@ local function savedAnchor()
     return nil
 end
 
+local function frameSize()
+    if not frame then return 0, 0 end
+    if type(frame.GetSize) == "function" then
+        local ok, w, h = pcall(frame.GetSize, frame)
+        if ok and type(h) == "number" then return w or 0, h end
+    end
+    return 0, 0
+end
+
+-- The HUD is anchored by its TOP edge so height changes (the map toggle)
+-- always grow downwards. EUI Unlock Mode hands savePos CENTER/CENTER
+-- coordinates; Edit Mode drag reads the live centre: both convert here from
+-- the frame's current height.
+local function topAnchorFromCenter(x, y)
+    local _, h = frameSize()
+    return { "TOP", "TOP", x, y + h / 2 }
+end
+
+local function frameTopFromLive()
+    if not frame or type(frame.GetCenter) ~= "function" then return nil end
+    local ok, cx, cy = pcall(frame.GetCenter, frame)
+    if not ok or type(cx) ~= "number" or type(cy) ~= "number" then return nil end
+    local okU, ux, uy = pcall(UIParent.GetCenter, UIParent)
+    if not okU or type(ux) ~= "number" or type(uy) ~= "number" then return nil end
+    local _, h = frameSize()
+    return { "TOP", "TOP", cx - ux, (cy - uy) + h / 2 }
+end
+
 local function place()
     if not frame then return end
-    local anchor = savedAnchor() or DEFAULT_ANCHOR
+    local stored = savedAnchor()
+    local anchor = stored or DEFAULT_ANCHOR
+    -- One-time migration of an older saved CENTER/CENTER spot: convert to a
+    -- TOP anchor (and persist it) so the HUD grows downwards from there.
+    if stored and stored[1] == "CENTER" and stored[2] == "CENTER" then
+        anchor = topAnchorFromCenter(stored[3], stored[4])
+        local db = QuestRouteDB
+        if type(db) == "table" then db.hudPos = anchor end
+    end
     pcall(frame.ClearAllPoints, frame)
     pcall(frame.SetPoint, frame, anchor[1], UIParent, anchor[2], anchor[3], anchor[4])
 end
@@ -771,7 +807,8 @@ local function ensureFrame()
                 and type(px) == "number" and type(py) == "number" then
                 local db = QuestRouteDB
                 if type(db) == "table" then
-                    db.hudPos = { "CENTER", "CENTER", cx - px, cy - py }
+                    local _, h = frameSize()
+                    db.hudPos = { "TOP", "TOP", cx - px, (cy - py) + h / 2 }
                 end
             end
             place()
@@ -1014,7 +1051,14 @@ registerEUI = function()
                 if type(point) ~= "string" or type(x) ~= "number" or type(y) ~= "number" then return end
                 local db = QuestRouteDB
                 if type(db) ~= "table" then return end
-                db.hudPos = { point, type(relPoint) == "string" and relPoint or point, x, y }
+                -- EUI passes CENTER/CENTER; store a TOP anchor so the HUD
+                -- grows downwards when the map expands.
+                if point == "CENTER" and (relPoint == nil or relPoint == "CENTER") then
+                    db.hudPos = frameTopFromLive() or topAnchorFromCenter(x, y)
+                else
+                    db.hudPos = frameTopFromLive()
+                        or { point, type(relPoint) == "string" and relPoint or point, x, y }
+                end
                 if not unlockActive() then place() end
             end,
             loadPos = function()

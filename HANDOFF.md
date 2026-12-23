@@ -1,5 +1,28 @@
 # Quest Route — handoff
 
+> **Latest update, 2026-12-23 01:48 CET (0.8.58-dev: HUD anchored by its top edge, map toggle grows downwards):**
+> Player: make the HUD grow downwards when toggling the map. It was anchored CENTER/CENTER (EUI Unlock saves
+> center coords; Edit Mode drag stored center too), so expanding pushed the top edge up and the bottom down.
+> - `QuestRoute/Hud.lua`: position is now always a TOP anchor (`{"TOP","TOP",x,y}`) relative to UIParent:
+>   - EUI `savePos(point, relPoint, x, y)`: when handed CENTER/CENTER (EUI's SaveBarPosition conversion), stores
+>     the TOP anchor derived from the live frame (`frameTopFromLive`: center offset + height/2) or from the
+>     passed center + current height (`topAnchorFromCenter`) when live geometry is unavailable.
+>   - Edit Mode drag (OnDragStop) stores `TOP/TOP` with `(cy - py) + h/2` instead of CENTER/CENTER.
+>   - `place()` migrates an older saved CENTER/CENTER spot once to a TOP anchor (persisted back to
+>     `QuestRouteDB.hudPos`), so existing installs keep their top edge and grow downwards from there.
+>   - Height changes in `layout()` only call `SetSize`; the TOP/TOP point is unchanged, so expanding the map adds
+>     height below the header and collapsing removes it from the bottom (top edge pinned).
+> - Tests: `dev/tests/hud.lua`: top-edge case while expanding + collapsing (`_point` TOP anchor unchanged),
+>   EUI savePos/loadPos TOP-anchor round-trip, Edit Mode drag TOP-anchor offset, legacy CENTER/CENTER migration
+>   through `applyPos`. 18 suites + foreverrules OK.
+> - Zip `QuestRoute-0.8.58-dev.zip` 255,909 bytes, SHA-256
+>   `0a0a9070386697498bcff0d4fbc32ef6686d088fa4369265d8b017882648b5a2`. Branch `feat/hud-growth`,
+>   fast-forward merged to master.
+> **Probe owed**: install, `/reload`. With the HUD visible, click the map icon: the header row stays put and the
+> map appears below it (top edge does not move up); click again -> the HUD shrinks back to the header, top edge
+> unchanged. Re-place once in EUI Unlock Mode or Edit Mode: after saving and toggling the map, the top edge stays
+> where you dropped it. (A spot saved by 0.8.57 migrates on first placement, keeping its top edge.)
+
 > **Latest update, 2026-12-23 01:30 CET (0.8.57-dev: HUD map icon expands the HUD with a zoomed route map; panel icon opens the panel):**
 > Player: replace the "MAP" text button with a map icon fitting EUI's feel; the map button must expand the HUD
 > to show the world map zoomed so player position and next goal are in view (not open the main panel); add a
