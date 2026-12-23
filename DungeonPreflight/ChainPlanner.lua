@@ -443,6 +443,7 @@ local function normalizeQuest(key, raw, arrayMode)
         hand = raw.hand,
         objective = raw.objective,
         objectiveGoals = raw.objectiveGoals,
+        objectivePoints = raw.objectivePoints,
         missing = raw.missing == true,
     }
 end
@@ -1159,6 +1160,32 @@ local function planObjective(result, quest, depth, phase, stateFor)
             locationReason("objective coordinates are invalid or untrusted; no stop planned", location))
         addInProgress(result, quest, "objective", "objective_invalid", false)
         return
+    end
+    -- Multi-target objective from the QuestieDB supplement (e.g. several drop
+    -- sources for one item): route each known outside point when the journal
+    -- itself has no usable stop.
+    if type(quest.objectivePoints) == "table" and #quest.objectivePoints > 0 then
+        local pending, insideCount = 0, 0
+        for index, point in ipairs(quest.objectivePoints) do
+            local loc = locationInfo(point)
+            if insideStep(loc) then
+                insideCount = insideCount + 1
+            elseif loc.kind == "outside" and not loc.invalid then
+                local action = addAction(result, quest, "objective", loc, depth, "before")
+                local description = (type(point) == "table" and point.entityName or nil)
+                    or loc.npc or ("target " .. tostring(index))
+                action.label = action.label .. " — " .. description
+                pending = pending + 1
+            end
+        end
+        if pending > 0 then
+            addInProgress(result, quest, "objective", "objective_points", true)
+            return
+        elseif insideCount > 0 then
+            addInside(result, quest, "objective", { kind = "inside" }, depth)
+            addInProgress(result, quest, "objective", "objective_inside", false)
+            return
+        end
     end
     if raw == nil then
         addBlocked(result, quest, nil, "objective_missing",

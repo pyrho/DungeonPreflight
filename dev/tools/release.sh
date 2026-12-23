@@ -11,6 +11,7 @@ lua5.1 dev/tests/travel_contract.lua | tail -1
 lua5.1 dev/tests/live_route.lua | tail -1
 lua5.1 dev/tests/sunken_source.lua | tail -1
 lua5.1 dev/tests/journal_data.lua | tail -1
+lua5.1 dev/tests/questie_supplement.lua | tail -1
 lua5.1 dev/tests/chain_planner.lua | tail -1
 lua5.1 dev/tests/character_state.lua | tail -1
 lua5.1 dev/tests/journal_flow.lua | tail -1

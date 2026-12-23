@@ -41,6 +41,7 @@ local function quest(id, name, opts)
         take = opts.take,
         hand = opts.hand,
         objective = opts.objective,
+        objectivePoints = opts.objectivePoints,
         missing = opts.missing,
     }
 end
@@ -1243,6 +1244,44 @@ do
         "a cycle through an OR group is detected")
     ok(#out.stops == 0 and out.complete == false,
         "a cyclic OR group produces no invented stops")
+end
+
+-- 25. Supplementary multi-target objectives route every known outside point ---
+do
+    local q = quest(9301, "Multi Target", {
+        objective = { kind = "unknown", reason = "multiple QuestieDB objective targets", multi = true },
+        objectivePoints = {
+            loc("outside", 1436, 44.6, 20.0, "Kobold Digger"),
+            loc("outside", 1436, 28.9, 48.7, "Riverpaw Miner"),
+        },
+        hand = { kind = "unknown", reason = "no structured turn-in location" },
+    })
+    local out = run(snap({ q }, { 9301 }), "before", state({ quests = { [9301] = "active" } }))
+    local count = 0
+    for _, a in ipairs(out.actions) do
+        if a.id == 9301 and a.kind == "objective" then count = count + 1 end
+    end
+    ok(count == 2, "every known outside objective point becomes an objective action")
+    ok(#out.stops == 2, "each distinct objective point is its own stop")
+    ok(inProgress(out, 9301) and inProgress(out, 9301).routable == true,
+        "the multi-point objective stays in progress and routeable")
+    ok(blocked(out, 9301) == nil, "a routeable multi-point objective is not blocked")
+
+    local inside = quest(9302, "Inside Multi", {
+        objective = { kind = "inside", space = "instance" },
+        objectivePoints = { loc("outside", 1436, 44.6, 20.0, "Outside Target") },
+    })
+    local out2 = run(snap({ inside }, { 9302 }), "before", state({ quests = { [9302] = "active" } }))
+    ok(#out2.actions == 0 and #out2.inside == 1,
+        "an explicit journal inside objective is not replaced by outside points")
+
+    local bad = quest(9303, "Bad Points", {
+        objective = { kind = "unknown", reason = "no structured objective location" },
+        objectivePoints = { { kind = "unknown", reason = "no data" } },
+    })
+    local out3 = run(snap({ bad }, { 9303 }), "before", state({ quests = { [9303] = "active" } }))
+    ok(#out3.actions == 0 and blocked(out3, 9303) and blocked(out3, 9303).code == "objective_unknown",
+        "points without coordinates fall back to an unknown-objective blocker")
 end
 
 print(string.format("\n%d checks, %d failures", checks, fails))

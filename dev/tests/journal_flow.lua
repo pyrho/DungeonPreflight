@@ -230,3 +230,68 @@ assert(DungeonPreflightDB.dungeon == 'Sunken Temple' and DungeonPreflightDB.hudP
     'existing new keys win; missing keys are filled from the legacy table')
 assert(QuestRouteDB == nil, 'legacy global is dropped after merging')
 print('ok   legacy QuestRouteDB migrates once; /qr stays a slash alias')
+
+-- QuestieDB supplement: an active quest whose journal objective has only free
+-- text is routed from QuestieDB's item-drop / NPC spawn data.
+_G.ForeverDungeonJournal_NS.DB['Deadmines'].quests[2] = {
+    id = 3002, name = 'Mine Objective', faction = 'Both', requires = 1,
+    pickup = 'Mine Giver', turnin = 'Mine Giver',
+    objective = 'Recover the mine token from the tunnel.', dungeonStep = false,
+}
+_G.ForeverDungeonJournal_NS.QUEST_START_MAPS[3002] = { mapID = 105, x = .25, y = .35,
+    label = 'Mine Giver', targetName = 'Mine Giver' }
+active = { { questID = 3002, isHeader = false, isComplete = false } }
+done = {}
+C_QuestLog.IsQuestFlaggedCompleted = function(id) return done[id] or false end
+local function fakeQDB()
+    return {
+        contractVersion = 6, flavor = { name = 'Forever' }, readMode = 'baked',
+        Quest = {
+            Exists = function(id) return id == 3002 end,
+            name = function() return 'Mine Objective' end,
+            startedBy = function() return { { 501 } } end,
+            finishedBy = function() return { { 501 } } end,
+            objectives = function() return { [3] = { { 601, nil, 0 } } } end,
+            objectivesText = function() return { 'Recover the mine token.' } end,
+            triggerEnd = function() return nil end,
+        },
+        Npc = {
+            name = function(id) return id == 777 and 'Tunnel Guard' or 'Mine Giver' end,
+            spawns = function(id) if id == 777 then return { [40] = { { 45.1, 69.3 } } } end end,
+        },
+        Object = { name = function() return 'Chest' end, spawns = function() return nil end },
+        Item = {
+            name = function() return 'Mine Token' end,
+            npcDrops = function() return { 777 } end,
+            objectDrops = function() return {} end,
+        },
+        Support = { Get = function()
+            return { private = { areaIdToUiMapId = 'return { [40] = 1436 }' }, instanceIdToAreaId = {} }
+        end },
+        Enum = {},
+    }
+end
+_G.GetLibQuestieDB = function(contract)
+    assert(contract == 6, 'supplement requests QuestieDB contract 6')
+    return fakeQDB()
+end
+assert(ns.SunkenTemple.SetDungeon('Deadmines'), 'Deadmines selected for supplement')
+SlashCmdList.DUNGEONPREFLIGHT('st'); pump()
+local supPlan = assert(ns.SunkenTemple.lastPlan, 'supplemented plan must price')
+local supStop
+for _, st in ipairs(supPlan.stops) do
+    for _, qid in ipairs(st.questIDs or {}) do
+        if qid == 3002 then supStop = st end
+    end
+end
+assert(supStop and supStop.z == 1436 and supStop.npc == 'Tunnel Guard',
+    'QuestieDB drop-source spawn must become the objective stop')
+_G.GetLibQuestieDB = nil
+SlashCmdList.DUNGEONPREFLIGHT('st'); pump()
+assert(ns.SunkenTemple.lastPlan, 'plan without QuestieDB still works')
+for _, st in ipairs(ns.SunkenTemple.lastPlan.stops) do
+    for _, qid in ipairs(st.questIDs or {}) do
+        assert(qid ~= 3002, 'without QuestieDB the free-text objective stays unrouted')
+    end
+end
+print('ok   QuestieDB supplement fills free-text objective locations when available')

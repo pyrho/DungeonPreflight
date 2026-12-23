@@ -1,5 +1,41 @@
 # Dungeon Preflight — handoff (was Quest Route until 0.8.61-dev)
 
+> **Latest update, 2026-12-24 00:53 CET (0.8.76-dev: QuestieDB supplement wired in — free-text objectives/pickups/hand-ins become stops):**
+> Player (second log, 23:42): same "No routeable quest steps right now" while 5 Deadmines quests were active
+> (142 The Defias Brotherhood, 167 Oh Brother..., 168 Collecting Memories, 2040 Underground Assault,
+> 92745 The State of the Mines; state reconstructed from the log: 65/132/135/141 + 92742/92744 completed).
+> Cause: DJ only has free-text `objective` for those quests (`no structured objective location`), and the
+> reviewed-but-unwired `QuestieSupplement.lua` was never in the TOC or called.
+> - `DungeonPreflight.toc`: `QuestieSupplement.lua` added after `JournalData.lua`.
+> - `SunkenTemple.lua`: `Sunken.Read()` runs `ns.QuestieSupplement.Apply(snapshot)` in a pcall after
+>   `JournalData.Read` (fills take/hand/objective only where DJ is unknown/inside-free; absent QuestieDB
+>   leaves the snapshot unchanged). `/dp probe` prints a `QuestieDB supplement=... version=... take= hand= obj=
+>   unresolved= reason=` line.
+> - `QuestieSupplement.lua`: when no outside objective point exists, the QuestieDB reason is written onto the
+>   unknown objective so the plan note says why (e.g. 2040 "QuestieDB only has instance-area presence").
+> - `ChainPlanner.lua`: `normalizeQuest` carries `objectivePoints`; `planObjective` routes every usable outside
+>   point (label names the target) when the journal objective has no usable stop; inside points alone become
+>   an inside note. Covers multi-target objectives (92745 = Kobold Digger + Riverpaw Miner).
+> - `dev/tools/release.sh`: `questie_supplement.lua` added to the gate (110 checks).
+> - Verification: host smoke with real DJ 3.0.14 data + a facade built from the real QuestieDB 1.1.15 Forever
+>   baked metadata (`scratch/dp_smoke/supplement_smoke.lua`, `qdb_facade.lua`): the player's state now yields
+>   5 stops — Oh Brother... Foreman Thistlenettle Westfall 42.2,82.6; Collecting Memories Undead Excavator
+>   40.6,80.9; The Defias Brotherhood Defias Messenger 45.1,69.3; The State of the Mines Kobold Digger
+>   44.6,20.0 + Riverpaw Miner 28.9,48.7. Underground Assault stays unknown with the instance-area reason
+>   (it is inside the Deadmines). All 37 DJ dungeons with the facade: 0 failures, take +19, hand +32,
+>   objective +119, unresolved 205, conflicts 97.
+> - Tests: `chain_planner.lua` 209 checks (section 25 multi-point objectives); `journal_flow.lua` adds the
+>   supplement on/off scenario; `journal_data.lua` 119; `questie_supplement.lua` 110; 19 suites + foreverrules OK (rebased on 0.8.75-dev hearthstone work).
+> - Zip `DungeonPreflight-0.8.76-dev.zip` 294,295 bytes, SHA-256
+>   `7a64469d9885e60fcd56a0b23e783bae6f0489521194a4e117d05991ae78d656`.
+> **Probe owed**: install 0.8.76-dev over 0.8.75-dev, `/reload`, `/dp probe` should show
+> `QuestieDB supplement=true version=... obj=N` (if it says `false` paste the reason — QuestieDB addon not
+> loaded or contract refused). Select The Deadmines, `Plan pickups`: stops for Oh Brother... (Foreman
+> Thistlenettle, Westfall 42,82), Collecting Memories (tunnel undead ~41,81), The Defias Brotherhood
+> (Defias Messenger, Westfall 45,69), The State of the Mines (Kobold Digger 45,20 and Riverpaw Miner 29,49);
+> Underground Assault still notes "objective location unknown (QuestieDB only has instance-area presence)".
+> Full client restart not needed. If QuestieDB is not installed the plan keeps the old unknown objectives.
+
 > **Latest update, 2026-12-24 00:50 CET (0.8.75-dev: hearthstone hint prices the real post-run tour — the old "saved" number was inflated):**
 > Player: "The heartstone binding recommendations are looking mighty sus." Audit (offline, real DJ 3.0.15
 > data + real Travel engine, all flight nodes, Alliance lvl 45, `/run print(GetBindLocation())` = `Lakeshire`)

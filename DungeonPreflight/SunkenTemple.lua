@@ -216,7 +216,17 @@ function Sunken.Read()
     if type(name) ~= "string" or name == "" then
         return nil, "No dungeon selected - open Dungeon Journal and press Dungeon Preflight in its header"
     end
-    return ns.JournalData.Read(name)
+    local snapshot, err = ns.JournalData.Read(name)
+    if not snapshot then return nil, err end
+    -- Optional QuestieDB gap-filler: fills objective/pickup/hand-in locations the
+    -- journal only has as free text. Never fails the plan; without QuestieDB the
+    -- snapshot is unchanged.
+    local supplement = ns.QuestieSupplement
+    if type(supplement) == "table" and type(supplement.Apply) == "function" then
+        local ok, supplemented = pcall(supplement.Apply, snapshot)
+        if ok and type(supplemented) == "table" then snapshot = supplemented end
+    end
+    return snapshot
 end
 
 function Sunken.DungeonName()
@@ -869,6 +879,14 @@ function Sunken.Probe()
         for _, q in pairs(snapshot.quests) do count = count + 1; if q.missing then missing = missing + 1 end end
         ns.Print("QR PROBE DungeonJournal=%s candidates=%d expanded=%d missing=%d warnings=%d",
             tostring(snapshot.capabilities.version), #snapshot.candidates, count, missing, #(snapshot.warnings or {}))
+        local sup = snapshot.questieSupplement
+        if type(sup) == "table" then
+            ns.Print("QR PROBE QuestieDB supplement=%s version=%s take=%s hand=%s obj=%s unresolved=%s reason=%s",
+                tostring(sup.available == true), tostring(sup.version),
+                tostring(sup.appliedTake or 0), tostring(sup.appliedHand or 0),
+                tostring(sup.appliedObjective or 0), tostring(sup.unresolved or 0),
+                tostring(sup.reason))
+        end
     else ns.Print("QR PROBE DungeonJournal=%s", tostring(err)) end
     local p = ns.PlayerSpot()
     ns.Print("QR PROBE level=%s faction=%s pos=%s", tostring(UnitLevel("player")), tostring(UnitFactionGroup("player")),

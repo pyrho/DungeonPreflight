@@ -1030,6 +1030,17 @@ local function applyObjective(quest, components, warnings, questID)
             end
         end
         if #reasons > 0 then result.reason = table.concat(reasons, "; ") end
+        if result.reason then
+            -- Keep the stop non-routable but carry QuestieDB's explanation into
+            -- the journal's unknown objective so the plan note says why.
+            quest.objective = {
+                kind = "unknown",
+                reason = result.reason,
+                text = type(existing) == "table" and existing.text or nil,
+                supplemented = true,
+                sourceType = "QuestieDB",
+            }
+        end
         for _, component in ipairs(components) do
             warnUnresolved(warnings, questID, "objective", component)
         end
