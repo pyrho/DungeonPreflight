@@ -15,6 +15,11 @@
 >   this repo are currently blocked anyway ("job was not started because your account is locked due
 >   to a billing issue" on the v0.8.64-dev run) — fix GitHub billing before relying on any workflow run.
 > - README Development section documents the CurseForge upload step and both settings.
+> - Second tag run (`fa7d541`): build + GitHub release OK (release `v0.8.73-dev` now exists with the
+>   277,838-byte zip); `Upload to CurseForge` got HTTP 400 from `upload-file` (response body swallowed).
+>   CurseForge step now prints HTTP code + response body + metadata on failure; release step made
+>   idempotent. Third tag run (`e89b2da`) returned the body: `Invalid type. Expected Integer but got
+>   String. Path 'relations.projects[0].projectID'` — `projectID` is now the integer 1707971.
 > - Tests: unchanged (workflow only); 18 suites + foreverrules OK; zip rebuilt 25 files.
 > - Zip `DungeonPreflight-0.8.73-dev.zip` 277,838 bytes, SHA-256
 >   `83c504ed16fb0bfa0d0565d1a6ae8b63555724136e2d9e124fdf89a2602a86e7`.

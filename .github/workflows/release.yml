@@ -139,7 +139,7 @@ jobs:
               "gameVersions": [matches[0]["id"]],
               "relations": {"projects": [{
                   "slug": "dungeonjournal",
-                  "projectID": "1707971",
+                  "projectID": 1707971,
                   "type": "requiredDependency",
               }]},
           }
