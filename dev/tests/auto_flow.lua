@@ -173,6 +173,43 @@ assert(not table.concat(messages,'\n'):find('planning',1,true),
 ns.SunkenUI = savedUI
 print('ok   preview re-pricing follows changed stops without noise')
 
+-- HUD-only preview (main panel closed): the HUD shows NEXT n/n for a priced
+-- preview, so accepting/advancing a quest must move the plan even though the
+-- panel was never opened. Regression: previewEligible used to require IsOpen().
+active={};bag={};done={};owner=nil;lastEnd=nil
+ns.SunkenTemple.Cancel(); messages={}
+local savedUIclosed = ns.SunkenUI
+local refreshedClosed = 0
+ns.SunkenUI = { IsOpen = function() return false end, Refresh = function() refreshedClosed = refreshedClosed + 1 end }
+active={{questID=1000,isComplete=false}}
+ns.SunkenTemple.Begin('before', false); advance(.5)
+assert(ns.SunkenTemple.lastPlan and #ns.SunkenTemple.lastPlan.stops==2,
+    'HUD-only preview prices both item goals')
+local subsClosed = #submissions
+bag[301]=3
+event('BAG_UPDATE_DELAYED'); advance(1)
+assert(owner==nil and #submissions==subsClosed,
+    'HUD-only preview refresh never sends a PathLab goal')
+assert(refreshedClosed>0, 'HUD-only preview refreshes after quest progress with the panel closed')
+assert(ns.SunkenTemple.lastPlan and #ns.SunkenTemple.lastPlan.stops==1
+    and ns.SunkenTemple.lastPlan.stops[1].z==104,
+    'HUD-only preview re-prices the remaining objective with the panel closed')
+ns.SunkenTemple.Cancel(); messages={}
+active={};bag={};done={}
+active={{questID=1000,isComplete=false}}
+ns.SunkenTemple.Begin('before', false); advance(.5)
+local restoredPlan, restoredActions = ns.SunkenTemple.lastPlan, ns.SunkenTemple.lastActions
+assert(restoredPlan and restoredActions, 'preview plan built for restore test')
+ns.SunkenTemple.Cancel()
+ns.SunkenTemple.lastPlan, ns.SunkenTemple.lastActions = restoredPlan, restoredActions
+refreshedClosed = 0
+ns.SunkenTemple.PreviewWatch()
+advance(.5)
+assert(refreshedClosed>0, 'PreviewWatch arms the preview and catches up a restored plan at login')
+assert(owner==nil and #submissions==subsClosed, 'PreviewWatch never sends a PathLab goal')
+ns.SunkenUI = savedUIclosed
+print('ok   HUD-only preview follows quest progress with the panel closed (PreviewWatch)')
+
 -- A turn-in whose completion flag settles just after the event must still
 -- unlock the next chain step without another event or a manual replan.
 active={};bag={};done={};owner=nil;lastEnd=nil

@@ -1,5 +1,30 @@
 # Dungeon Preflight — handoff (was Quest Route until 0.8.61-dev)
 
+> **Latest update, 2026-12-23 23:10 CET (0.8.66-dev: fix HUD-only preview not advancing after accepting an objective with the panel closed):**
+> Player report: accepted step 1 of a The Deadmines plan while following the HUD with the main panel closed; the plan
+> stayed on step 1. Later accepting step 2 with a running journey worked (probe: watch=true everOwned=true
+> suspended=nil). Root cause: `previewEligible()` in `DungeonPreflight/SunkenTemple.lua` required
+> `ns.SunkenUI.IsOpen()`, so the quest-progress preview watcher (no journey running, HUD shows NEXT n/n) only
+> fired while the panel was open. A HUD-only preview never replanned on QUEST_ACCEPTED / quest progress.
+> - `DungeonPreflight/SunkenTemple.lua`: `previewEligible()` now only needs an existing preview
+>   (`Sunken.lastPlan` or `Sunken.lastActions`) with a before/after/both phase, no AutoReplan watch and not
+>   pricing - panel open or closed. Added `Sunken.PreviewWatch()` (ensures the preview frame and runs one
+>   catch-up pass) and `Begin` always arms the preview frame (non-automatic runs). Preview tick still never
+>   sends a PathLab goal and stays silent.
+> - `DungeonPreflight/Core.lua`: calls `Sunken.PreviewWatch()` after `RestoreSaved` on PLAYER_LOGIN /
+>   PLAYER_ENTERING_WORLD (not ADDON_LOADED) so a saved plan restored at login follows quest progress on the HUD.
+> - `DungeonPreflight/SunkenUI.lua`: `Refresh` only re-renders the panel while it is open (`frame and isOpen`);
+>   the HUD-only preview watch would otherwise redraw a hidden panel (allocating pooled frames) on every quest
+>   event. HUD refresh still runs always.
+> - Tests (`dev/tests/auto_flow.lua`): new HUD-only preview case with `IsOpen=false` (quest/bag progress
+>   re-prices the preview and refreshes while panel closed, never navigates) plus PreviewWatch restored-plan
+>   catch-up. 18 suites + foreverrules OK.
+> - Zip `DungeonPreflight-0.8.66-dev.zip` 260,721 bytes, SHA-256
+>   `c75eeba34716e35b301cc266943af08a4da49faaf5235d14c8fabf89f3f9041a`.
+> **Probe owed**: install 0.8.66-dev, `/reload`, price a plan (HUD shows NEXT 1/n), close the panel, accept the
+> quest for step 1 -> after ~1s the HUD refreshes to the next actionable stop (silent, no PathLab goal while
+> preview); with a running journey (STEP n/n) accepting at a stop still auto-replans as before.
+
 > **Latest update, 2026-12-23 22:50 CET (0.8.65-dev docs: GPL-3.0 stated explicitly, README screenshots added, GitHub release workflow; master pushed to github.com/pyrho/DungeonPreflight):**
 > - License: `DungeonPreflight.toc` `X-License: GPL-3.0-only` (was GPL-3.0-or-later), README + THIRD_PARTY say
 >   GNU GPL v3.0 (vendored SPF travel data stays GPL-3.0-or-later, used under GPLv3). `LICENSE` file unchanged

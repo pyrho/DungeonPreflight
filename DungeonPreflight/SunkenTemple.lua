@@ -339,7 +339,11 @@ end
 local function previewEligible()
     if ns.AutoReplan and ns.AutoReplan.IsWatching() then return nil end
     if Sunken.pricing then return nil end
-    if not (ns.SunkenUI and type(ns.SunkenUI.IsOpen) == "function" and ns.SunkenUI.IsOpen()) then return nil end
+    -- The HUD shows NEXT n/n whenever a preview plan exists, panel open or
+    -- not; quest progress must move the preview either way. (This used to
+    -- require SunkenUI.IsOpen(), so a HUD-only plan stayed on step 1 after
+    -- the player accepted its quest with the panel closed.)
+    if not (Sunken.lastPlan or Sunken.lastActions) then return nil end
     local phase = (Sunken.lastPlan and Sunken.lastPlan.phase)
         or (Sunken.lastActions and Sunken.lastActions.phase)
     if phase ~= "before" and phase ~= "after" and phase ~= "both" then return nil end
@@ -403,6 +407,14 @@ local function ensurePreviewFrame()
         previewFrame:RegisterEvent(event)
     end
     return previewFrame
+end
+
+-- Arm the preview watch and run one catch-up pass. Called at login after a saved
+-- plan is restored and whenever a journey ends with a plan still on screen, so a
+-- HUD-only preview follows quest progress even if the panel was never opened.
+function Sunken.PreviewWatch()
+    ensurePreviewFrame()
+    if previewEligible() then previewChanged() end
 end
 
 -- Completed substeps of the current (first) stop: when a refresh drops an
@@ -500,8 +512,8 @@ function Sunken.Begin(phase, sendOnReady, opts)
     -- substeps of the current stop that finish in the refreshed plan.
     local previousPlan = Sunken.lastPlan
     Sunken.Cancel(opts.automatic)
-    if not sendOnReady and not opts.automatic then
-        if ensurePreviewFrame then ensurePreviewFrame() end
+    if not opts.automatic then
+        ensurePreviewFrame()
     end
     local function finish(ok, reason)
         if opts.done then opts.done(ok, reason) end

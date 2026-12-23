@@ -2398,7 +2398,10 @@ end
 
 ns.SunkenUI = {
     Refresh = function()
-        if frame then render() end
+        -- Only redraw the panel while it is open: the HUD-only preview watch
+        -- refreshes on every quest event with the panel closed, and render()
+        -- allocates pooled frames each call.
+        if frame and isOpen then render() end
         if ns.Hud and ns.Hud.Refresh then ns.Hud.Refresh() end
     end,
     Open = Sunken.Open,
