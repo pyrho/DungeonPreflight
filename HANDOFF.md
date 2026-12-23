@@ -1,5 +1,35 @@
 # Dungeon Preflight — handoff (was Quest Route until 0.8.61-dev)
 
+> **Latest update, 2026-12-23 21:02 CET (0.8.62-dev: fix two 0.8.60 PoC defects seen in game - black Go pickups / empty-state CTA, black stop-1 badge; branch `fix/ui-feedback` off `rename/dungeon-preflight`):**
+> Player screenshot (0.8.60 PoC in game): "Go pickups" black label on the skin's dark fill, the empty-state
+> "Open Dungeon Journal" CTA black text with black outline, and the stop-1 badge a black disc with a white
+> numeral. Both had one cause each:
+> - `DungeonPreflight/SunkenUI.lua` `flatButton`: EUI's restrip (`WSkin.Restrip` -> `FadeRegions`, fired on
+>   loot / mail / calendar updates) alpha-fades every direct texture on a skinned button it was not told to
+>   keep; our accent/outline/danger plate was a plain texture on the button, so it vanished in game (static
+>   tests could not see it). The plate is now created BEFORE `skin.Button` and passed as a kept region:
+>   `b.qrPlate = bg; skin.Button(b, { "qrPlate" })`, and `applySkinToFrame` passes the same key list (panel
+>   built before the skin callback). Plate stays at BACKGROUND sublevel 2, above EUI's fill/below its border
+>   and the OVERLAY label.
+> - `chip()`: the Blizzard minimap backdrop texture (`UI-Minimap-Background`) is dark, so stop 1's
+>   vertex-coloured accent multiplied to black, and the `MiniMap-TrackingBorder` ring left a stray arc.
+>   Chips are now drawn with the same masked `disc()` helper as the leg dots: stop 1 = solid accent disc
+>   with dark numeral (`0e0f13`), later stops = near-black disc (0.055, 0.060, 0.075, 0.95) with white
+>   numerals; 18px, centre x=23 in the card's left gutter, vertically centred on the 22px title line.
+> - Tests (`dev/tests/sunken_ui.lua`): fake skin `Button(b, keepKeys)` now records skinned buttons and
+>   `euiRestrip()` simulates EUI's texture fade; asserts every action plate is a kept region and the
+>   primary accent fill survives. Chip assertions rewritten (accent vs near-black masked discs, dark stop-1
+>   numeral vs white later numerals, no minimap backdrop/tracking textures); mask delta 11 -> 13. 18 suites
+>   + foreverrules OK.
+> - Zip `DungeonPreflight-0.8.62-dev.zip` 259,568 bytes, SHA-256
+>   `032f3272577c599f7f28d659aca413c0a73c086d8f13943eda08d9c1c74cc56f`.
+> - Branch `fix/ui-feedback` is one commit on `rename/dungeon-preflight` (0.8.61-dev + 0.8.60 PoC); not
+>   merged, `master` untouched.
+> **Probe owed**: install, `/reload`, open the panel on a dungeon with stops: "Go pickups" shows a bright
+> accent fill with dark text; the empty state (no dungeon selected) shows the accent "Open Dungeon
+> Journal" button with dark text, no black-on-black; stop 1 badge is a clean accent circle with a dark
+> numeral, badges 2+ dark circles with white numerals, no stray ring arc.
+
 > **Latest update, 2026-12-23 19:40 CET (0.8.61-dev: renamed QuestRoute -> Dungeon Preflight, branch `rename/dungeon-preflight`):**
 > Player: "QuestRoute" is already taken (CurseForge: QuestRouteForever, QuestRoute Atlas, orwick12/QuestRoute,
 > QuestieRoute, QuestRunner). Picked **Dungeon Preflight**; CurseForge slug `dungeon-preflight` returned 404

@@ -203,11 +203,16 @@ local function flatButton(parent, label, point, relPoint, rx, ry, w, h, onClick,
     b:SetPoint(point, parent, relPoint, rx, ry)
     b.qrText = label
     b._qrStyle = style
-    if skin and skin.Button then skin.Button(b) end
     local r, g, bl = accent()
+    -- The plate must exist before skinning and be handed to EUI as a kept
+    -- region: EUI's restrip fades every direct texture on a skinned button
+    -- it does not know about, which erased the accent fill in game (black
+    -- label on the skin's dark fill for Go pickups / the empty-state CTA).
     local bg = b:CreateTexture(nil, "BACKGROUND", nil, 2)
     bg:SetAllPoints(b)
+    b.qrPlate = bg
     b._qrPlate = bg
+    if skin and skin.Button then skin.Button(b, { "qrPlate" }) end
     local function paint(hover)
         local dim = b._qrDisabled and true or false
         if style == "primary" then
@@ -861,7 +866,7 @@ end
 local function applySkinToFrame()
     if not (skin and frame) then return end
     for _, b in ipairs(flatButtons) do
-        if skin.Button then skin.Button(b) end
+        if skin.Button then skin.Button(b, { "qrPlate" }) end
     end
     if skin.Button and djButton then skin.Button(djButton) end
     local r, g, bl = accent()
@@ -1202,51 +1207,32 @@ local function render()
         end
         return leg.mode
     end
-    -- Route number chip: the route number on a client-drawn round badge
-    -- (Blizzard's minimap backdrop disc + tracking ring, vertex-coloured).
-    -- Whole textures rather than an alpha-masked colour square, whose hard
-    -- edge aliased at 18px. The badge anchors to the TITLE FontString's
-    -- middle-left, so the chip and the title line up exactly whatever the
-    -- font metrics, and the number centres on the disc's own centre.
+    -- Route number chip: a clean masked disc drawn with the same helper as
+    -- the leg dots. The Blizzard minimap backdrop is a dark texture, so a
+    -- vertex-coloured accent disc came out black and its tracking ring left a
+    -- stray arc. Stop 1 is a solid accent disc with a dark numeral; later
+    -- stops a near-black disc with a white numeral. It sits in the title's
+    -- left gutter (CARD_PADX + CHIP/2 from the card edge), vertically centred
+    -- on the 22px title line.
     local TITLE_SIZE = 13
     local TITLE_LINE = 22
+    local CHIP_DARK = "0e0f13"
     local function chip(titleFs, number, dimmed)
-        local face = listHolder:CreateTexture(nil, "ARTWORK")
-        if face.SetDrawLayer then pcall(face.SetDrawLayer, face, "ARTWORK", 0) end
-        face:SetSize(CHIP, CHIP)
-        face:SetPoint("CENTER", titleFs, "LEFT", -(CHIP / 2 + 6), 0)
-        local okT = face.SetTexture and pcall(face.SetTexture, face,
-            "Interface\\Minimap\\UI-Minimap-Background")
-        if okT then
-            if face.SetVertexColor then
-                local f = dimmed and 0.55 or 1
-                face:SetVertexColor(accR * f, accG * f, accB * f, 1)
-            end
+        local cx = 6 + CARD_PADX + CHIP / 2
+        local cy = y + TITLE_LINE / 2
+        local top = cy - CHIP / 2
+        if dimmed then
+            disc(cx, top, CHIP / 2, 0.055, 0.060, 0.075, 0.95, true)
         else
-            local f = dimmed and 0.55 or 0.92
-            face:SetColorTexture(accR * f, accG * f, accB * f, 0.92)
+            disc(cx, top, CHIP / 2, accR, accG, accB, 1, true)
         end
-        listPool[#listPool + 1] = face
-        local ring = listHolder:CreateTexture(nil, "ARTWORK")
-        if ring.SetDrawLayer then pcall(ring.SetDrawLayer, ring, "ARTWORK", 1) end
-        ring:SetSize(CHIP + 4, CHIP + 4)
-        ring:SetPoint("CENTER", face, "CENTER", 0, 0)
-        local okR = ring.SetTexture and pcall(ring.SetTexture, ring,
-            "Interface\\Minimap\\MiniMap-TrackingBorder")
-        if okR then
-            if ring.SetVertexColor then ring:SetVertexColor(0.06, 0.07, 0.09, 1) end
-        else
-            ring:Hide()
-        end
-        listPool[#listPool + 1] = ring
         local fs = listHolder:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
         fs:SetWidth(CHIP)
         fs:SetJustifyH("CENTER")
-        fs:SetPoint("CENTER", face, "CENTER", 0, 0)
-        U.paintText(fs, tostring(number), C.text, 11)
+        fs:SetPoint("CENTER", listHolder, "TOPLEFT", cx, -cy)
+        U.paintText(fs, tostring(number), dimmed and C.text or CHIP_DARK, 11)
         listPool[#listPool + 1] = fs
         fs._qrChip = true
-        fs._qrChipFace = face
         return fs
     end
     -- Card title row: the step title in a larger white face (13px vs 11px

@@ -30,12 +30,15 @@ end
 
 -- EllesmereUI Skinning API stub: records every primitive call so the test
 -- proves the panel registers and paints through S, in the live accent.
-local skinCalls, fontCalls = {}, {}
+local skinCalls, fontCalls, skinnedButtons = {}, {}, {}
 local S = {
     apiVersion = 4,
     Shell = function() skinCalls[#skinCalls + 1] = "Shell" end,
     Panel = function() skinCalls[#skinCalls + 1] = "Panel" end,
-    Button = function() skinCalls[#skinCalls + 1] = "Button" end,
+    Button = function(b, keepKeys)
+        skinCalls[#skinCalls + 1] = "Button"
+        if b then skinnedButtons[#skinnedButtons + 1] = { button = b, keep = keepKeys } end
+    end,
     CloseButton = function() skinCalls[#skinCalls + 1] = "CloseButton" end,
     Font = function(fs, r, g, b)
         skinCalls[#skinCalls + 1] = "Font"
@@ -54,6 +57,22 @@ EllesmereUI = {
     end,
     GetAccentColor = S.GetAccentColor,
 }
+
+-- Mirrors EllesmereUI's restrip: every direct texture on a skinned button it
+-- was not told to keep gets alpha 0 (this is what erased our accent plates).
+local function euiRestrip()
+    for _, entry in ipairs(skinnedButtons) do
+        local b = entry.button
+        local keep = {}
+        for _, k in ipairs(entry.keep or {}) do
+            local r = b[k]
+            if r then keep[r] = true end
+        end
+        for _, c in ipairs(b.children or {}) do
+            if c.kind == "Texture" and not keep[c] then c._alpha = 0 end
+        end
+    end
+end
 
 -- C_Map stub: two continents under one world, zone rects on the continent,
 -- and one art layer of 8 tiles for the continent map.
@@ -144,6 +163,7 @@ local function newObject(kind, template)
     f.SetNonSpaceWrap = function() end
     f.SetTextColor = function(_, r, g, b, a) f._color = { r, g, b, a } end
     f.SetVertexColor = function(_, r, g, b, a) f._vcolor = { r, g, b, a } end
+    f.SetAlpha = function(_, a) f._alpha = a end
     f.SetRotation = function(_, rad) f._rot = rad end
     f.SetAllPoints = function() end
     f.SetColorTexture = function(_, r, g, b, a)
@@ -316,6 +336,16 @@ do
     assert(primaryBg and math.abs(primaryBg._rgba[1] - 0.22) < 0.01
         and math.abs(primaryBg._rgba[2] - 0.85) < 0.01 and math.abs(primaryBg._rgba[3] - 0.97) < 0.01,
         "primary action plate is filled with the live accent")
+    -- EUI restrips skinned buttons whenever loot/mail/calendar updates: ours
+    -- must hand the plate over as a kept region or the accent fill vanishes.
+    euiRestrip()
+    for _, name in ipairs({ "Plan pickups", "Go pickups", "Go hand-ins", "Cancel journey" }) do
+        local b = buttons[name]
+        assert(b.qrPlate and b.qrPlate == b._qrPlate and b._qrPlate._alpha ~= 0,
+            name .. " plate survives an EUI restrip (kept region)")
+    end
+    assert(math.abs(primaryBg._rgba[1] - 0.22) < 0.01 and math.abs(primaryBg._rgba[3] - 0.97) < 0.01,
+        "primary accent fill unchanged after restrip")
 end
 assert(not buttons["Dungeon: Sunken Temple"], "panel has no dungeon picker button")
 buttons["Plan pickups"].scripts.OnClick()
@@ -598,12 +628,20 @@ for _, fs in ipairs(fontStrings) do
 end
 assert(#chipFonts == 2, "one route number chip per NEXT card (got " .. #chipFonts .. ")")
 assert(chipNumbers[1] == "1" and chipNumbers[2] == "2", "chips carry the map route order")
+assert(colorIs(chipFonts[1], 14 / 255, 15 / 255, 19 / 255),
+    "stop 1 chip numeral is dark on the accent disc")
+assert(colorIs(chipFonts[2], 1, 1, 1), "later chip numerals stay white")
 for _, fs in ipairs(chipFonts) do
-    assert(colorIs(fs, 1, 1, 1), "chip number is pure white")
     assert(fs._point and fs._point[1] == "CENTER", "chip number is centred in its disc")
 end
-assert(colorIs(exactFont("1"), 1, 1, 1) and colorIs(exactFont("2"), 1, 1, 1),
-    "map stop badge numbers are pure white")
+do
+    local whiteOne, whiteTwo = false, false
+    for _, fs in ipairs(fontStrings) do
+        if fs.text == "1" and colorIs(fs, 1, 1, 1) then whiteOne = true end
+        if fs.text == "2" and colorIs(fs, 1, 1, 1) then whiteTwo = true end
+    end
+    assert(whiteOne and whiteTwo, "map stop badge numbers are pure white")
+end
 local nextTitleFs, nextLegFs, nextActionFs
 for _, fs in ipairs(fontStrings) do
     if type(fs.text) == "string" then
@@ -651,8 +689,8 @@ assert(textureCount - texBefore >= 15, "timeline discs, connectors and map pins 
 -- 3 list glyphs (2 action discs + 1 greyed done-substep disc; DONE rows are
 -- collapsed so their green dots are not drawn)
 -- + 2 stop badges x 2 discs + 2 locked future markers x 2 discs
--- (the route number chips are round client textures now, never masked)
-assert(maskCount - masksBefore == 11, "list glyphs and map pins masked (delta " .. tostring(maskCount - masksBefore) .. ")")
+-- + 2 route number chip discs (masked circles, same helper as the leg dots)
+assert(maskCount - masksBefore == 13, "list glyphs, map pins and chip discs masked (delta " .. tostring(maskCount - masksBefore) .. ")")
 assert(markerSets - markerBefore == 0, "numbered marker badges replaced by card number tabs")
 local flyPos = text:find("Fly to Stormwind City (2m05s)", 1, true)
 assert(flyPos and eggPos < flyPos and flyPos < graysonPos, "travel legs render inside their destination card, under its title")
@@ -811,30 +849,35 @@ local function collectTextures(root, out)
     return out
 end
 local panelTexs = collectTextures(panelFrame())
-local chipFaces, chipRings = {}, {}
+local accentChips, darkChips, minimapBadges = {}, {}, 0
 for _, t in ipairs(panelTexs) do
-    if t._texturePath == "Interface\\Minimap\\UI-Minimap-Background" then chipFaces[#chipFaces + 1] = t end
-    if t._texturePath == "Interface\\Minimap\\MiniMap-TrackingBorder" then chipRings[#chipRings + 1] = t end
+    if t._w == 18 and t._h == 18 and t._rgba and t.kind == "Texture" then
+        if math.abs(t._rgba[1] - 0.22) < 0.01 and math.abs(t._rgba[2] - 0.85) < 0.01
+            and math.abs(t._rgba[3] - 0.97) < 0.01 then
+            accentChips[#accentChips + 1] = t
+        elseif math.abs(t._rgba[1] - 0.055) < 0.01 and math.abs(t._rgba[2] - 0.060) < 0.01
+            and math.abs(t._rgba[3] - 0.075) < 0.01 then
+            darkChips[#darkChips + 1] = t
+        end
+    end
+    if t._texturePath == "Interface\\Minimap\\UI-Minimap-Background"
+        or t._texturePath == "Interface\\Minimap\\MiniMap-TrackingBorder" then
+        minimapBadges = minimapBadges + 1
+    end
 end
 assert(#chipFonts == 2, "one route number chip per NEXT card (got " .. #chipFonts .. ")")
-assert(#chipFaces == 2 and #chipRings == 2,
-    "each chip is a round client texture badge (face + ring), not a masked square (faces "
-    .. #chipFaces .. ", rings " .. #chipRings .. ")")
-for i, t in ipairs(chipFaces) do
-    assert(t._w == 18 and t._h == 18, "chip face is 18px")
-    local f = (i == 1) and 1 or 0.55
-    assert(t._vcolor and math.abs(t._vcolor[1] - 0.22 * f) < 0.01
-        and math.abs(t._vcolor[2] - 0.85 * f) < 0.01 and math.abs(t._vcolor[3] - 0.97 * f) < 0.01,
-        "chip face is vertex-coloured to the accent (stop 1 full, later stops dimmed)")
-    assert(t._point and t._point[1] == "CENTER" and t._point[3] == "LEFT",
-        "chip face is anchored to the title's own middle-left (vertical alignment)")
-    local anchor = t._point and t._point[2]
-    assert(type(anchor) == "table" and type(anchor.text) == "string"
-        and anchor.text:find(" - ", 1, true), "chip anchors to the card title FontString")
+assert(#accentChips >= 1 and #darkChips >= 1,
+    "stop 1 chip is a solid accent disc and later chips are near-black discs (accent "
+    .. #accentChips .. ", dark " .. #darkChips .. ")")
+assert(minimapBadges == 0, "chips no longer draw the dark minimap backdrop or its stray tracking ring")
+for _, t in ipairs(accentChips) do
+    assert(t._point and t._point[1] == "TOPLEFT" and t._point[3] == "TOPLEFT",
+        "chip disc is positioned in the card's left gutter")
 end
 for _, fs in ipairs(chipFonts) do
-    assert(fs._qrChipFace and fs._point and fs._point[2] == fs._qrChipFace,
-        "chip number is anchored to the centre of its badge face")
+    assert(fs._point and fs._point[1] == "CENTER" and fs._point[3] == "TOPLEFT"
+        and math.abs(fs._point[4] - 23) < 0.01,
+        "chip number is centred on the disc centre (x=23 in the gutter)")
 end
 -- DONE rows: green check-dot in C.done (7fb069) instead of a grey bullet.
 local greenDots = 0
