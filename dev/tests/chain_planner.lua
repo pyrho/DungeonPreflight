@@ -1139,11 +1139,26 @@ do
     local s = snap({ first, crumb, final }, { 9004 })
 
     local out = run(s, "before", state())
-    ok(action(out, 9001, "take") ~= nil and action(out, 9003, "take") ~= nil,
-        "an unsuppressed breadcrumb is available as an optional pickup")
+    ok(action(out, 9001, "take") ~= nil and action(out, 9003) == nil
+        and stopWith(out, 9003) == nil,
+        "a breadcrumb is never routed as a pickup or stop, even unsuppressed")
+    ok(skipped(out, 9003) ~= nil and skipped(out, 9003).breadcrumb == true
+        and skipped(out, 9003).optional == true,
+        "an unsuppressed breadcrumb is recorded as an optional skip")
     ok(action(out, 9004) == nil and blocked(out, 9004)
         and blocked(out, 9004).code == "prerequisite_pending",
         "the breadcrumb is not required before the following quest")
+
+    local fc = CP.Forecast(s, "before", state())
+    local crumbFuture = false
+    for _, step in ipairs(fc.steps) do if step.id == 9003 then crumbFuture = true end end
+    ok(not crumbFuture, "a breadcrumb never appears in the locked future forecast")
+
+    -- A breadcrumb that is already in the quest log is still not routed.
+    out = run(s, "before", state({ quests = { [9003] = "active" } }))
+    ok(stopWith(out, 9003) == nil and action(out, 9003) == nil
+        and skipped(out, 9003) ~= nil,
+        "an active breadcrumb is skipped instead of planned for its objective or hand-in")
 
     out = run(s, "before", state({ completed = { 9001 } }))
     ok(action(out, 9004, "take") ~= nil,

@@ -1465,7 +1465,7 @@ function ChainPlanner.Forecast(snapshot, phase, state)
     if phase ~= "after" then
         for _, id in ipairs(normalized.targets) do
             local quest = normalized.quests[id]
-            if quest and relevant[id] and not choices[id] and effectiveState(quest, view) == "not_started" then
+            if quest and relevant[id] and not quest.optional and not choices[id] and effectiveState(quest, view) == "not_started" then
                 local gate = gateOf(quest, view)
                 local active
                 for _, step in ipairs(forecast.steps) do if step.id == id then active = true; break end end
@@ -1554,6 +1554,12 @@ function ChainPlanner.Actions(snapshot, phase, state)
                 local record = { id = id, name = quest.name }
                 if doneBy then record.doneBy = doneBy end
                 result.completed[#result.completed + 1] = record
+            elseif quest.optional then
+                -- Breadcrumbs are optional lead-ins: never route to them (no
+                -- pickup, objective or hand-in stop) and never block on them.
+                result.skipped[#result.skipped + 1] = { id = id, name = quest.name,
+                    by = questState == "skipped" and doneBy or nil,
+                    optional = true, breadcrumb = quest.breadcrumb or nil }
             elseif questState == "skipped" then
                 result.skipped[#result.skipped + 1] = { id = id, name = quest.name,
                     by = doneBy, optional = quest.optional or nil }

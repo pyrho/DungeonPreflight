@@ -1,5 +1,24 @@
 # Dungeon Preflight — handoff (was Quest Route until 0.8.61-dev)
 
+> **Latest update, 2026-12-23 23:25 CET (0.8.70-dev: breadcrumb quests are never routed):**
+> Player: DP was suggesting breadcrumb pickups (e.g. "Speak with Shoni", Deadmines breadcrumb to
+> "Underground Assault"). A DungeonJournal `breadcrumb` step is an optional lead-in, so the plan must not
+> send the player to it.
+> - `DungeonPreflight/ChainPlanner.lua`: in `Actions`, any non-completed `quest.optional` (DJ breadcrumb)
+>   is recorded in `result.skipped` (`{ optional = true, breadcrumb = true, by = ... }`) instead of being
+>   planned — no pickup, objective or hand-in stop, no blocked/unknown entry, and an active breadcrumb in
+>   the log is skipped the same way. Completed breadcrumbs still show in `completed`. `Forecast` no longer
+>   adds optional quests to the locked future steps. Completion counting already excluded optional.
+> - Tests (`dev/tests/chain_planner.lua` section 22): unsuppressed breadcrumb has no action/stop and is an
+>   optional skip, Forecast omits it, active breadcrumb is skipped, follower pickup still available without
+>   the breadcrumb, completed follower still completes the plan. 18 suites + foreverrules OK.
+> - Zip `DungeonPreflight-0.8.70-dev.zip` 263,119 bytes, SHA-256
+>   `6b57e106e2eafcae74cf16240f86d98c9d9bf1888d7eae0764e5005b018aa401`.
+> **Probe owed**: install 0.8.70-dev over 0.8.69-dev, `/reload`, select Deadmines (or any dungeon with a
+> breadcrumb), press `Plan pickups` / `Go pickups`: "Speak with Shoni" is no longer in the steps (Deadmines
+> plan starts with Underground Assault / the other quests), DONE/LOCKED show no breadcrumb entry, and the
+> route no longer stops at Gnoarn in Ironforge for it. Check one other dungeon whose DJ chain has a
+> breadcrumb and confirm the plan still lists its follower pickup.
 > **Latest update, 2026-12-23 23:20 CET (0.8.69-dev: fix blank Mark button icon on the HUD):**
 > Player screenshot: the third HUD header button showed an empty plate. `SetRaidTargetIconTexture(icon, 1)` only
 > picks the symbol's texcoord cell; it does not assign the texture, so calling it on an untextured region left the
