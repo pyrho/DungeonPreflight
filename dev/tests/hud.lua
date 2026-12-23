@@ -110,6 +110,12 @@ local function newObject(kind, template)
     end
     f.SetTexCoord = function(_, ...) f._texcoord = { ... } end
     f.SetVertexColor = function(_, r, g, b, a) f._vcolor = { r, g, b, a } end
+    f.RegisterForClicks = function(_, ...) f._clicks = { ... } end
+    f.SetAttribute = function(_, k, v)
+        f._attrs = f._attrs or {}
+        f._attrs[k] = v
+    end
+    f.GetAttribute = function(_, k) return f._attrs and f._attrs[k] or nil end
     f.SetMask = function(_, p) f._mask = p end
     f.CreateMaskTexture = function(self)
         local m = newObject("MaskTexture")
@@ -117,7 +123,7 @@ local function newObject(kind, template)
         return m
     end
     f.AddMaskTexture = function() end
-    if template == "BackdropTemplate" then
+    if type(template) == "string" and template:find("BackdropTemplate", 1, true) then
         f.SetBackdrop = function() end
         f.SetBackdropColor = function(_, r, g, b, a) f._bdColor = { r, g, b, a } end
         f.SetBackdropBorderColor = function(_, r, g, b, a) f._bdBorder = { r, g, b, a } end
@@ -168,6 +174,18 @@ local function hudText()
         end
     end
     return table.concat(parts, "\n")
+end
+
+-- Target marker stubs: localized slash, unit names / nameplates, marker state.
+SLASH_TARGET_MARKER1 = "/tm"
+local unitNames, plates, targetMarkers = {}, {}, {}
+UnitExists = function(unit) return unitNames[unit] ~= nil end
+UnitName = function(unit) return unitNames[unit] end
+C_NamePlate = { GetNamePlates = function() return plates end }
+GetRaidTargetIndex = function(unit) return targetMarkers[unit] end
+SetRaidTargetIconTexture = function(tex, idx)
+    tex._raidIdx = idx
+    tex._texturePath = "Interface\\TargetingFrame\\UI-RaidTargetingIcons"
 end
 
 assert(loadfile("DungeonPreflight/Hud.lua"))("DungeonPreflight", ns)
@@ -372,6 +390,60 @@ assert(not area.shown, "inline map hidden when collapsed")
 panelBtn.scripts.OnClick(panelBtn)
 assert(panelOpens == 1, "Panel button opens the main DungeonPreflight panel")
 print("ok   Map icon expands the zoomed inline map; Panel icon opens the panel")
+
+-- 6b. Target marker button: a secure /tm macro that tags the current step's
+-- quest NPC with the Star target marker (current target / nameplate match),
+-- right-click clears it.
+local function findQr(qr)
+    for _, f in ipairs(frames) do
+        if f.kind == "Button" and f.qrText == qr then return f end
+    end
+    return nil
+end
+local mark = findQr("Mark")
+assert(mark, "Mark icon button exists on the HUD")
+assert(type(mark.template) == "string" and mark.template:find("SecureActionButtonTemplate", 1, true),
+    "Mark button is a SecureActionButtonTemplate (secure /tm macro click)")
+assert(mark._attrs and mark._attrs.type == "macro" and mark._attrs.useOnKeyDown == true,
+    "Mark button is a macro button firing once on key down")
+assert(mark.icon and mark.icon._raidIdx == 1, "Mark button draws the Star raid-target icon")
+assert(#(mark._clicks or {}) >= 1, "Mark button registers secure clicks")
+local savedPlanMark = ns.SunkenTemple.lastPlan
+api.CurrentStop = function() return nil, "none" end
+ns.SunkenTemple.lastPlan = { stops = {
+    { npc = "Giver", z = 1444, x = 45.2, y = 71.1, actions = { "take X" } },
+} }
+unitNames, plates, targetMarkers = { target = "Somebody" }, {}, {}
+ns.Hud.Refresh()
+assert(mark.shown, "Mark button shows for a step with an NPC")
+assert(mark._attrs.macrotext1 == "/tm [@target,exists] !1",
+    "no matching unit -> marks the current target (got " .. tostring(mark._attrs.macrotext1) .. ")")
+assert(mark._attrs.macrotext2 == "/tm [@target,exists] 0", "right-click clears the target marker")
+plates = { { namePlateUnitToken = "nameplate2" }, { namePlateUnitToken = "nameplate5" } }
+unitNames.nameplate2 = "Guard"
+unitNames.nameplate5 = "Giver"
+ns.Hud.Refresh()
+assert(mark._attrs.macrotext1 == "/tm [@nameplate5,exists] !1 [@target,exists] !1",
+    "nameplate matching the step NPC is marked by unit, target as fallback (got "
+    .. tostring(mark._attrs.macrotext1) .. ")")
+assert(mark._attrs.macrotext2 == "/tm [@nameplate5,exists] 0 [@target,exists] 0",
+    "right-click clears the same unit, target as fallback")
+assert(type(mark.tipText) == "string" and mark.tipText:find("Giver", 1, true),
+    "tooltip names the quest NPC being tagged")
+unitNames.target = "Giver"
+ns.Hud.Refresh()
+assert(mark._attrs.macrotext1 == "/tm [@target,exists] !1",
+    "a current target that is the quest NPC is marked as target")
+unitNames.target = "Somebody"
+targetMarkers = { nameplate5 = 1 }
+ns.Hud.Refresh()
+assert(mark._bdBorder and math.abs(mark._bdBorder[1] - 0.22) < 0.01,
+    "Mark button plate is accent-lit when the NPC already wears the Star marker")
+targetMarkers = {}
+unitNames, plates = {}, {}
+ns.SunkenTemple.lastPlan = savedPlanMark
+ns.Hud.Refresh()
+print("ok   Mark icon tags the quest NPC with a Star target marker (/tm secure macro)")
 
 -- 7. EUI Unlock Mode: savePos/loadPos/clearPos round-trip through DungeonPreflightDB.
 local elem = registered.DungeonPreflightHud

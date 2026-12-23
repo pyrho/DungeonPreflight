@@ -1,5 +1,31 @@
 # Dungeon Preflight — handoff (was Quest Route until 0.8.61-dev)
 
+> **Latest update, 2026-12-24 00:05 CET (0.8.68-dev: HUD target-marker button tags the current step's quest NPC):**
+> Player: add a HUD button to tag the quest NPC with a target marker (to test before cutting a release).
+> - `DungeonPreflight/Hud.lua`: new third header icon button `Mark` (20px EUI Quickdraw plate, Star raid-target
+>   icon via `SetRaidTargetIconTexture(icon, 1)` with sheet fallback `Interface\TargetingFrame\UI-RaidTargetingIcons`
+>   + texcoord cell 0..0.125). It is a `BackdropTemplate,SecureActionButtonTemplate` macro button
+>   (`RegisterForClicks("AnyDown")`, `useOnKeyDown=true`, `type="macro"`) running the localized target-marker
+>   slash command (`SLASH_TARGET_MARKER1`, fallback `/tm`): left click `[@"..unit..",exists] !1 [@target,exists] !1`,
+>   right click `0` clear. Unit resolution per refresh (`markButtonTarget`): current `target` or `mouseover` if their
+>   `UnitName` matches the step NPC, else the first `C_NamePlate.GetNamePlates()` entry whose unit name matches;
+>   no match falls back to `[@target,exists]`. Macrotext attributes only updated when changed and never in
+>   combat (secure attribute lockout); tooltip names the NPC and states right-click clears. Plate accent-lights
+>   when `GetRaidTargetIndex(unit) == 1`. Button shown only when the model has an NPC name; `etaFs` now anchors
+>   left of the Mark button.
+> - README HUD bullet updated (three header icon buttons).
+> - Tests (`dev/tests/hud.lua`): fake gains `RegisterForClicks`/`SetAttribute`/`GetAttribute` and substring
+>   BackdropTemplate match; target-marker stubs; new section asserts secure macro button, Star icon, target
+>   fallback without a nameplate, nameplate-by-unit match (`@nameplate5` + target fallback), right-click clear,
+>   tooltip naming, target-matches-NPC case and accent-lit active plate. 18 suites + foreverrules OK.
+> - Zip `DungeonPreflight-0.8.68-dev.zip` 262,928 bytes, SHA-256
+>   `7aba8cca5072a479d2dfad7af55f33b5044a41d44490d622209c17ed8dd31770`.
+> **Probe owed**: install 0.8.68-dev, `/reload`, have a plan/HUD step on an NPC stop (e.g. Shoni the Shilent).
+> A third Star icon appears left of the map icon. Stand near the NPC without targeting: click Star -> marker lands
+> on the NPC (`[@nameplateN]` path; if no nameplate is visible, target the NPC first -> falls back to `@target`).
+> Right-click clears it. Verify secure macro accepted the `@nameplateN` token in this client; if not, tell me and
+> I will switch to a target-only / pre-target macro (`/target <npc>` + `/tm !1`).
+
 > **Latest update, 2026-12-23 23:35 CET (0.8.67-dev: auto-resume a running journey after /reload or relog):**
 > Player: "should I re-plan after a reload? can't this be automated? users will get confused". A running journey
 > (STEP n/n, PathLab goal or pins + AutoReplan watch) lives in memory only and was dropped to a NEXT preview on

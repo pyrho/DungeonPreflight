@@ -65,9 +65,10 @@ local MAP_DEFAULT_ZOOM = 2.4 -- single-point (goal only) zoom
 -- with an accent hover plate + border).
 local ICON_MAP = "Interface\\AddOns\\EllesmereUI\\media\\micromenu\\menu-map.png"
 local ICON_PANEL = "Interface\\AddOns\\EllesmereUI\\media\\micromenu\\menu-quests.png"
+local MARKER_ICON_SHEET = "Interface\\TargetingFrame\\UI-RaidTargetingIcons"
 
 local frame, bgTex, headerLine, headFs, etaFs, titleFs, detailFs, editEdge
-local mapBtn, panelBtn
+local mapBtn, panelBtn, markBtn
 local hoverBtn
 local mapArea, mapBg, mapTilePool
 local goalOuter, goalInner, playerOuter, playerInner
@@ -735,6 +736,129 @@ local function paintIconButton(btn, active, r, g, b)
     end
 end
 
+-- Star target marker (/tm) for the current step's quest NPC. The slash command
+-- is localized, so read SLASH_TARGET_MARKER1 (fallback /tm). The button is a
+-- SecureActionButtonTemplate macro button: /tm is not callable from Lua, and
+-- the secure click works in combat too. Target resolution prefers the current
+-- target / mouseover when they are the step's NPC, then any nameplate whose
+-- unit name matches; otherwise it marks whatever the player has targeted.
+local function targetMarkerCmd()
+    local cmd = SLASH_TARGET_MARKER1
+    if type(cmd) == "string" and cmd ~= "" then return cmd end
+    return "/tm"
+end
+
+local function unitNameIs(unit, npc)
+    if type(unit) ~= "string" or unit == "" or type(npc) ~= "string" or npc == "" then return false end
+    if type(UnitExists) ~= "function" or type(UnitName) ~= "function" then return false end
+    local okE, exists = pcall(UnitExists, unit)
+    if not okE or not exists then return false end
+    local okN, name = pcall(UnitName, unit)
+    if not okN or type(name) ~= "string" then return false end
+    if type(issecretvalue) == "function" and issecretvalue(name) then return false end
+    return name == npc or name:lower() == npc:lower()
+end
+
+local function findQuestNpcUnit(npc)
+    if unitNameIs("target", npc) then return "target" end
+    if unitNameIs("mouseover", npc) then return "mouseover" end
+    local NP = C_NamePlate
+    if type(NP) == "table" and type(NP.GetNamePlates) == "function" then
+        local ok, plates = pcall(NP.GetNamePlates)
+        if ok and type(plates) == "table" then
+            for _, plate in ipairs(plates) do
+                local unit = type(plate) == "table" and (plate.namePlateUnitToken or plate.unit) or nil
+                if unitNameIs(unit, npc) then return unit end
+            end
+        end
+    end
+    return nil
+end
+
+local function markButtonTarget(btn, npc)
+    if not btn then return false end
+    local unit = npc and findQuestNpcUnit(npc) or nil
+    local cmd = targetMarkerCmd()
+    local macro1, macro2
+    if unit and unit ~= "target" then
+        -- Nameplate first; if it has gone away (out of range), fall back to
+        -- the player's current target in the same secure macro line.
+        macro1 = cmd .. " [@" .. unit .. ",exists] !1 [@target,exists] !1"
+        macro2 = cmd .. " [@" .. unit .. ",exists] 0 [@target,exists] 0"
+    else
+        macro1 = cmd .. " [@target,exists] !1"
+        macro2 = cmd .. " [@target,exists] 0"
+    end
+    btn.tipText = unit and ("Tag " .. tostring(npc) .. " with a Star target marker (right-click clears)")
+        or "Tag your target with a Star target marker (right-click clears)"
+    local active = false
+    if type(GetRaidTargetIndex) == "function" then
+        local ok, idx = pcall(GetRaidTargetIndex, unit or "target")
+        if ok and idx == 1 then active = true end
+    end
+    if btn.SetAttribute and (btn._qrMacro1 ~= macro1 or btn._qrMacro2 ~= macro2) then
+        local blocked = false
+        if type(InCombatLockdown) == "function" then
+            local okC, combat = pcall(InCombatLockdown)
+            blocked = okC and combat
+        end
+        if not blocked then
+            btn._qrMacro1, btn._qrMacro2 = macro1, macro2
+            pcall(btn.SetAttribute, btn, "macrotext1", macro1)
+            pcall(btn.SetAttribute, btn, "macrotext2", macro2)
+        end
+    end
+    return active
+end
+
+local function createMarkButton(parent)
+    local btn = CreateFrame("Button", nil, parent, "BackdropTemplate,SecureActionButtonTemplate")
+    btn:SetSize(20, 20)
+    btn.qrText = "Mark"
+    pcall(btn.SetBackdrop, btn, { bgFile = "Interface\\Buttons\\WHITE8X8",
+        edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
+    if btn.RegisterForClicks then pcall(btn.RegisterForClicks, btn, "AnyDown") end
+    if btn.SetAttribute then
+        pcall(btn.SetAttribute, btn, "useOnKeyDown", true)
+        pcall(btn.SetAttribute, btn, "type", "macro")
+    end
+    btn._qrMacro1 = targetMarkerCmd() .. " [@target,exists] !1"
+    btn._qrMacro2 = targetMarkerCmd() .. " [@target,exists] 0"
+    if btn.SetAttribute then
+        pcall(btn.SetAttribute, btn, "macrotext1", btn._qrMacro1)
+        pcall(btn.SetAttribute, btn, "macrotext2", btn._qrMacro2)
+    end
+    local icon = btn:CreateTexture(nil, "ARTWORK")
+    icon:SetSize(14, 14)
+    icon:SetPoint("CENTER", btn, "CENTER", 0, 0)
+    local drawn = false
+    if type(SetRaidTargetIconTexture) == "function" then
+        local ok = pcall(SetRaidTargetIconTexture, icon, 1)
+        drawn = ok
+    end
+    if not drawn then
+        pcall(icon.SetTexture, icon, MARKER_ICON_SHEET)
+        pcall(icon.SetTexCoord, icon, 0, 0.125, 0, 1)
+    end
+    btn.icon = icon
+    btn.tipText = "Tag your target with a Star target marker (right-click clears)"
+    pcall(btn.SetScript, btn, "OnEnter", function()
+        hoverBtn = btn
+        showHudTip(btn, btn.tipText)
+        if refresh then pcall(refresh) end
+    end)
+    pcall(btn.SetScript, btn, "OnLeave", function()
+        if hoverBtn == btn then hoverBtn = nil end
+        if GameTooltip and type(GameTooltip.IsOwned) == "function" then
+            local owned = false
+            pcall(function() owned = GameTooltip:IsOwned(btn) end)
+            if owned then pcall(GameTooltip.Hide, GameTooltip) end
+        end
+        if refresh then pcall(refresh) end
+    end)
+    return btn
+end
+
 local function ensureFrame()
     if frame then return frame end
     local f = CreateFrame("Frame", "DungeonPreflightHudFrame", UIParent)
@@ -782,6 +906,8 @@ local function ensureFrame()
         mapExpanded = not mapExpanded
         if refresh then pcall(refresh) end
     end)
+    markBtn = createMarkButton(f)
+    markBtn:Hide()
 
     -- Blue wash shown only while the HUD can be dragged (Edit Mode or EUI
     -- Unlock Mode), drawn under the OVERLAY text.
@@ -901,11 +1027,29 @@ local function layout(header, etaText, etaLive, titleText, actions, model)
             mapBtn:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -HUD_PAD + 2, -4)
         end
     end
+    local marked = false
+    if markBtn then
+        pcall(markBtn.ClearAllPoints, markBtn)
+        if mapBtn then
+            markBtn:SetPoint("RIGHT", mapBtn, "LEFT", -4, 0)
+        elseif panelBtn then
+            markBtn:SetPoint("RIGHT", panelBtn, "LEFT", -4, 0)
+        else
+            markBtn:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -HUD_PAD + 2, -4)
+        end
+        local npc = (model and not model.planning) and model.npc or nil
+        local usable = type(npc) == "string" and npc ~= ""
+        if usable then markBtn:Show() else markBtn:Hide() end
+        if usable then marked = markButtonTarget(markBtn, npc) end
+    end
     paintIconButton(mapBtn, mapExpanded, accR, accG, accB)
     paintIconButton(panelBtn, false, accR, accG, accB)
+    paintIconButton(markBtn, marked, accR, accG, accB)
 
     pcall(etaFs.ClearAllPoints, etaFs)
-    if mapBtn then
+    if markBtn then
+        etaFs:SetPoint("RIGHT", markBtn, "LEFT", -6, -1)
+    elseif mapBtn then
         etaFs:SetPoint("RIGHT", mapBtn, "LEFT", -6, -1)
     else
         etaFs:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -HUD_PAD - 6, -9)

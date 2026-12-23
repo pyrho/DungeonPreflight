@@ -43,9 +43,11 @@ world map with the route plotted.*
     travel-mode markers, locked-step dots and your position when the plan was priced;
   - pricing progress while routes are calculated, and automatic replanning as quests progress.
 - **HUD.** A small movable frame showing the current step (or the next stop in the plan) with its
-  NPC, location and actions, plus PathLab's ETA when a goal is active. Its header has two icon
-  buttons: one expands the HUD into a zoomed map of your position and next goal, the other opens
-  the main panel. Place it in EllesmereUI Unlock Mode or Blizzard's Edit Mode.
+  NPC, location and actions, plus PathLab's ETA when a goal is active. Its header has three icon
+  buttons: **target marker** tags the current step's quest NPC with a Star target marker
+  (right-click clears it), the **map** icon expands the HUD into a zoomed map of your position and
+  next goal, and the **panel** icon opens the main panel. Place it in EllesmereUI Unlock Mode or
+  Blizzard's Edit Mode.
 - **Optional navigation handoff.** With **PathLab** installed, Dungeon Preflight sends one goal per
   stop and advances on arrival. Without PathLab it drops a native map pin on each stop, advances
   when you come near, and clears the pin on finish or cancel.
