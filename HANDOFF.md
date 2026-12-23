@@ -1,5 +1,18 @@
 # Dungeon Preflight — handoff (was Quest Route until 0.8.61-dev)
 
+> **Latest update, 2026-12-23 23:20 CET (0.8.69-dev: fix blank Mark button icon on the HUD):**
+> Player screenshot: the third HUD header button showed an empty plate. `SetRaidTargetIconTexture(icon, 1)` only
+> picks the symbol's texcoord cell; it does not assign the texture, so calling it on an untextured region left the
+> icon blank (the fallback branch that set the sheet was skipped because the pcall succeeded).
+> - `DungeonPreflight/Hud.lua` `createMarkButton`: assigns `Interface\TargetingFrame\UI-RaidTargetingIcons`
+>   first, then calls `SetRaidTargetIconTexture(icon, 1)` for the cell (fallback `SetTexCoord(0, 0.125, 0, 1)`).
+> - Tests (`dev/tests/hud.lua`): fake `SetRaidTargetIconTexture` now mirrors the client (cell only, no texture);
+>   asserts the button sets the sheet path and the Star cell. 18 suites + foreverrules OK.
+> - Zip `DungeonPreflight-0.8.69-dev.zip` 263,026 bytes, SHA-256
+>   `22697509a5d634bfddb95d5ad0710ab9e1025a4f3cddc1f87d111aa26bdf23c5`.
+> **Probe owed**: install 0.8.69-dev, `/reload`: the Star icon is visible on the left HUD button; clicking it still
+> runs the `/tm` marker macro as in 0.8.68-dev.
+
 > **Latest update, 2026-12-24 00:05 CET (0.8.68-dev: HUD target-marker button tags the current step's quest NPC):**
 > Player: add a HUD button to tag the quest NPC with a target marker (to test before cutting a release).
 > - `DungeonPreflight/Hud.lua`: new third header icon button `Mark` (20px EUI Quickdraw plate, Star raid-target

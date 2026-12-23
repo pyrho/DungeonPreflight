@@ -183,10 +183,9 @@ UnitExists = function(unit) return unitNames[unit] ~= nil end
 UnitName = function(unit) return unitNames[unit] end
 C_NamePlate = { GetNamePlates = function() return plates end }
 GetRaidTargetIndex = function(unit) return targetMarkers[unit] end
-SetRaidTargetIconTexture = function(tex, idx)
-    tex._raidIdx = idx
-    tex._texturePath = "Interface\\TargetingFrame\\UI-RaidTargetingIcons"
-end
+-- Mirrors the client helper: picks the symbol cell only, does NOT set the
+-- texture (the addon must assign UI-RaidTargetingIcons itself or it renders blank).
+SetRaidTargetIconTexture = function(tex, idx) tex._raidIdx = idx end
 
 assert(loadfile("DungeonPreflight/Hud.lua"))("DungeonPreflight", ns)
 assert(ns.Hud and type(ns.Hud.Refresh) == "function", "Hud module exposed")
@@ -406,7 +405,9 @@ assert(type(mark.template) == "string" and mark.template:find("SecureActionButto
     "Mark button is a SecureActionButtonTemplate (secure /tm macro click)")
 assert(mark._attrs and mark._attrs.type == "macro" and mark._attrs.useOnKeyDown == true,
     "Mark button is a macro button firing once on key down")
-assert(mark.icon and mark.icon._raidIdx == 1, "Mark button draws the Star raid-target icon")
+assert(mark.icon and mark.icon._raidIdx == 1, "Mark button picks the Star raid-target symbol cell")
+assert(mark.icon and mark.icon._texturePath == "Interface\\TargetingFrame\\UI-RaidTargetingIcons",
+    "Mark button assigns the raid-target sheet texture before the symbol cell (not blank)")
 assert(#(mark._clicks or {}) >= 1, "Mark button registers secure clicks")
 local savedPlanMark = ns.SunkenTemple.lastPlan
 api.CurrentStop = function() return nil, "none" end

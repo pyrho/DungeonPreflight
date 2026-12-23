@@ -831,13 +831,16 @@ local function createMarkButton(parent)
     local icon = btn:CreateTexture(nil, "ARTWORK")
     icon:SetSize(14, 14)
     icon:SetPoint("CENTER", btn, "CENTER", 0, 0)
-    local drawn = false
+    -- Always assign the sheet first: SetRaidTargetIconTexture only picks the
+    -- symbol's texcoord cell, it does not assign the texture (calling it on an
+    -- untextured region left the button blank in game).
+    pcall(icon.SetTexture, icon, MARKER_ICON_SHEET)
+    local cell = false
     if type(SetRaidTargetIconTexture) == "function" then
         local ok = pcall(SetRaidTargetIconTexture, icon, 1)
-        drawn = ok
+        cell = ok
     end
-    if not drawn then
-        pcall(icon.SetTexture, icon, MARKER_ICON_SHEET)
+    if not cell then
         pcall(icon.SetTexCoord, icon, 0, 0.125, 0, 1)
     end
     btn.icon = icon
