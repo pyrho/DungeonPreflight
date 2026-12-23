@@ -1,5 +1,33 @@
 # Dungeon Preflight — handoff (was Quest Route until 0.8.61-dev)
 
+> **Latest update, 2026-12-23 23:35 CET (0.8.67-dev: auto-resume a running journey after /reload or relog):**
+> Player: "should I re-plan after a reload? can't this be automated? users will get confused". A running journey
+> (STEP n/n, PathLab goal or pins + AutoReplan watch) lives in memory only and was dropped to a NEXT preview on
+> /reload, requiring a manual Go pickups.
+> - `DungeonPreflight/SunkenTemple.lua`: savedState gains `journeyActive = true` when `Send` succeeds (persisted,
+>   cleared in `Cancel`); `RestoreSaved` restores the flag. A lazy `ns.API().Subscribe` listener clears the flag
+>   and persists when Nav reports `changes.ended` (arrived / cancelled / replaced / cleared), so a finished
+>   journey never auto-resumes later. New `Sunken.AutoResume()` (called by Core on PLAYER_LOGIN /
+>   PLAYER_ENTERING_WORLD, not ADDON_LOADED): if savedState.journeyActive and a restored plan exist and no watch
+>   is running, sets `resumePending` (which makes `previewEligible()` return nil so the preview catch-up cannot
+>   race it) and 1.5s later `resumeTry()`: defers while pricing / position unavailable / in combat / snapshot
+>   or actions unavailable (2s retries, max 15), then calls `Sunken.Begin(phase, true, {silent=true})` - the
+>   same path as Go pickups: re-prices from the current position, sends the route, re-arms AutoReplan. A
+>   preview-only plan has no marker and is never auto-sent.
+> - `DungeonPreflight/Core.lua`: login handler calls `AutoResume` then `PreviewWatch` on PLAYER_LOGIN /
+>   PLAYER_ENTERING_WORLD.
+> - Tests (`dev/tests/auto_flow.lua`): preview saved without marker / AutoResume ignores previews; Send sets
+>   journeyActive; simulated reload (watch + in-memory journey + plan cleared, savedState kept, RestoreSaved)
+>   -> AutoResume re-sends the route, re-arms AutoReplan, keeps the marker; `changes.ended` clears the marker.
+>   18 suites + foreverrules OK.
+> - Zip `DungeonPreflight-0.8.67-dev.zip` 261,453 bytes, SHA-256
+>   `e96095a369f8814b93ac113ee57efaa85c2387da11b25beceb5ff52e008eccfd`.
+> **Probe owed**: install 0.8.67-dev, study a dungeon with a plan, press Go pickups (HUD STEP 1/n), then `/reload`:
+> ~2s after login the journey should re-send itself (chat: "Sent N stops to PathLab." / "Sent N stops: native map
+> pin per stop..."), HUD shows STEP 1/n again and /dp probe shows watch=true. A preview plan (NEXT n/n, no Go
+> pressed) reloads as a preview and is NOT auto-sent. Cancelling journey or finishing the route, then reloading,
+> must stay a preview (no auto-resend).
+
 > **Latest update, 2026-12-23 23:10 CET (0.8.66-dev: fix HUD-only preview not advancing after accepting an objective with the panel closed):**
 > Player report: accepted step 1 of a The Deadmines plan while following the HUD with the main panel closed; the plan
 > stayed on step 1. Later accepting step 2 with a running journey worked (probe: watch=true everOwned=true

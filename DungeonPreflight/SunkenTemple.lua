@@ -253,15 +253,35 @@ function Sunken.Actions(snapshot, phase)
     return ns.ChainPlanner.Actions(snapshot, phase, state)
 end
 
+-- True while a Dungeon Preflight journey is running (set by Send, cleared on
+-- Cancel or when Nav reports the journey ended). Saved in savedState so a
+-- /reload or relog can resume the journey instead of dropping it to a preview.
+local journeyActiveFlag = false
+local journeyListenerAPI
+
 local function persistState()
     local db = _G.DungeonPreflightDB
     if type(db) ~= "table" then return end
     if Sunken.lastPlan or Sunken.lastActions or Sunken.lastForecast or Sunken.lastHearth then
         db.savedState = { dungeon = Sunken.currentDungeon, plan = Sunken.lastPlan,
-            actions = Sunken.lastActions, forecast = Sunken.lastForecast, hearth = Sunken.lastHearth }
+            actions = Sunken.lastActions, forecast = Sunken.lastForecast, hearth = Sunken.lastHearth,
+            journeyActive = journeyActiveFlag or nil }
     else
         db.savedState = nil
     end
+end
+
+local function ensureJourneyListener()
+    local api = ns.API and ns.API()
+    if not (api and type(api.Subscribe) == "function") then return end
+    if journeyListenerAPI == api then return end
+    journeyListenerAPI = api
+    pcall(api.Subscribe, function(changes)
+        if type(changes) == "table" and changes.ended and journeyActiveFlag then
+            journeyActiveFlag = false
+            persistState()
+        end
+    end)
 end
 
 function Sunken.RestoreSaved()
@@ -291,6 +311,7 @@ function Sunken.RestoreSaved()
     if not Sunken.lastHearth and type(saved.hearth) == "table" then
         Sunken.lastHearth = saved.hearth
     end
+    if saved.journeyActive == true then journeyActiveFlag = true end
 end
 
 local pendingCancel, generation = nil, 0
@@ -304,6 +325,7 @@ function Sunken.Cancel(keepWatching)
     Sunken.lastForecast = nil
     Sunken.lastHearth = nil
     Sunken.pricing = nil
+    journeyActiveFlag = false
     persistState()
     -- Clear the panel too: a cancelled or suspended journey must not leave
     -- the old stop cards on screen as if the route were still planned.
@@ -327,6 +349,7 @@ end
 -- only recomputes the preview (re-pricing only when the stop set changed).
 -- ---------------------------------------------------------------------------
 local previewFrame, previewPending, previewCombatQueued = nil, false, false
+local resumePending, resumeTimer, resumeAttempts = false, nil, 0
 
 local function previewInCombat()
     if type(InCombatLockdown) == "function" then
@@ -337,6 +360,7 @@ local function previewInCombat()
 end
 
 local function previewEligible()
+    if resumePending then return nil end
     if ns.AutoReplan and ns.AutoReplan.IsWatching() then return nil end
     if Sunken.pricing then return nil end
     -- The HUD shows NEXT n/n whenever a preview plan exists, panel open or
@@ -415,6 +439,61 @@ end
 function Sunken.PreviewWatch()
     ensurePreviewFrame()
     if previewEligible() then previewChanged() end
+end
+
+-- Resume a journey that was running when the UI reloaded or the player
+-- relogged: the save file says journeyActive, so once the world, position and
+-- quest state are available, Re-price from the current spot and send the route
+-- again (same path as Go pickups), re-arming AutoReplan. Never resumes a mere
+-- preview plan. Deferred while loading or in combat, with bounded retries.
+local function resumeTry()
+    resumeTimer = nil
+    local db = _G.DungeonPreflightDB
+    local saved = type(db) == "table" and db.savedState
+    if not (resumePending and type(saved) == "table" and saved.journeyActive) then
+        resumePending = false
+        return
+    end
+    if ns.AutoReplan and ns.AutoReplan.IsWatching() then resumePending = false; return end
+    local function later()
+        resumeAttempts = resumeAttempts + 1
+        if resumeAttempts <= 15 and C_Timer and type(C_Timer.After) == "function" then
+            resumeTimer = C_Timer.After(2, resumeTry)
+        else
+            resumePending = false
+        end
+    end
+    if Sunken.pricing then return later() end
+    local spot = ns.PlayerSpot and ns.PlayerSpot()
+    if not (spot and type(spot.z) == "number") then return later() end
+    if type(InCombatLockdown) == "function" then
+        local okC, combat = pcall(InCombatLockdown)
+        if okC and combat then return later() end
+    end
+    local plan = Sunken.lastPlan
+    local phase = (plan and plan.phase) or (Sunken.lastActions and Sunken.lastActions.phase) or "before"
+    local snapshot = Sunken.Read()
+    local actions = snapshot and Sunken.Actions(snapshot, phase)
+    if not actions then return later() end
+    resumePending = false
+    resumeAttempts = 0
+    Sunken.Begin(phase, true, { silent = true })
+end
+
+function Sunken.AutoResume()
+    local db = _G.DungeonPreflightDB
+    local saved = type(db) == "table" and db.savedState
+    if not (type(saved) == "table" and saved.journeyActive and saved.plan) then return false end
+    if ns.AutoReplan and ns.AutoReplan.IsWatching() then return false end
+    if resumePending or resumeTimer then return true end
+    resumePending = true
+    resumeAttempts = 0
+    if C_Timer and type(C_Timer.After) == "function" then
+        resumeTimer = C_Timer.After(1.5, function() if resumePending then resumeTry() end end)
+    else
+        resumeTry()
+    end
+    return true
 end
 
 -- Completed substeps of the current (first) stop: when a refresh drops an
@@ -760,6 +839,9 @@ function Sunken.Send(automatic, reuse)
             if watching then ns.AutoReplan.NoteSent()
             else ns.Print("Automatic replanning unavailable: %s", tostring(why)) end
         end
+        journeyActiveFlag = true
+        ensureJourneyListener()
+        persistState()
     else ns.Print("Journey refused: %s", tostring(reason or "refused")) end
     return ok, reason
 end

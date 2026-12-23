@@ -926,3 +926,41 @@ ns.SunkenTemple.lastPlan=nil;ns.SunkenTemple.lastActions=nil;ns.SunkenTemple.las
 ns.SunkenTemple.RestoreSaved()
 assert(ns.SunkenTemple.lastPlan==savedPlan,'saved plan restored after reload')
 print('ok   priced plan persists across reloads and restores')
+
+-- A running journey is resumed automatically after /reload or relog:
+-- savedState.journeyActive is set on Send; AutoResume re-prices from the
+-- current position and re-arms AutoReplan without a manual Go pickups. A
+-- mere preview plan has no marker and is never auto-sent.
+_G.DungeonPreflightDB={}
+ns.AutoReplan.Stop()
+ns.SunkenTemple.Cancel(); owner=nil; lastEnd=nil; done={}; active={}; bag={}; px,py=.1,.2
+active={{questID=1000,isComplete=false}}
+ns.SunkenTemple.Begin('before', false); advance(.5)
+assert(_G.DungeonPreflightDB.savedState and not _G.DungeonPreflightDB.savedState.journeyActive,
+    'preview plan is saved without a journey marker')
+assert(ns.SunkenTemple.AutoResume()==false, 'AutoResume ignores a preview-only plan')
+ns.SunkenTemple.ReplanAndGo(); advance(.3)
+assert(owner=='DungeonPreflight' and _G.DungeonPreflightDB.savedState.journeyActive==true,
+    'sending a journey marks savedState.journeyActive')
+local reloadSaved = _G.DungeonPreflightDB.savedState
+local reloadSubs = #submissions
+-- simulate /reload: in-memory journey, watch and plan are gone, saved file stays
+ns.AutoReplan.Stop(); owner=nil; lastEnd=nil
+ns.SunkenTemple.lastPlan=nil; ns.SunkenTemple.lastActions=nil
+ns.SunkenTemple.lastForecast=nil; ns.SunkenTemple.lastHearth=nil
+_G.DungeonPreflightDB.savedState=reloadSaved
+ns.SunkenTemple.RestoreSaved()
+assert(ns.SunkenTemple.lastPlan, 'saved plan restored after reload')
+assert(ns.SunkenTemple.AutoResume()==true, 'AutoResume arms for a journey that was running')
+advance(3)
+assert(#submissions==reloadSubs+1 and owner=='DungeonPreflight',
+    'reload auto-resumes the running journey without a manual Go')
+assert(ns.AutoReplan.IsWatching(), 'auto-replan re-armed after the resume send')
+assert(_G.DungeonPreflightDB.savedState and _G.DungeonPreflightDB.savedState.journeyActive==true,
+    'resumed journey keeps the active marker')
+-- journey end clears the marker so the next login stays a preview
+for _,f in ipairs(subscribers) do f({ended=true}) end
+assert(_G.DungeonPreflightDB.savedState and _G.DungeonPreflightDB.savedState.journeyActive==nil,
+    'ended journey clears the resume marker')
+ns.AutoReplan.Stop()
+print('ok   running journey auto-resumes after reload; preview plans are not auto-sent')

@@ -196,8 +196,9 @@ f:SetScript("OnEvent", function(_, event, arg1)
     if event == "ADDON_LOADED" and arg1 ~= addonName then return end
     ns.BindDB()
     if ns.SunkenTemple and ns.SunkenTemple.RestoreSaved then ns.SunkenTemple.RestoreSaved() end
-    if event ~= "ADDON_LOADED" and ns.SunkenTemple and ns.SunkenTemple.PreviewWatch then
-        ns.SunkenTemple.PreviewWatch()
+    if event ~= "ADDON_LOADED" then
+        if ns.SunkenTemple and ns.SunkenTemple.AutoResume then ns.SunkenTemple.AutoResume() end
+        if ns.SunkenTemple and ns.SunkenTemple.PreviewWatch then ns.SunkenTemple.PreviewWatch() end
     end
     ns.RefreshIdentity()
 end)
