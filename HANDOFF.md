@@ -23,6 +23,13 @@
 > - Tests: unchanged (workflow only); 18 suites + foreverrules OK; zip rebuilt 25 files.
 > - Zip `DungeonPreflight-0.8.73-dev.zip` 277,838 bytes, SHA-256
 >   `83c504ed16fb0bfa0d0565d1a6ae8b63555724136e2d9e124fdf89a2602a86e7`.
+> - Final tag run (#5, `80ec1c9`): all steps green. GitHub release `v0.8.73-dev` is live (asset
+>   277,838 B, sha256 matches); GitHub Actions runs again (billing fixed) and `CURSEFORGE_TOKEN`
+>   secret is configured. CurseForge upload succeeded: HTTP 200 `{"id":10562256}` for project
+>   1898590 — file **10562256**, releaseType `beta`, gameVersion `1.60.1` (id 17053), required
+>   dependency DungeonJournal attached; auto-publishes once moderation approves. Note: moving a tag
+>   that already has a release leaves the release as a draft (`releases/edit/untagged-...`); it was
+>   published by hand from the GitHub UI after the last tag move.
 > - Fix after the first tag run (Actions: billing fixed, `v0.8.73-dev` run 51456944188): `Build addon zip`
 >   failed because the Media loop variable `name` shadowed the zip filename (`getsize('LogoMinimap.tga')`).
 >   Loop variable renamed to `entry` (workflow + release.sh); tag `v0.8.73-dev` moved to the fixed commit.
