@@ -5,8 +5,9 @@ local addonName, ns = ...
 local Sunken = {}
 ns.SunkenTemple = Sunken
 -- Selected dungeon; the module name is historical (it shipped Sunken-only).
--- JournalData resolves any canonical DungeonJournal dungeon name.
-Sunken.currentDungeon = "Sunken Temple"
+-- JournalData resolves any canonical DungeonJournal dungeon name. Nil until
+-- the player picks one from Dungeon Journal (the panel shows an empty state).
+Sunken.currentDungeon = nil
 Sunken.candidates = { 1445, 1446, 1475, 3373, 3380, 3444, 3445, 3446, 3447, 3528, 4143, 4146, 8257, 8733 }
 
 local function contains(mask, flag)
@@ -211,11 +212,15 @@ end
 
 function Sunken.Read()
     if not ns.JournalData then return nil, "DungeonJournal adapter unavailable" end
-    return ns.JournalData.Read(Sunken.currentDungeon or "Sunken Temple")
+    local name = Sunken.currentDungeon
+    if type(name) ~= "string" or name == "" then
+        return nil, "No dungeon selected - open Dungeon Journal and press QuestRoute in its header"
+    end
+    return ns.JournalData.Read(name)
 end
 
 function Sunken.DungeonName()
-    return Sunken.currentDungeon or "Sunken Temple"
+    return Sunken.currentDungeon
 end
 
 function Sunken.DungeonList()
@@ -223,7 +228,10 @@ function Sunken.DungeonList()
         local names = ns.JournalData.Dungeons()
         if type(names) == "table" and #names > 0 then return names end
     end
-    return { Sunken.DungeonName() }
+    if type(Sunken.currentDungeon) == "string" and Sunken.currentDungeon ~= "" then
+        return { Sunken.currentDungeon }
+    end
+    return {}
 end
 
 function Sunken.SetDungeon(name)
@@ -233,6 +241,8 @@ function Sunken.SetDungeon(name)
     -- A live watch or journey belongs to the previous dungeon; stopping it
     -- here also clears the stored plan so the panel cannot show stale stops.
     Sunken.Cancel()
+    local db = _G.QuestRouteDB
+    if type(db) == "table" then db.dungeon = name end
     return true
 end
 
@@ -247,8 +257,8 @@ local function persistState()
     local db = _G.QuestRouteDB
     if type(db) ~= "table" then return end
     if Sunken.lastPlan or Sunken.lastActions or Sunken.lastForecast or Sunken.lastHearth then
-        db.savedState = { plan = Sunken.lastPlan, actions = Sunken.lastActions,
-            forecast = Sunken.lastForecast, hearth = Sunken.lastHearth }
+        db.savedState = { dungeon = Sunken.currentDungeon, plan = Sunken.lastPlan,
+            actions = Sunken.lastActions, forecast = Sunken.lastForecast, hearth = Sunken.lastHearth }
     else
         db.savedState = nil
     end
@@ -256,18 +266,30 @@ end
 
 function Sunken.RestoreSaved()
     local db = _G.QuestRouteDB
-    if type(db) ~= "table" or type(db.savedState) ~= "table" then return end
-    if not Sunken.lastPlan and type(db.savedState.plan) == "table" then
-        Sunken.lastPlan = db.savedState.plan
+    if type(db) ~= "table" then return end
+    if not Sunken.currentDungeon and type(db.dungeon) == "string" and db.dungeon ~= "" then
+        Sunken.currentDungeon = db.dungeon
     end
-    if not Sunken.lastActions and type(db.savedState.actions) == "table" then
-        Sunken.lastActions = db.savedState.actions
+    local saved = db.savedState
+    if type(saved) ~= "table" then return end
+    -- Saved plans belong to the dungeon they were planned for: never draw a
+    -- stale Sunken Temple plan against another selection or an empty one.
+    local selected = Sunken.currentDungeon
+    if type(selected) ~= "string" or saved.dungeon ~= selected then
+        db.savedState = nil
+        return
     end
-    if not Sunken.lastForecast and type(db.savedState.forecast) == "table" then
-        Sunken.lastForecast = db.savedState.forecast
+    if not Sunken.lastPlan and type(saved.plan) == "table" then
+        Sunken.lastPlan = saved.plan
     end
-    if not Sunken.lastHearth and type(db.savedState.hearth) == "table" then
-        Sunken.lastHearth = db.savedState.hearth
+    if not Sunken.lastActions and type(saved.actions) == "table" then
+        Sunken.lastActions = saved.actions
+    end
+    if not Sunken.lastForecast and type(saved.forecast) == "table" then
+        Sunken.lastForecast = saved.forecast
+    end
+    if not Sunken.lastHearth and type(saved.hearth) == "table" then
+        Sunken.lastHearth = saved.hearth
     end
 end
 
@@ -484,6 +506,11 @@ function Sunken.Begin(phase, sendOnReady, opts)
     local function finish(ok, reason)
         if opts.done then opts.done(ok, reason) end
     end
+    if type(Sunken.currentDungeon) ~= "string" or Sunken.currentDungeon == "" then
+        say("No dungeon selected. Open Dungeon Journal and press the QuestRoute button in its header.")
+        finish(false, "no_dungeon")
+        return
+    end
     local token = generation
     local origin = ns.PlayerSpot()
     if not origin then say("Player position unavailable; try outside the instance, off taxi."); finish(false, "position"); return end
@@ -662,8 +689,12 @@ function Sunken.Send(automatic, reuse)
         ns.Print("QuestRoute journey is already active; automatic updates remain on.")
         return false, "already_active"
     end
+    if type(Sunken.currentDungeon) ~= "string" or Sunken.currentDungeon == "" then
+        ns.Print("No dungeon selected. Open Dungeon Journal and press the QuestRoute button in its header.")
+        return false, "no_dungeon"
+    end
     local plan = Sunken.lastPlan
-    if not plan or #plan.stops == 0 then ns.Print("Plan " .. Sunken.DungeonName() .. " first."); return false end
+    if not plan or #plan.stops == 0 then ns.Print("Plan %s first.", Sunken.DungeonName()); return false end
     local nowTime = GetTime and GetTime()
     local expiryLimit = reuse and 1800 or 30
     if type(nowTime) ~= "number" or nowTime < plan.started or nowTime - plan.started > expiryLimit then

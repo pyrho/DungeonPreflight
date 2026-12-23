@@ -348,10 +348,12 @@ ForeverDungeonJournalFrame = {
     dungeonRouteButton = djRouteBtn,
     dungeonTitle = djTitle,
 }
+local journalToggleCalls = 0
 local ownFontsCalls = 0
 ForeverDungeonJournal_NS = {
     GetSelectedDungeon = function() return "Deadmines" end,
     OwnFonts = function() ownFontsCalls = ownFontsCalls + 1 end,
+    ToggleJournal = function() journalToggleCalls = journalToggleCalls + 1 end,
 }
 local djEvents
 for _, f in ipairs(frames) do
@@ -397,6 +399,34 @@ djBtn.scripts.OnClick()
 assert(calls[#calls][1] == "SetDungeon" and calls[#calls][2] == "Deadmines",
     "title text fallback selects the dungeon when the getter is absent")
 print("ok   DungeonJournal header button injects, selects and opens")
+
+-- No dungeon selected yet: panel says so, hides the journey buttons and
+-- offers a button that opens Dungeon Journal (then hides our panel).
+local savedDungeon = ns.SunkenTemple.currentDungeon
+ns.SunkenTemple.currentDungeon = nil
+ns.SunkenTemple.lastPlan, ns.SunkenTemple.lastActions, ns.SunkenTemple.lastForecast = nil, nil, nil
+fontStrings = {}
+ns.SunkenUI.Refresh()
+local emptyText = allFontText()
+assert(emptyText:find("QuestRoute - no dungeon selected", 1, true), "title says no dungeon selected")
+assert(emptyText:find("No dungeon selected.", 1, true), "empty state says no dungeon selected")
+local emptyButtons = buttonsByText()
+assert(emptyButtons["Open Dungeon Journal"] and emptyButtons["Open Dungeon Journal"].shown == true,
+    "Open Dungeon Journal button shown when no dungeon is selected")
+assert(emptyButtons["Plan pickups"].shown == false and emptyButtons["Go pickups"].shown == false
+    and emptyButtons["Go hand-ins"].shown == false and emptyButtons["Cancel journey"].shown == false,
+    "journey action buttons hidden when no dungeon is selected")
+journalToggleCalls = 0
+emptyButtons["Open Dungeon Journal"].scripts.OnClick()
+assert(journalToggleCalls == 1, "button opens Dungeon Journal")
+assert(panelFrame().shown == false, "panel hides so the journal is visible")
+ns.SunkenTemple.currentDungeon = savedDungeon
+fontStrings = {}
+ns.SunkenUI.Refresh()
+ns.SunkenTemple.Open()
+assert(buttonsByText()["Open Dungeon Journal"].shown == false, "journal button hides once a dungeon is selected")
+assert(buttonsByText()["Plan pickups"].shown == true, "journey buttons return once a dungeon is selected")
+print("ok   no-dungeon state points at Dungeon Journal and opens it")
 local mmb = ns.SunkenUI.MinimapButton()
 assert(mmb, "minimap button created")
 mmb.scripts.OnClick(mmb)

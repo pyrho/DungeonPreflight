@@ -33,6 +33,17 @@ for line in toc:lines() do
     if line~='' and line:sub(1,1)~='#' then assert(loadfile('QuestRoute/'..line:gsub('\\','/')))('QuestRoute',ns) end
 end
 toc:close()
+-- Fresh install: nothing is selected until the journal header picks a dungeon.
+assert(ns.SunkenTemple.DungeonName() == nil, 'no default dungeon before a journal selection')
+local noneSnap, noneErr = ns.SunkenTemple.Read()
+assert(noneSnap == nil and noneErr and noneErr:find('No dungeon selected', 1, true),
+    'Read refuses without a selected dungeon')
+messages = {}
+ns.SunkenTemple.Begin('before', false); pump()
+assert(not ns.SunkenTemple.lastPlan and not sent
+    and table.concat(messages, '\n'):find('No dungeon selected', 1, true),
+    'Begin refuses without a dungeon and says so in chat')
+assert(ns.SunkenTemple.SetDungeon('Sunken Temple'), 'Sunken Temple can be selected')
 ns.API=function() return ShortestPathForever and ShortestPathForever.API or nil end
 SlashCmdList.QUESTROUTE('st'); pump()
 assert(ns.SunkenTemple.lastPlan, 'journal-backed preview must produce a plan')
@@ -170,3 +181,26 @@ SlashCmdList.QUESTROUTE('st'); pump()
 assert(ns.SunkenTemple.lastPlan and #ns.SunkenTemple.lastPlan.stops == 2,
     'Sunken Temple planning works again after switching back')
 print('ok   dungeon switching replans against the selected dungeon only')
+
+-- Reload: the chosen dungeon persists, and a saved plan restores only for
+-- the dungeon it was planned for (older saves with no dungeon are dropped).
+_G.QuestRouteDB = { dungeon = 'Deadmines', savedState = { dungeon = 'Deadmines', plan = { marker = true } } }
+ns.SunkenTemple.currentDungeon = nil
+ns.SunkenTemple.lastPlan = nil
+ns.SunkenTemple.RestoreSaved()
+assert(ns.SunkenTemple.DungeonName() == 'Deadmines', 'selected dungeon restored after reload')
+assert(ns.SunkenTemple.lastPlan and ns.SunkenTemple.lastPlan.marker, 'matching saved plan restored')
+_G.QuestRouteDB = { dungeon = 'Deadmines', savedState = { dungeon = 'Sunken Temple', plan = { marker = true } } }
+ns.SunkenTemple.currentDungeon = nil
+ns.SunkenTemple.lastPlan = nil
+ns.SunkenTemple.RestoreSaved()
+assert(ns.SunkenTemple.DungeonName() == 'Deadmines', 'selected dungeon restored')
+assert(ns.SunkenTemple.lastPlan == nil and _G.QuestRouteDB.savedState == nil,
+    'a saved plan for another dungeon is discarded')
+_G.QuestRouteDB = { savedState = { plan = { marker = true } } }
+ns.SunkenTemple.currentDungeon = nil
+ns.SunkenTemple.lastPlan = nil
+ns.SunkenTemple.RestoreSaved()
+assert(ns.SunkenTemple.DungeonName() == nil and ns.SunkenTemple.lastPlan == nil,
+    'no saved dungeon stays on the empty state; legacy plan dropped')
+print('ok   selected dungeon and its own saved plan persist across reloads')

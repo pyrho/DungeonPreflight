@@ -60,7 +60,13 @@ for line in toc:lines() do
  if line~='' and line:sub(1,1)~='#' then assert(loadfile('QuestRoute/'..line:gsub('\\','/')))('QuestRoute',ns) end
 end
 toc:close()
+assert(ns.SunkenTemple.DungeonName()==nil,'no dungeon is selected by default')
 ns.API=function() return API end
+messages={}
+ns.SunkenTemple.ReplanAndGo(); advance(.2)
+assert(#submissions==0 and table.concat(messages,'\n'):find('No dungeon selected',1,true),
+ 'planning before a dungeon is selected fails closed with guidance')
+assert(ns.SunkenTemple.SetDungeon('Sunken Temple'),'journal selection sets the dungeon')
 ns.SunkenTemple.ReplanAndGo(); advance(.2)
 assert(#submissions==1 and submissions[1][1].map==102,'manual start sends initial pickup')
 assert(ns.AutoReplan and ns.AutoReplan.IsWatching(),'successful manual start enables automatic replan')

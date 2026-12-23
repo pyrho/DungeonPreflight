@@ -1,5 +1,36 @@
 # Quest Route — handoff
 
+> **Latest update, 2026-12-23 02:34 CET (0.8.59-dev: no default dungeon - panel empty state offers Open Dungeon Journal):**
+> Player: the panel defaulted to Sunken Temple; if no dungeon has been selected yet it should say so and offer
+> a button to open Dungeon Journal first.
+> - `QuestRoute/SunkenTemple.lua`: `currentDungeon` now starts `nil`. `Read()` returns nil + a "No dungeon
+>   selected" error; `Begin()`/`Send()` refuse with the same chat guidance (`no_dungeon`); `DungeonName()` returns
+>   the selection or nil; `SetDungeon` persists `QuestRouteDB.dungeon`; `persistState` stores `savedState.dungeon`
+>   and `RestoreSaved` restores the selection and only its own plan (a plan saved for another dungeon, or a
+>   legacy save with no dungeon recorded, is dropped instead of drawn under the wrong/empty selection).
+> - `QuestRoute/SunkenUI.lua`: title/subtitle/minimized label read `QuestRoute - no dungeon selected`; the list
+>   says "No dungeon selected." with the path (Open Dungeon Journal -> pick a dungeon -> QuestRoute header
+>   button) and the map caption says so too. With no selection the four journey buttons are hidden and a single
+>   `Open Dungeon Journal` button sits in their place; it opens ExehnTV DungeonJournal via
+>   `ForeverDungeonJournal_NS.ToggleJournal()` (only when closed), falling back to
+>   `ForeverDungeonJournal_Toggle` / `ForeverDungeonJournalFrame:Show()`, then hides our panel; failure prints
+>   the `/dj` fallback. Once a dungeon is selected the journey buttons return and the journal button hides.
+> - `QuestRoute/Core.lua`: `/qr st` still works on a fresh install - it selects Sunken Temple only when nothing
+>   is selected yet; an explicit journal selection keeps winning.
+> - Tests: `journal_flow.lua` (default nil, Read/Begin refuse, reload restores selection + matching plan only,
+>   legacy plan dropped), `auto_flow.lua` (no-dungeon Go fails closed, then selects Sunken Temple),
+>   `sunken_ui.lua` (empty-state text, hidden journey buttons, Open Dungeon Journal calls ToggleJournal and
+>   hides the panel, buttons return after selection). 18 suites + foreverrules OK.
+> - Zip `QuestRoute-0.8.59-dev.zip` 256,891 bytes, SHA-256
+>   `02e61124a7f3c7f508d91babdd59c37f66a7212ae52da5fb1058ceb84fa56159`.
+> **Probe owed**: install, `/reload`, open the panel with no dungeon selected (fresh install, or `/console`
+> none needed: existing saves without `QuestRouteDB.dungeon` start empty): title reads "QuestRoute - no dungeon
+> selected", the list says "No dungeon selected.", the four journey buttons are gone and "Open Dungeon Journal"
+> is in the bottom-left; click it -> DungeonJournal opens, QuestRoute panel hides. Pick a dungeon, click the
+> gold QuestRoute button in the journal header -> panel reopens titled with that dungeon and the journey
+> buttons are back. `/reload` keeps that dungeon selected; `/qr st` on a fresh install still plans Sunken
+> Temple.
+
 > **Latest update, 2026-12-23 01:48 CET (0.8.58-dev: HUD anchored by its top edge, map toggle grows downwards):**
 > Player: make the HUD grow downwards when toggling the map. It was anchored CENTER/CENTER (EUI Unlock saves
 > center coords; Edit Mode drag stored center too), so expanding pushed the top edge up and the bottom down.

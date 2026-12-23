@@ -139,8 +139,16 @@ local function onSlash(input)
         if ns.SunkenTemple then ns.SunkenTemple.Cancel() end
         ns.Clear()
     elseif cmd == "st" or cmd == "sunken-temple" then
-        if ns.SunkenTemple then ns.SunkenTemple.Begin("before", false)
-        else ns.Print("Sunken Temple prototype is not loaded.") end
+        if ns.SunkenTemple then
+            -- Legacy shortcut: picks Sunken Temple only when nothing is
+            -- selected yet; an explicit journal selection wins.
+            if not ns.SunkenTemple.DungeonName() then
+                ns.SunkenTemple.SetDungeon("Sunken Temple")
+            end
+            ns.SunkenTemple.Begin("before", false)
+        else
+            ns.Print("Sunken Temple prototype is not loaded.")
+        end
     else
         if ns.SunkenTemple then
             ns.SunkenTemple.Cancel()

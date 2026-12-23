@@ -78,11 +78,40 @@ local function esc(text)
 end
 
 local function dungeonName()
+    local name
     if Sunken.DungeonName then
-        local ok, name = pcall(Sunken.DungeonName)
-        if ok and type(name) == "string" and name ~= "" then return name end
+        local ok, value = pcall(Sunken.DungeonName)
+        if ok and type(value) == "string" and value ~= "" then name = value end
     end
-    return Sunken.currentDungeon or "Sunken Temple"
+    if not name and type(Sunken.currentDungeon) == "string" and Sunken.currentDungeon ~= "" then
+        name = Sunken.currentDungeon
+    end
+    return name
+end
+
+-- Open DungeonJournal (ExehnTV ForeverDungeonJournal). Prefer its own
+-- ToggleJournal only while the journal is closed, so the player's show logic
+-- runs; fall back to the journal frame's Show.
+local function openDungeonJournal()
+    local djFrame = _G.ForeverDungeonJournalFrame
+    if type(djFrame) == "table" and type(djFrame.IsShown) == "function" then
+        local okShown, shown = pcall(djFrame.IsShown, djFrame)
+        if okShown and shown then return true end
+    end
+    local fdj = _G.ForeverDungeonJournal_NS
+    if type(fdj) == "table" and type(fdj.ToggleJournal) == "function" then
+        local ok = pcall(fdj.ToggleJournal)
+        if ok then return true end
+    end
+    if type(_G.ForeverDungeonJournal_Toggle) == "function" then
+        local ok = pcall(_G.ForeverDungeonJournal_Toggle)
+        if ok then return true end
+    end
+    if type(djFrame) == "table" and type(djFrame.Show) == "function" then
+        local ok = pcall(djFrame.Show, djFrame)
+        if ok then return true end
+    end
+    return false
 end
 
 local function secureCount(value)
@@ -130,6 +159,7 @@ end
 -- Helpers shared by render() live on one table so Lua 5.1's 60-upvalue
 -- limit for the big render closure is not blown by new module locals.
 local U = {}
+U.EMPTY_TITLE = "no dungeon selected"
 U.hexRGB = function(hex)
     if type(hex) == "string" and #hex >= 6 then
         local r = tonumber(hex:sub(1, 2), 16)
@@ -760,10 +790,24 @@ local function render()
     local counts = act and act.counts or nil
     local accR, accG, accB = accent()
     local accHex = accentHex()
+    local dn = dungeonName()
+    local hasDun = dn ~= nil
 
-    title:SetText("QuestRoute - " .. dungeonName())
+    title:SetText("QuestRoute - " .. (dn or U.EMPTY_TITLE))
     skinFont(title, 14, accR, accG, accB)
     if hairline then hairline:SetColorTexture(accR, accG, accB, 0.9) end
+    if U.minLabel then
+        U.paintText(U.minLabel, "QuestRoute - " .. (dn or U.EMPTY_TITLE), accHex, 11)
+    end
+    if U.actionButtons then
+        local mini = U.state.minimized == true
+        for _, b in ipairs(U.actionButtons) do
+            if hasDun and not mini then b:Show() else b:Hide() end
+        end
+        if U.journalButton then
+            if (not hasDun) and not mini then U.journalButton:Show() else U.journalButton:Hide() end
+        end
+    end
 
     local futureSteps = {}
     if forecast and forecast.steps then
@@ -773,16 +817,20 @@ local function render()
     end
 
     local statusParts = {}
-    if plan and type(plan.seconds) == "number" then
-        statusParts[#statusParts + 1] = "estimate " .. fmtTime(plan.seconds)
-    end
-    statusParts[#statusParts + 1] = #stops .. " route stops"
-    if #futureSteps > 0 then
-        statusParts[#statusParts + 1] = #futureSteps .. " locked"
-    end
-    if counts then
-        statusParts[#statusParts + 1] = secureCount(counts.completed) .. " completed"
-        statusParts[#statusParts + 1] = secureCount(counts.unavailable) .. " unavailable"
+    if not hasDun then
+        statusParts[#statusParts + 1] = "No dungeon selected"
+    else
+        if plan and type(plan.seconds) == "number" then
+            statusParts[#statusParts + 1] = "estimate " .. fmtTime(plan.seconds)
+        end
+        statusParts[#statusParts + 1] = #stops .. " route stops"
+        if #futureSteps > 0 then
+            statusParts[#statusParts + 1] = #futureSteps .. " locked"
+        end
+        if counts then
+            statusParts[#statusParts + 1] = secureCount(counts.completed) .. " completed"
+            statusParts[#statusParts + 1] = secureCount(counts.unavailable) .. " unavailable"
+        end
     end
     U.paintText(subtitle, esc(table.concat(statusParts, " - ")), C.muted, 11)
 
@@ -1164,6 +1212,9 @@ local function render()
     if pricing then
         line("Planning route via Shortest Path Forever...", accHex)
         line("Steps appear here as soon as pricing finishes.", C.muted)
+    elseif not hasDun then
+        line("No dungeon selected.", accHex)
+        line("Press Open Dungeon Journal, pick a dungeon, then press the QuestRoute button in the journal header. That dungeon's route appears here.", C.muted)
     elseif not act and not plan then
         line("No plan yet.", accHex)
         line("Press Plan pickups. The route, locked steps, in-progress quests and completed quests appear here; full notes still print in chat. Tip: open any dungeon in DungeonJournal and use its QuestRoute header button to plan it here.", C.muted)
@@ -1671,7 +1722,9 @@ local function render()
     end
 
     local caption
-    if bestTop == nil then
+    if not hasDun then
+        caption = "No dungeon selected - open Dungeon Journal"
+    elseif bestTop == nil then
         caption = "No routeable stops yet - press Plan pickups"
     elseif not art then
         caption = "Map artwork unavailable - schematic positions"
@@ -2007,14 +2060,25 @@ function Sunken.Open()
         local dr, dg, db = accent()
         dividerTex:SetColorTexture(dr, dg, db, 0.45)
 
-        flatButton(frame, "Plan pickups", "BOTTOMLEFT", "BOTTOMLEFT", 79, 10, 130, 24,
-            function() Sunken.Begin("before", false) end)
-        flatButton(frame, "Go pickups", "BOTTOMLEFT", "BOTTOMLEFT", 247, 10, 130, 24,
-            Sunken.ReplanAndGo)
-        flatButton(frame, "Go hand-ins", "BOTTOMLEFT", "BOTTOMLEFT", 415, 10, 130, 24,
-            function() Sunken.Begin("after", true) end)
-        flatButton(frame, "Cancel journey", "BOTTOMLEFT", "BOTTOMLEFT", 583, 10, 130, 24,
-            function() Sunken.Cancel(); if ns.Clear then ns.Clear() end end)
+        U.actionButtons = {
+            flatButton(frame, "Plan pickups", "BOTTOMLEFT", "BOTTOMLEFT", 79, 10, 130, 24,
+                function() Sunken.Begin("before", false) end),
+            flatButton(frame, "Go pickups", "BOTTOMLEFT", "BOTTOMLEFT", 247, 10, 130, 24,
+                Sunken.ReplanAndGo),
+            flatButton(frame, "Go hand-ins", "BOTTOMLEFT", "BOTTOMLEFT", 415, 10, 130, 24,
+                function() Sunken.Begin("after", true) end),
+            flatButton(frame, "Cancel journey", "BOTTOMLEFT", "BOTTOMLEFT", 583, 10, 130, 24,
+                function() Sunken.Cancel(); if ns.Clear then ns.Clear() end end),
+        }
+        U.journalButton = flatButton(frame, "Open Dungeon Journal", "BOTTOMLEFT", "BOTTOMLEFT", 79, 10, 190, 24,
+            function()
+                if openDungeonJournal() then
+                    isOpen = false
+                    if frame then frame:Hide() end
+                elseif ns.Print then
+                    ns.Print("QuestRoute: Dungeon Journal is not available; open it with /dj.")
+                end
+            end)
         flatButton(frame, "Close", "BOTTOMLEFT", "BOTTOMLEFT", 751, 10, 130, 24, function()
             isOpen = false
             frame:Hide()
@@ -2036,7 +2100,8 @@ function Sunken.Open()
         end)
         local minLabel = minBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
         minLabel:SetPoint("LEFT", minBar, "LEFT", 4, 0)
-        U.paintText(minLabel, "QuestRoute - " .. dungeonName(), accentHex(), 11)
+        U.paintText(minLabel, "QuestRoute - " .. (dungeonName() or U.EMPTY_TITLE), accentHex(), 11)
+        U.minLabel = minLabel
         minBar:Hide()
         maximizeBtn = flatButton(frame, "Maximize", "TOPRIGHT", "TOPRIGHT", -8, -3, 84, 22,
             function() setMinimized(false) end)
