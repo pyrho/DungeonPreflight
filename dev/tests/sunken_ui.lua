@@ -408,6 +408,17 @@ for _, fs in ipairs(fontStrings) do
 end
 assert(brandPadded, "small DungeonPreflight brand caption sits above the title")
 assert(titlePadded, "title shows the dungeon name (no DungeonPreflight - prefix) below the brand")
+do
+    local headerLogo
+    for _, child in ipairs(pf.children) do
+        if child.kind == "Texture"
+            and child._texturePath == "Interface\\AddOns\\DungeonPreflight\\Media\\Logo" then
+            headerLogo = child
+        end
+    end
+    assert(headerLogo and headerLogo._w == 24 and headerLogo._h == 24,
+        "panel header shows the addon logo (24px) left of the brand")
+end
 print("ok   solid 90% background, 1px border and header padding")
 
 -- Drag position persists to the saved ui slot.
@@ -540,6 +551,16 @@ assert(buttonsByText()["Plan pickups"].shown == false,
 print("ok   no-dungeon state points at Dungeon Journal and opens it")
 local mmb = ns.SunkenUI.MinimapButton()
 assert(mmb, "minimap button created")
+do
+    local mmTex
+    for _, c in ipairs(mmb.children or {}) do
+        if c.kind == "Texture"
+            and c._texturePath == "Interface\\AddOns\\DungeonPreflight\\Media\\LogoMinimap" then
+            mmTex = c
+        end
+    end
+    assert(mmTex, "minimap button uses the addon logo texture (Media/LogoMinimap)")
+end
 mmb.scripts.OnClick(mmb)
 assert(not panelFrame().shown, "minimap click closes the open panel")
 mmb.scripts.OnClick(mmb)

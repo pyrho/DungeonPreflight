@@ -1,5 +1,28 @@
 # Dungeon Preflight — handoff (was Quest Route until 0.8.61-dev)
 
+> **Latest update, 2026-12-23 23:50 CET (0.8.72-dev: addon logo in the panel header + minimap icon; CurseForge project ID in the toc):**
+> Player: reuse the CurseForge avatar artwork inside the addon too, including the minimap icon; and add
+> `## X-Curse-Project-ID: 1898590` for the next release (the project was created 2026-12-23 as Unlisted,
+> file `Dungeon Preflight 0.8.70-dev` submitted and Under Review).
+> - `DungeonPreflight/Media/Logo.tga` (128x128 RGBA, rounded square, transparent corners) and
+>   `DungeonPreflight/Media/LogoMinimap.tga` (64x64 RGBA, circular mask) built from the 1024px avatar
+>   artwork (box-downsampled; TGA top-left origin, 32-bit). Texture paths are built at runtime as
+>   `Interface\AddOns\<loaded addon folder>\Media\Logo[Minimap]` so any install folder resolves them.
+> - `DungeonPreflight/SunkenUI.lua`: the panel header draws the 24px logo at TOPLEFT (12,-9); the brand
+>   caption and dungeon title shift from x=12 to x=44; the logo hides in minimized mode; the minimap
+>   button texture is now `Media\LogoMinimap` (old flat accent square kept only as SetTexture fallback).
+> - `dev/tools/release.sh` + `.github/workflows/release.yml`: the zip now also bundles `DungeonPreflight/Media/*`
+>   (the toc only lists Lua files, so textures are added by walking `Media/`; 25 files total).
+> - `DungeonPreflight/DungeonPreflight.toc`: `## Version: 0.8.72-dev` + `## X-Curse-Project-ID: 1898590`.
+> - Tests (`dev/tests/sunken_ui.lua`): asserts the header logo texture (24px) and the minimap button's
+>   `Media\LogoMinimap` texture. 18 suites + foreverrules OK.
+> - Zip `DungeonPreflight-0.8.72-dev.zip` 277,838 bytes, SHA-256
+>   `8e024681882e0136543fed9f417496fd386128afc57ee3feb71148e6a1a2dce2`.
+> **Probe owed**: install 0.8.72-dev (keep `DungeonPreflight\Media\` beside the toc), `/reload`: the panel
+> header shows the gold-on-dark logo left of "Dungeon Preflight"/dungeon title; minimize hides it; the
+> minimap button shows the round logo (tooltip unchanged) and clicking it toggles the panel. If a texture
+> is blank, confirm the install folder holds `Media\Logo.tga` + `Media\LogoMinimap.tga` and run `/dp probe`.
+
 > **Latest update, 2026-12-23 23:18 CET (0.8.71-dev: DJ 3.x breadcrumb table (`QUEST_BREADCRUMBS`) is honoured):**
 > Player: after 0.8.70 "Speak with Shoni" was still in the plan (non complete). Cause: DungeonJournal 3.0.14/15
 > does not put standard breadcrumbs in `QUEST_PREREQ_CHAINS` as `breadcrumb = true` steps (that only happens

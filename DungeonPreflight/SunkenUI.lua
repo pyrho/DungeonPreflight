@@ -13,6 +13,10 @@ if not Sunken then return end
 
 local skin -- captured EllesmereUI skinning table S, or nil
 
+-- Media/ ships inside the addon folder next to the toc; build paths from the
+-- loaded addon folder name so a renamed install folder still resolves them.
+local ADDON_TEXTURE_DIR = "Interface\\AddOns\\" .. tostring(addonName) .. "\\Media\\"
+
 local C = {
     muted = "f5f5f7",
     dim = "a49db3",
@@ -2003,6 +2007,7 @@ local function setMinimized(on)
     end
     show(title, not mini)
     show(U.brand, not mini)
+    show(U.logo, not mini)
     show(subtitle, not mini)
     show(hairline, not mini)
     show(listScroll, not mini)
@@ -2155,14 +2160,24 @@ function Sunken.Open()
             frame:Hide()
         end)
 
+        -- Addon logo (same artwork as the CurseForge avatar) in the header,
+        -- left of the brand caption / dungeon title. Path is built from the
+        -- addon folder name so any install folder works.
+        U.logo = frame:CreateTexture(nil, "ARTWORK")
+        U.logo:SetSize(24, 24)
+        U.logo:SetPoint("TOPLEFT", frame, "TOPLEFT", 12, -9)
+        if U.logo.SetTexture then
+            pcall(U.logo.SetTexture, U.logo, ADDON_TEXTURE_DIR .. "Logo")
+        end
+
         -- Small accent brand caption over the dungeon title. Lives on U so
         -- render() can repaint it in the live accent without a new upvalue.
         U.brand = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-        U.brand:SetPoint("TOPLEFT", frame, "TOPLEFT", 12, -7)
+        U.brand:SetPoint("TOPLEFT", frame, "TOPLEFT", 44, -7)
         U.paintText(U.brand, "Dungeon Preflight", accentHex(), 10)
 
         title = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-        title:SetPoint("TOPLEFT", frame, "TOPLEFT", 12, -19)
+        title:SetPoint("TOPLEFT", frame, "TOPLEFT", 44, -19)
         title:SetText("")
 
         listScroll, listHolder = makeScroll(frame, 12, 364, 454)
@@ -2574,7 +2589,7 @@ local function createMinimapButton()
     tex:SetAllPoints(b)
     local drawn = false
     if tex.SetTexture then
-        local ok, res = pcall(tex.SetTexture, tex, "Interface\\Icons\\INV_Misc_Map_01")
+        local ok, res = pcall(tex.SetTexture, tex, ADDON_TEXTURE_DIR .. "LogoMinimap")
         drawn = ok and res ~= false
     end
     if not drawn and tex.SetColorTexture then tex:SetColorTexture(0.22, 0.85, 0.97, 1) end
