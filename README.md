@@ -1,107 +1,170 @@
-# DungeonPreflight 0.8.58-dev — DungeonJournal companion for every journal dungeon
+# Dungeon Preflight
 
-**Experimental.** This build reads the installed Exehn DungeonJournal, evaluates your live quest
-state for the selected dungeon, and prices the currently actionable steps with its own travel-cost
-engine (built on vendored Shortest Path Forever data, see THIRD_PARTY.md). It has been probed in the game client for Sunken Temple (probe + priced plan); the
-panel, DungeonJournal header button and other dungeons are covered by offline tests only until probed.
-When EllesmereUI is installed the panel registers with its Skinning API and follows your
-EUI theme (font, accent colour, shell, buttons); without it, it falls back to a flat dark
-style in the EUI accent colour.
+Dungeon Preflight is a **World of Warcraft: Forever** addon that turns a dungeon's quest list into a
+plan: it reads the dungeon's quests from Exehn's DungeonJournal, checks your character's live state,
+prices the currently actionable steps with its own travel-cost engine, and lays them out as a
+pickup / hand-in route in a side panel with an interactive world map and a compact HUD.
 
-## Requirements and data
+> **Status: experimental.** The addon is under active development. Dungeon quests are read from the
+> installed journal at runtime, and the offline test suite covers the planner, panel, HUD and travel
+> engine, but the in-game experience is still being verified dungeon by dungeon. Run `/dp probe`
+> and include the output if you hit a problem.
 
-- Exehn's DungeonJournal (`ForeverDungeonJournal` folder), tested offline against public
-  Forever 3.0.14. Its Lua tables are internal, not a documented public API; another version
-  may need an adapter update.
-- **PathLab** (`PathlabAPI` version 3 or later) is optional and used when installed: DungeonPreflight
-  sends PathLab one goal per stop (`SetGoal` with owner "DungeonPreflight", hold), advances on its
-  "arrived" event and clears the goal on cancel/finish. **Without PathLab** DungeonPreflight sets a
-  native map pin per stop (`C_Map.SetUserWaypoint`), advances when you come near the stop and
-  clears the pin on cancel/finish — no navigation addon is needed.
-- **No SPF or other estimator addon is needed**: DungeonPreflight prices every stop pair itself
-  (`DungeonPreflight/Travel/Engine.lua`): known faction flight paths, boats, zeppelins, tram, lifts,
-  portals, class teleports and hearthstone bind, plus baked walk times between docks, flight
-  masters and portals. The data (`DungeonPreflight/Travel/*.lua`) is vendored from Shortest Path
-  Forever (GPL-3.0-or-later) and DungeonPreflight is released under GPL-3.0-or-later
-  (`LICENSE`, `THIRD_PARTY.md`). Without C_Map or the data the estimate falls back to a
-  zone-distance heuristic (rough ordering).
-- Dungeon quests, chain steps and their locations are read from the installed journal at
-  runtime for the selected dungeon. Neither DungeonJournal code nor its authored data/notes
-  is bundled. QuestieDB is optional and is not used by this build.
-- DungeonPreflight adds a **DungeonPreflight** button to DungeonJournal's dungeon header (right of its
-  Route button). Clicking it selects that dungeon here and opens this panel for it. Switching
-  dungeons that way cancels any active DungeonPreflight journey and clears the plan.
-- Player level, faction, class, current position and the quest log determine currently
-  actionable steps. The route is the actionable frontier, not the complete pre-dungeon
-  journey: steps unlock as quests progress and automatic replanning follows. Unknown gates,
-  objective locations, and inside/item steps are shown in the panel, never invented as stops.
-- The engine estimates are offline travel-model figures: flights are gated by faction (and
-  by known flight nodes when available), boats/zeppelins/tram/lifts wait half their period,
-  walking uses baked yards between fixed places and straight lines elsewhere. They are
-  ordering estimates, not a guaranteed fastest route. Later fixed-origin legs do not model
-  future hearth cooldowns. For up to 12 stops the ordering is the exact optimum over the
-  engine's directed estimates; beyond that a greedy heuristic is used.
+## Features
 
-## Install on the Windows game PC
+- **Journal-driven.** Reads quest chains, prerequisites, objectives, turn-ins, in-dungeon steps and
+  journal warnings for the selected dungeon straight from DungeonJournal. No journal data is
+  bundled and DungeonJournal is never modified.
+- **Character-aware planning.** Your level, faction, class, position and quest log decide which
+  steps are actionable right now. Completed quests, locked future steps, in-progress quests,
+  inside-only and item steps are all listed separately — never silently dropped and never invented
+  as stops.
+- **Own travel-cost engine.** Prices every stop-to-stop hop using known faction flight paths,
+  boats, zeppelins, tram, lifts, portals, class teleports and your hearthstone bind, plus baked walk
+  times between docks, flight masters and portals. For up to 12 stops the ordering is the exact
+  optimum over these estimates; beyond that a greedy heuristic is used. No other navigation or
+  estimator addon is required.
+- **Route panel.** A two-column panel with:
+  - **Done**, **Next** (numbered stops as cards with travel legs and actions; hovering a card
+    highlights the hop on the map) and **Locked** future steps;
+  - in-progress quests, inside-only steps, item steps and warnings;
+  - a zoomable, pannable world-map overview with client map artwork, numbered stops, route lines,
+    travel-mode markers, locked-step dots and your position when the plan was priced;
+  - pricing progress while routes are calculated, and automatic replanning as quests progress.
+- **HUD.** A small movable frame showing the current step (or the next stop in the plan) with its
+  NPC, location and actions, plus PathLab's ETA when a goal is active. Its header has two icon
+  buttons: one expands the HUD into a zoomed map of your position and next goal, the other opens
+  the main panel. Place it in EllesmereUI Unlock Mode or Blizzard's Edit Mode.
+- **Optional navigation handoff.** With **PathLab** installed, Dungeon Preflight sends one goal per
+  stop and advances on arrival. Without PathLab it drops a native map pin on each stop, advances
+  when you come near, and clears the pin on finish or cancel.
+- **Optional EllesmereUI skinning.** When EllesmereUI is installed the panel and HUD follow the
+  active EUI theme (font, accent colour, window styling); without it they fall back to a flat dark
+  style in an accent colour.
 
-The addon was called QuestRoute up to 0.8.60-dev. Move the old
-`...\_forever_\Interface\AddOns\QuestRoute\` folder out of `AddOns`, then unzip
-`DungeonPreflight-<ver>.zip` into `...\_forever_\Interface\AddOns\` so the folder is
-`AddOns\DungeonPreflight\`. Restart the client. Do not change DungeonJournal.
+## Requirements
 
-To keep the selected dungeon, HUD position and saved plan, copy
-`WTF\Account\<account>\SavedVariables\QuestRoute.lua` to `DungeonPreflight.lua` before
-starting (the old global `QuestRouteDB` is migrated once into `DungeonPreflightDB` and then
-dropped). Skip the copy to start fresh; nothing else reads the old file.
+| Addon | Required | Notes |
+| --- | --- | --- |
+| World of Warcraft: Forever | yes | Built for the Forever client (Interface `16001`). |
+| Exehn's DungeonJournal (`ForeverDungeonJournal`) | yes | Dungeon Preflight adds a **Dungeon Preflight** button to its dungeon header and reads its dungeon data at runtime. The journal's Lua tables are internal, so a different journal version may need an adapter update. |
+| PathLab (`PathlabAPI` v3+) | no | Used for per-stop navigation when installed. |
+| EllesmereUI | no | Enables theme-aware skinning. |
 
-## Use
+## Installation
 
-Stand still outside combat and open `/dp` — or open any dungeon in DungeonJournal and click
-its **DungeonPreflight** header button. The panel shows, for the selected dungeon:
+1. Download the latest `DungeonPreflight-*.zip` from the releases page.
+2. Extract it into your Forever AddOns folder so the path looks like:
 
-- a step list in three sections: **Done** (completed quests as muted lines with small
-  grey bullets), **Next** (route stops as cards in priced order — soft ground, accent bar,
-  `N · NPC - Zone coords` title, then the hop's travel legs and actions as glyph lines;
-  hovering a card highlights its journey part on the map; while pricing runs, a loader
-  with phase and counts shows and no steps are displayed until pricing finishes), and
-  **Future** (locked steps continuing the numbering, as muted cards),
-- in-progress quests with no routable stop, inside-only steps, item steps, and journal
-  warnings,
-- a single world map overview (client map artwork for the top-level world map, so both
-  continents are visible, in a wide panel whose map canvas is sized to the artwork's aspect
-  ratio (scroll-wheel zooms, left-drag pans, double-click resets the view); stops plotted through their zone rects on it, directly or composed
-  via their continent rect): numbered dots are stops in route order joined by a route line,
-  flight-master, ferry-dock and hearthstone icons mark the travel legs' endpoints,
-  dim dots are locked future takes, a white dot marks your position when the plan was priced.
-  Stops under a different top-level map are listed under the map, never plotted at invented
-  positions. Panel background is solid at 90% opacity with a thin 1px accent border.
+   ```
+   ...\World of Warcraft\_forever_\Interface\AddOns\DungeonPreflight\DungeonPreflight.toc
+   ```
 
-Press **Plan pickups** to price the route, read it, then **Go pickups** to send it to PathLab.
-After the run, **Go hand-ins** recalculates completed outside hand-ins from your current
-position. **Cancel journey** cancels only DungeonPreflight's PathLab goal. The label 'pickups'
-includes current actionable prerequisite objectives and hand-ins when a trustworthy outside
-point is known.
+   The folder must be named `DungeonPreflight`; the zip already contains that folder.
+3. Restart the game client, or `/reload` if you are already logged in.
 
-The **HUD** (small movable frame, shown whenever a plan or active journey exists) shows the
-current step — `STEP i/n` while the PathLab journey runs (the routing facade's current stop),
-`NEXT 1/n` for a priced preview — with the step's NPC, zone/coords and actions, plus PathLab's
-ETA to that goal (`PathlabAPI.GetGoal().seconds` while the goal is DungeonPreflight's: planning, no
-route, arrived, or the live countdown). No PathLab goal means a dash, never an invented ETA.
-Its header carries two EUI micromenu icon buttons: the **map** icon expands the HUD itself with
-the world map art zoomed so your current position (white dot) and the next goal (accent dot) are
-both in view; the **quests** icon opens the main DungeonPreflight panel. Place it in **EllesmereUI
-Unlock Mode** (element `Dungeon Preflight HUD`, group `DungeonPreflight`); without the EUI unlock API, open
-Blizzard's Edit Mode and drag the HUD. Position is saved in `DungeonPreflightDB.hudPos`. Styled like EllesmereUI's own quest tracker: flat near-black
-translucent fill (0.035 at 0.60) with no border, a 1px accent line under the header row, accent
-header text and bare-text `Map` toggle (13px), dim-white ETA (11px, `ETA 0.5/0.85` alpha), golden
-step title (#FFE878, 13px), white `- ` objective lines (11px, indented 10px), EUI `questTracker`
-font + outline/shadow.
+**Upgrading from the old QuestRoute name (pre-0.8.61):** move the old `AddOns\QuestRoute\` folder
+out of `AddOns`, then install `DungeonPreflight` as above. To keep your saved selection, HUD
+position and plan, copy `WTF\Account\<account>\SavedVariables\QuestRoute.lua` to
+`DungeonPreflight.lua` in the same folder before logging in; its saved variables are migrated once
+and the old file is then ignored.
 
-## Verification
+## Usage
 
-Host tests cover a synthetic DJ schema, chain ordering (choice/breadcrumb/item steps),
-quest state, the panel render and dungeon switching, stale snapshots, the own travel engine (dev/tests/travel_engine.lua, travel_data.lua) and the PathLab goal chain (dev/tests/pathlab_nav.lua).
-An offline smoke test also loaded the published DungeonJournal 3.0.14 data under stubbed
-client APIs. Neither proves the installed journal, a journey, or the panel in game.
-First run `/dp probe`, then **Plan pickups**, and paste the output. Do not follow a route
-until checked.
+Open the panel with `/dp`, or open any dungeon in DungeonJournal and click the **Dungeon Preflight**
+button in its header. Selecting a different dungeon cancels any active Dungeon Preflight journey and
+clears the current plan.
+
+The panel lists, for the selected dungeon:
+
+- **Done** — completed quests (collapsible),
+- **Next** — route stops in priced order: numbered cards with `NPC - Zone x,y` titles, travel legs
+  and actions. Hovering a card highlights the matching part of the route on the map,
+- **Locked** — future steps that unlock as quests progress,
+- plus sections for in-progress quests without a routable stop, inside-only steps, item steps and
+  journal warnings.
+
+If no dungeon is selected, or a selected dungeon has no plan yet, the panel shows a centred prompt
+with a single call-to-action (`Open Dungeon Journal` or `Plan pickups`) instead of the two-column
+layout.
+
+### Panel buttons
+
+| Button | What it does |
+| --- | --- |
+| **Plan pickups** | Price the actionable pickup steps and build the route. |
+| **Go pickups** | Start the calculated pickup journey (PathLab goal, or native map pins). |
+| **Go hand-ins** | Recalculate and start completed outside hand-ins from your current position. |
+| **Cancel journey** | Cancel only Dungeon Preflight's active goal / pins. |
+
+The route buttons lock while routes are being priced. "Pickups" includes current actionable
+prerequisite objectives and hand-ins when a trustworthy outside point is known.
+
+### Slash commands
+
+| Command | Description |
+| --- | --- |
+| `/dp` | Open the Dungeon Preflight panel. |
+| `/dp st` | Plan Sunken Temple pickups (shortcut; keeps an explicit journal selection if one exists). |
+| `/dp go` | Start the calculated pickup journey. |
+| `/dp back` | Replan and start completed hand-ins. |
+| `/dp probe` | Print client and addon capabilities — include this in bug reports. |
+| `/dp clear` | Cancel the Dungeon Preflight journey. |
+
+`/dungeonpreflight` is the long form; `/qr` and `/questroute` remain as legacy aliases.
+
+### Map controls
+
+- Mouse wheel: zoom (anchored at the cursor)
+- Left-click drag: pan
+- Double-click: reset the view
+- In the map-only HUD window: Ctrl + mouse wheel resizes the window
+
+## How the estimates work
+
+The travel engine (`DungeonPreflight/Travel/Engine.lua`) computes directed estimates between stops
+from vendored game data:
+
+- flights are gated by faction (and by known flight nodes when available),
+- boats, zeppelins, tram and lifts wait half their period,
+- walking uses baked running yards between fixed places and straight lines elsewhere,
+- class teleports, portals, hearthstone bind and other modes are priced with their constraints.
+
+These are **ordering estimates from an offline travel model**, not a guaranteed fastest route.
+Later legs do not model future hearthstone cooldowns. Unknown gates, unknown objective locations and
+inside/item steps are shown in the panel rather than guessed. If map data is unavailable the planner
+falls back to a rough zone-distance heuristic.
+
+## Data and credits
+
+- Dungeon quest data is read at runtime from the installed DungeonJournal; none of it is bundled.
+- Travel data in `DungeonPreflight/Travel/*.lua` is vendored from
+  [Shortest Path Forever](https://github.com/cjber/shortest-path-forever) (GPL-3.0-or-later, author
+  cjber) at commit `830175abb5889d22cfb0763164309934eb2ef737`. Details and upstream data sources
+  (wago.tools DB2 exports, CMaNGOS classic-db, InFlight) are listed in
+  [`THIRD_PARTY.md`](THIRD_PARTY.md).
+- Dungeon Preflight is released under the **GNU General Public License v3.0 or later** — see
+  [`LICENSE`](LICENSE).
+
+## Development
+
+The addon source lives in `DungeonPreflight/`; an offline Lua 5.1 test harness lives in
+`dev/tests/`. The suites stub the game client and run without WoW:
+
+```bash
+lua5.1 dev/tests/sunken_ui.lua      # panel, empty states, map and HUD-adjacent UI logic
+lua5.1 dev/tests/hud.lua            # HUD layout and map-only mode
+lua5.1 dev/tests/travel_engine.lua  # travel-cost engine
+# see dev/tests/ for the full list of suites
+
+bash dev/tools/release.sh           # run the checks and build DungeonPreflight-<version>.zip
+```
+
+Offline tests do not replace checking a change in the game client. `HANDOFF.md` tracks release
+notes and pending in-game verification steps.
+
+## Disclaimer
+
+This is a fan-made addon and is not affiliated with or endorsed by Blizzard Entertainment, Exehn,
+PathLab, EllesmereUI or Shortest Path Forever. World of Warcraft is a trademark of Blizzard
+Entertainment. Use at your own risk and follow the game's terms of service.
