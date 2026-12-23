@@ -79,10 +79,12 @@ jobs:
           Verify the download: \`sha256sum $zip\` should match
           \`$(sha256sum "$zip" | cut -d' ' -f1)\`.
           EOF
-          gh release create "$GITHUB_REF_NAME" "$zip" \
-            --title "Dungeon Preflight $ver" \
-            --notes-file release-notes.md \
-            --verify-tag
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "$zip" --clobber
+            gh release edit "$GITHUB_REF_NAME" --title "Dungeon Preflight $ver" --notes-file release-notes.md
+          else
+            gh release create "$GITHUB_REF_NAME" "$zip" --title "Dungeon Preflight $ver" --notes-file release-notes.md --verify-tag
+          fi
 
       - name: Upload to CurseForge
         env:
@@ -146,12 +148,26 @@ jobs:
           print("CurseForge metadata: releaseType=%s gameVersion=%s (id %s)"
                 % (release_type, matches[0].get("name"), matches[0]["id"]))
           PY
-          response=$(curl -sS --fail-with-body --retry 3 --retry-delay 15 \
+          set +e
+          http_code=$(curl -sS -o cf-response.json -w "%{http_code}" --retry 3 --retry-delay 15 \
             -H "X-Api-Token: $CF_TOKEN" \
             -F "metadata=<cf-metadata.json" \
             -F "file=@$zip" \
             "https://wow.curseforge.com/api/projects/$project/upload-file")
-          echo "CurseForge response: $response"
+          curl_rc=$?
+          set -e
+          echo "CurseForge HTTP $http_code (curl exit $curl_rc)"
+          echo "--- response ---"
+          cat cf-response.json || true
+          echo
+          if [ "$curl_rc" -ne 0 ] || [ "$http_code" != "200" ]; then
+            echo "--- metadata sent ---"
+            head -c 4000 cf-metadata.json || true
+            echo
+            echo "CurseForge upload failed"
+            exit 1
+          fi
+          response=$(cat cf-response.json)
           file_id=$(python3 -c 'import json,sys; r=json.loads(sys.argv[1]); print(r.get("id") or "")' "$response")
           if [ -z "$file_id" ]; then
             echo "CurseForge upload did not return a file id"
