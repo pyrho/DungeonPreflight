@@ -197,6 +197,69 @@ local function innByName(name)
     end
 end
 
+-- GetBindLocation() names the PLACE ("Lakeshire", or "The Trade District"),
+-- not the innkeeper (checked on the live client 2026-12-24). Resolve a bind
+-- name to the inn it denotes: innkeeper name first, then the subzone name the
+-- client reports at each inn's coordinates (GetMapInfoAtPosition, both strings
+-- come from the client so the match survives localization), then the zone name.
+local innPlaceCache = setmetatable({}, { __mode = "k" })
+
+local function normalizedName(value)
+    if type(value) ~= "string" or isSecret(value) then return nil end
+    local trimmed = value:gsub("^%s+", ""):gsub("%s+$", "")
+    if trimmed == "" then return nil end
+    return trimmed:lower()
+end
+
+local function innPlaceName(inn)
+    local cached = innPlaceCache[inn]
+    if cached ~= nil then return cached or nil end
+    local name
+    if readableNumber(inn.z) and readableNumber(inn.x) and readableNumber(inn.y) then
+        local map, wx, wy = Travel.WorldPoint(inn.z, inn.x / 100, inn.y / 100)
+        if map and C_Map and type(C_Map.GetMapPosFromWorldPos) == "function"
+            and type(CreateVector2D) == "function" and type(C_Map.GetMapInfoAtPosition) == "function" then
+            local ok, uiMap, point = pcall(C_Map.GetMapPosFromWorldPos, map, CreateVector2D(wx, wy))
+            if ok and readableNumber(uiMap) and point then
+                local okXY, u, v = pcall(function()
+                    local px, py = point:GetXY()
+                    return px, py
+                end)
+                if okXY and readableNumber(u) and readableNumber(v) then
+                    local okInfo, info = pcall(C_Map.GetMapInfoAtPosition, uiMap, u, v)
+                    if okInfo and type(info) == "table" then
+                        name = normalizedName(info.name) and info.name or nil
+                    end
+                end
+            end
+        end
+    end
+    innPlaceCache[inn] = name or false
+    return name
+end
+
+function Travel.BindInn(name)
+    local key = normalizedName(name)
+    if not key then return nil end
+    local inns = ns.Inns or {}
+    for _, inn in ipairs(inns) do
+        if normalizedName(inn.name) == key then return inn end
+    end
+    for _, inn in ipairs(inns) do
+        if normalizedName(innPlaceName(inn)) == key then return inn end
+    end
+    local zoneNames = ns.ZoneNames or {}
+    for _, inn in ipairs(inns) do
+        if normalizedName(zoneNames[inn.z]) == key then return inn end
+    end
+    return nil
+end
+
+-- Test seam: drop the cached client subzone names (fixtures change C_Map).
+function Travel.ResetBindNames()
+    for inn in pairs(innPlaceCache) do innPlaceCache[inn] = nil end
+end
+
 -- The flight master window is the only client view that says which flight
 -- nodes this character knows: slots 1..NumTaxiNodes whose TaxiNodeGetType is
 -- CURRENT or REACHABLE (same rule SPF uses).

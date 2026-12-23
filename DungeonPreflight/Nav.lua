@@ -27,7 +27,22 @@ Nav.OWNER = OWNER
 -- Own cost oracle (DungeonPreflight/Travel/Engine.lua over the vendored travel
 -- data): prices stop pairs; a nil answer falls back to the zone heuristic.
 -- Exposed on Nav.TravelSeconds, the one seam tests replace.
-local function travelSeconds(from, to)
+-- options.noHearth prices the trip without the hearthstone (its start edge is
+-- the player's bind and cooldown state, which a caller simulating "after the
+-- stone is spent" must not count).
+local function travelContext(options)
+    local ctx = ns.Travel.Context()
+    if type(options) == "table" and options.noHearth then
+        local clone = {}
+        for k, v in pairs(ctx) do clone[k] = v end
+        clone.hearthstoneReady = false
+        clone.bind = nil
+        return clone
+    end
+    return ctx
+end
+
+local function travelSeconds(from, to, options)
     local Travel = ns.Travel
     if not (Travel and type(Travel.WorldPoint) == "function" and type(Travel.Context) == "function") then
         return nil
@@ -35,7 +50,7 @@ local function travelSeconds(from, to)
     local mapA, ax, ay = Travel.WorldPoint(from.z, from.x, from.y)
     local mapB, bx, by = Travel.WorldPoint(to.z, to.x, to.y)
     if not (mapA and mapB) then return nil end
-    local ok, secs = pcall(Travel.EstimateWorld, mapA, ax, ay, mapB, bx, by, Travel.Context())
+    local ok, secs = pcall(Travel.EstimateWorld, mapA, ax, ay, mapB, bx, by, travelContext(options))
     if ok and type(secs) == "number" then return secs end
     return nil
 end
@@ -102,7 +117,7 @@ local function heuristicSeconds(from, to)
 end
 Nav.Heuristic = heuristicSeconds
 
-local function estimate(mapOrPlayer, x, y, toMap, tx, ty)
+local function estimate(mapOrPlayer, x, y, toMap, tx, ty, options)
     if type(toMap) ~= "number" or not (isFraction(tx) and isFraction(ty)) then
         return nil, "invalid"
     end
@@ -111,7 +126,7 @@ local function estimate(mapOrPlayer, x, y, toMap, tx, ty)
         local spot = ns.PlayerSpot and ns.PlayerSpot()
         if not (spot and type(spot.z) == "number") then return nil, "loading" end
         local from = { z = spot.z, x = spot.x / 100, y = spot.y / 100 }
-        local own = Nav.TravelSeconds(from, to)
+        local own = Nav.TravelSeconds(from, to, options)
         if own then return own end
         return heuristicSeconds(from, to)
     end
@@ -119,7 +134,7 @@ local function estimate(mapOrPlayer, x, y, toMap, tx, ty)
         return nil, "invalid"
     end
     local from = { z = mapOrPlayer, x = x, y = y }
-    local own = Nav.TravelSeconds(from, to)
+    local own = Nav.TravelSeconds(from, to, options)
     if own then return own end
     return heuristicSeconds(from, to)
 end

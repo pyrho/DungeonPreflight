@@ -1,7 +1,9 @@
--- HearthHint contract: picks the bind zone from the pickup zones the route
--- already stands in, judged by the outside hand-ins after the dungeon run,
--- and says when to set it (now or at stop N, the last stop being the one
--- before the dungeon).
+-- HearthHint contract (0.8.75): prices the real post-run hand-in trip.
+--   * baseline = better of "no hearthstone" and "hearth to the bind you have";
+--   * a candidate inn costs the 15s cast + the hand-in tour from the inn + the
+--     pickups detour to reach it;
+--   * a re-bind is recommended only when it beats the baseline by 150s;
+--   * hand-ins that get farther from the new bind are a cost, not a zero.
 local ns = {}
 ns.fmtTime = function(sec)
     local m = math.floor(sec / 60)
@@ -33,12 +35,31 @@ assert(loadfile("DungeonPreflight/HearthHint.lua"))("DungeonPreflight", ns)
 local H = ns.HearthHint
 assert(H and H.Compute and H.Lines, "HearthHint exports Compute/Lines")
 
--- SPF stub: same-zone legs cost 2s per percent of distance, cross-zone legs
--- cost a 300s base plus the same distance term (roughly flight time).
-api.Estimate = function(m1, x1, y1, m2, x2, y2)
-    local d = math.sqrt((x1 - x2) ^ 2 + (y1 - y2) ^ 2) * 200
-    if m1 == m2 then return d end
+-- Cost oracle stub: same-zone legs cost 2s per percent, cross-zone legs a
+-- 300s base plus the same term; a pickup-leg penalty (opts == nil) lets a
+-- test simulate a long detour to the inn.
+local pickupPenalty, noHearthCalls, plainCalls = 0, 0, 0
+local function legcost(z1, x1, y1, z2, x2, y2)
+    local d = math.sqrt((x1 - x2) ^ 2 + (y1 - y2) ^ 2) * 2
+    if z1 == z2 then return d end
     return 300 + d
+end
+local function baseEstimate(m1, x1, y1, m2, x2, y2, opts)
+    if type(opts) == "table" and opts.noHearth then noHearthCalls = noHearthCalls + 1
+    else plainCalls = plainCalls + 1 end
+    local s = legcost(m1, x1 * 100, y1 * 100, m2, x2 * 100, y2 * 100)
+    if not (type(opts) == "table" and opts.noHearth) then s = s + pickupPenalty end
+    return s
+end
+api.Estimate = baseEstimate
+
+local function near(a, b, tol)
+    return type(a) == "number" and math.abs(a - b) <= (tol or 0.05)
+end
+local function joined(lines)
+    local out = {}
+    for _, ln in ipairs(lines) do out[#out + 1] = ln.text end
+    return table.concat(out, "\n")
 end
 
 local snapshot = {
@@ -61,33 +82,44 @@ local function planFor(originZ)
     }
 end
 
--- 1. Standing in Tanaris (a pickup zone, no hand-ins there): bind later, at
---    stop 1 in Stormwind where both outside hand-ins are.
+-- Expected numbers for planFor(1446), unresolved bind ("The Trade District"):
+--   no hearth: entrance -> H1 (311.065) + H1 -> H2 (46.53) = 357.59
+--   candidate Fixture inn (60,50): detour 5.96, tour from inn 69.73
+local EXPECT_NONE, EXPECT_DETOUR, EXPECT_TOUR = 357.594, 5.9585, 69.7328
+
+-- 1. Unresolved bind, standing in Tanaris: bind at stop 1 in Stormwind.
 bindName, bindLeft = "The Trade District", 0
+noHearthCalls, plainCalls = 0, 0
 local hint = H.Compute(snapshot, planFor(1446))
-assert(hint and hint.action == "bind", "suggests binding when the bind zone is on the route")
+assert(hint and hint.action == "bind", "suggests binding when the new inn beats no hearthstone")
 assert(hint.zone == 1444 and hint.zoneName == "Stormwind City", "picks the pickup zone holding the hand-ins")
 assert(hint.stopIndex == 1 and hint.when == "stop", "when: at stop 1")
 assert(hint.sameZoneHands == 2, "counts the same-zone hand-ins")
-assert(hint.saving and hint.saving > 150, "prices the hearth saving from the dungeon exit")
+assert(hint.inn and hint.inn.name == "Innkeeper Fixture", "suggests an Alliance innkeeper, not the Horde one")
+assert(hint.priced and hint.baselineLabel == "none", "baseline is no hearthstone when the bind is unresolved")
+assert(hint.keepInn == nil, "unresolved bind is not used as a keep baseline")
+assert(near(hint.noHearth, EXPECT_NONE), "no-hearth tour priced: " .. tostring(hint.noHearth))
+assert(near(hint.detour, EXPECT_DETOUR), "pickups detour priced: " .. tostring(hint.detour))
+assert(near(hint.bindCost, 15 + EXPECT_TOUR + EXPECT_DETOUR), "bind cost = cast + tour + detour: " .. tostring(hint.bindCost))
+assert(near(hint.saving, EXPECT_NONE - (15 + EXPECT_TOUR + EXPECT_DETOUR)), "saving is baseline - bind cost: " .. tostring(hint.saving))
+assert(noHearthCalls > 0, "tour legs are priced with noHearth (the stone is spent on the landing)")
+assert(plainCalls > 0, "detour legs are priced on the normal pickups oracle")
 local lines = H.Lines(hint)
 assert(lines[1].text:find("at stop 1", 1, true) and lines[1].text:find("Brohann Caskbelly", 1, true),
     "line says where and when")
 assert(lines[1].text:find("Stormwind City", 1, true), "line names the zone")
 assert(lines[1].text:find("Innkeeper Fixture", 1, true) and lines[1].text:find("60.0, 50.0", 1, true),
     "line names the innkeeper and its coordinates")
-assert(hint.inn and hint.inn.name == "Innkeeper Fixture", "suggests an Alliance innkeeper, not the Horde one")
-local joined = ""
-for _, ln in ipairs(lines) do joined = joined .. ln.text .. "\n" end
-assert(joined:find("about ", 1, true) and joined:find("saved", 1, true), "line quotes the saving")
-assert(joined:find("bound to The Trade District", 1, true), "shows the current bind")
-assert(joined:find("hearthstone ready", 1, true), "shows the hearthstone cooldown")
+local text = joined(lines)
+assert(text:find("about 4m27s saved vs no hearthstone", 1, true), "line quotes the net saving and baseline")
+assert(text:find("bound to The Trade District", 1, true), "shows the current bind")
+assert(text:find("hearthstone ready", 1, true), "shows the hearthstone cooldown")
 
--- 2. Already standing in the right zone: bind now, before leaving.
+-- 2. Already standing in the zone: bind now, before leaving.
 hint = H.Compute(snapshot, planFor(1444))
 assert(hint.action == "bind" and hint.stopIndex == 0 and hint.when == "now",
     "when already in the bind zone: set it now")
-assert(H.Lines(hint)[1].text:find("now", 1, true), "line says now")
+assert(H.Lines(hint)[1].text:find("in Stormwind City now, before you leave", 1, true), "line says now")
 
 -- 3. Last stop of the route before the dungeon.
 local lastPlan = planFor(1446)
@@ -101,22 +133,88 @@ assert(hint.action == "bind" and hint.stopIndex == 2 and hint.when == "last_stop
 assert(H.Lines(hint)[1].text:find("last stop before Sunken Temple", 1, true),
     "line says it is the last stop before the dungeon")
 
--- 4. Already bound in the hand-in zone: keep it.
-bindName, bindLeft = "Stormwind City", 420
+-- 4. Already bound at that inn: keep it, and the keep baseline is used.
+bindName, bindLeft = "Innkeeper Fixture", 420
 hint = H.Compute(snapshot, planFor(1446))
 assert(hint.action == "keep" and hint.reason == "bound_there", "keep when already bound there")
-joined = ""
-for _, ln in ipairs(H.Lines(hint)) do joined = joined .. ln.text .. "\n" end
-assert(joined:find("Keep your bind", 1, true), "keep line")
-assert(joined:find("ready in 7m00s", 1, true), "cooldown shown as time left")
+assert(hint.keepInn == "Innkeeper Fixture", "bind name resolved to the inn")
+assert(hint.baselineLabel == "keep" and hint.priced, "baseline is keeping the current bind")
+assert(near(hint.keepBind, 15 + EXPECT_TOUR), "keep-bind baseline = cast + tour from the bind: " .. tostring(hint.keepBind))
+text = joined(H.Lines(hint))
+assert(text:find("Keep your bind", 1, true), "keep line")
+assert(text:find("ready in 7m00s", 1, true), "cooldown shown as time left")
 
--- 5. Saving below threshold: keep.
-bindName, bindLeft = "The Trade District", 0
-api.Estimate = function() return 100 end
+-- 4b. Travel.BindInn is the client-name resolver when the engine is loaded.
+ns.Travel = { BindInn = function(name)
+    if name == "Stormwind City" then return ns.Inns[1] end
+    return nil
+end }
+bindName, bindLeft = "Stormwind City", 0
 hint = H.Compute(snapshot, planFor(1446))
-assert(hint.action == "keep" and hint.reason == "small_saving", "keep when a re-bind saves too little")
+assert(hint.action == "keep" and hint.reason == "bound_there" and hint.keepInn == "Innkeeper Fixture",
+    "place-name bind resolves through Travel.BindInn")
+ns.Travel = nil
 
--- 6. Nothing to hand in outside: bind does not matter.
+-- 5. Regression: the old score clipped losing hand-ins to zero, so two
+--    hand-ins far apart looked like a 950s saving. The tour says 35s -> keep.
+local oneStop = {
+    origin = { z = 1446, x = 50, y = 50 },
+    stops = { { z = 1444, x = 60, y = 50, npc = "Giver", questIDs = { 1, 2 } } },
+}
+local spread = {
+    dungeon = "Sunken Temple",
+    entrance = { z = 1446, x = 50, y = 50 },
+    quests = {
+        [1] = { id = 1, hand = { kind = "outside", z = 1444, x = 10, y = 10 } },
+        [2] = { id = 2, hand = { kind = "outside", z = 1444, x = 90, y = 90 } },
+    },
+}
+local function fkey(z, x, y) return string.format("%d:%.3f:%.3f", z, x, y) end
+local function key(z, x, y) return fkey(z, x / 100, y / 100) end
+local function matrixEstimate(costs)
+    return function(m1, x1, y1, m2, x2, y2, opts)
+        if type(opts) == "table" and opts.noHearth then noHearthCalls = noHearthCalls + 1
+        else plainCalls = plainCalls + 1 end
+        return costs[fkey(m1, x1, y1) .. ">" .. fkey(m2, x2, y2)]
+    end
+end
+local A, B = key(1444, 10, 10), key(1444, 90, 90)
+local ENTR, INN = key(1446, 50, 50), key(1444, 60, 50)
+local costs = {
+    [ENTR .. ">" .. A] = 100, [ENTR .. ">" .. B] = 1000,
+    [A .. ">" .. B] = 50, [B .. ">" .. A] = 50,
+    [INN .. ">" .. A] = 500, [INN .. ">" .. B] = 50,
+    [INN .. ">" .. INN] = 0, [INN .. ">" .. key(1446, 50, 50)] = 300,
+}
+api.Estimate = matrixEstimate(costs)
+bindName, bindLeft = "The Trade District", 0
+hint = H.Compute(spread, oneStop)
+assert(hint.action == "keep" and hint.reason == "small_saving",
+    "a hand-in that gets farther from the new bind counts against it (old score said bind)")
+assert(near(hint.saving, 35), "net saving is 150 - (15 + 100) = 35s: " .. tostring(hint.saving))
+text = joined(H.Lines(hint))
+assert(text:find("saves about 0m35s after the run - under the 2m30s bar", 1, true), "keep line quotes the real saving")
+
+-- 5b. Binding that would lose time says so.
+costs[INN .. ">" .. A] = 500
+costs[INN .. ">" .. B] = 800
+api.Estimate = matrixEstimate(costs)
+hint = H.Compute(spread, oneStop)
+assert(hint.action == "keep" and hint.reason == "small_saving" and hint.saving < 0, "negative saving keeps the bind")
+text = joined(H.Lines(hint))
+assert(text:find("would cost about", 1, true), "keep line says binding would cost time")
+
+-- 6. The pickups detour is counted: the same inn with a long detour stops
+--    being worth the re-bind.
+api.Estimate = baseEstimate
+bindName, bindLeft = "The Trade District", 0
+pickupPenalty = 400
+hint = H.Compute(snapshot, planFor(1446))
+assert(hint.action == "keep" and hint.reason == "small_saving" and hint.saving < 0,
+    "a 400s detour to the inn cancels the re-bind")
+pickupPenalty = 0
+
+-- 7. Nothing to hand in outside: bind does not matter.
 local insideOnly = {
     dungeon = "Sunken Temple",
     entrance = { z = 1446, x = 52, y = 46 },
@@ -128,30 +226,22 @@ hint = H.Compute(insideOnly, plan3)
 assert(hint.action == "none" and hint.reason == "no_outside_handins", "no outside hand-ins: none")
 assert(H.Lines(hint)[1].text:find("Nothing to hand in outside", 1, true), "none line")
 
--- 7. No SPF pricing: falls back to the same-zone match and says so.
+-- 8. No pricing: falls back to the same-zone match and says so.
 api.Estimate = nil
 hint = H.Compute(snapshot, planFor(1446))
 assert(hint.action == "bind" and hint.zone == 1444 and not hint.priced,
     "unpriced fallback still picks the hand-in zone on the route")
-joined = ""
-for _, ln in ipairs(H.Lines(hint)) do joined = joined .. ln.text .. "\n" end
-assert(joined:find("No travel estimate", 1, true), "says the saving is unpriced")
--- 8. No inn in the zones the route visits: keep the bind, say why.
+assert(joined(H.Lines(hint)):find("No travel estimate", 1, true), "says the saving is unpriced")
+-- 9. No inn in the zones the route visits: keep the bind, say why.
 ns.Inns = { { name = "Innkeeper Darkbriar", z = 1425, x = 20.0, y = 40.0, wire = "H" } }
-api.Estimate = function(m1, x1, y1, m2, x2, y2)
-    local d = math.sqrt((x1 - x2) ^ 2 + (y1 - y2) ^ 2) * 200
-    if m1 == m2 then return d end
-    return 300 + d
-end
+api.Estimate = baseEstimate
 hint = H.Compute(snapshot, planFor(1446))
 assert(hint.action == "keep" and hint.reason == "no_inn", "no friendly inn on the route: keep the bind")
-joined = ""
-for _, ln in ipairs(H.Lines(hint)) do joined = joined .. ln.text .. "\n" end
-assert(joined:find("no innkeeper in the zones this route visits", 1, true), "explains the missing inn")
+assert(joined(H.Lines(hint)):find("no innkeeper in the zones this route visits", 1, true), "explains the missing inn")
 -- a Horde player does see the Horde inn in Stormwind.
 faction = "Horde"
 ns.Inns = { { name = "Innkeeper Horde", z = 1444, x = 30.0, y = 30.0, wire = "H" } }
 bindName, bindLeft = "The Trade District", 0
 hint = H.Compute(snapshot, planFor(1446))
 assert(hint.action == "bind" and hint.inn and hint.inn.name == "Innkeeper Horde", "Horde player gets the Horde inn")
-print("ok   hearthstone hint: place, timing, keep/none cases and lines")
+print("ok   hearthstone hint: post-run tour scoring, baseline, detour, keep/none cases and lines")

@@ -483,7 +483,10 @@ function ns.Probe()
         tostring(GetBindLocation ~= nil), tostring(GetItemCooldown ~= nil),
         tostring(type(C_Item) == "table" and type(C_Item.GetItemCooldown) == "function"))
     local bn, bl = ns.BindInfo()
-    ns.Print("Bind: %s   Hearth cooldown: %s", tostring(bn), bl and fmtTime(bl) or "none/unknown")
+    local bindInn = bn and ns.Travel and type(ns.Travel.BindInn) == "function" and ns.Travel.BindInn(bn) or nil
+    ns.Print("Bind: %s -> %s   Hearth cooldown: %s", tostring(bn),
+        bindInn and (bindInn.name .. " (" .. ns.ZoneName(bindInn.z) .. ")") or "no inn matched",
+        bl and fmtTime(bl) or "none/unknown")
     if ns.Travel and type(ns.Travel.Context) == "function" then
         local okCtx, ctx = pcall(ns.Travel.Context)
         if okCtx and type(ctx) == "table" then

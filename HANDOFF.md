@@ -1,5 +1,48 @@
 # Dungeon Preflight — handoff (was Quest Route until 0.8.61-dev)
 
+> **Latest update, 2026-12-24 00:50 CET (0.8.75-dev: hearthstone hint prices the real post-run tour — the old "saved" number was inflated):**
+> Player: "The heartstone binding recommendations are looking mighty sus." Audit (offline, real DJ 3.0.15
+> data + real Travel engine, all flight nodes, Alliance lvl 45, `/run print(GetBindLocation())` = `Lakeshire`)
+> found `HearthHint.Compute` summed `max(0, Estimate(entrance->hand) - Estimate(inn->hand))` per outside
+> hand-in: every hand-in was priced as its own fresh trip from the dungeon, losing hand-ins were clipped to
+> zero, the pickup-route detour to the inn was ignored ("binding there costs nothing"), and the current bind
+> was never a baseline. Real vs claimed: Sunken Temple claimed 16m26s saved, real gain of a Gadgetzan bind
+> over keeping Stormwind 45s (plus 84s detour); Zul'Farrak claimed 15m23s, binding at Theramore was 6m13s
+> WORSE than not hearthstoning; Wailing Caverns 4m31s claimed, 33s worse; Uldaman 9m14s claimed, 3s.
+> - `HearthHint.Compute` now prices three options: no hearthstone (entrance -> NN tour over outside hand-ins,
+>   legs priced with `noHearth`), keep the current bind (15s cast+load + tour from the resolved bind inn),
+>   and bind at candidate inn X (pickup-route detour + 15s + tour from X). Baseline = better of no-hearth /
+>   keep-bind; `action="bind"` only when X beats the baseline by `MIN_SAVING` (150s). Signed saving (a
+>   losing bind is negative, no clipping). `hint.saving/detour/bindCost/noHearth/keepBind/baseline/
+>   baselineLabel/keepInn` carried for the UI/lines; wording now "about XmYYs saved vs <keeping your
+>   current bind | no hearthstone> (trip to the inn counted)" and keep lines say "saves about X - under the
+>   2m30s bar" or "would cost about X".
+> - Bind resolution (`Travel.BindInn`, `Travel/Engine.lua`): `GetBindLocation()` returns a PLACE name
+>   ("Lakeshire"), not the innkeeper, so the old `innByName` never matched and `bound_there` never fired.
+>   `BindInn` matches innkeeper name, then the subzone name the client reports at each inn's coordinates
+>   (`C_Map.GetMapPosFromWorldPos` + `GetMapInfoAtPosition`, localized client strings on both sides), then
+>   the zone name. `Travel.ResetBindNames()` test seam. `Engine.Context` still uses the old name-only match
+>   on purpose: its start-bind edge would otherwise be priced on EVERY stop-to-stop leg; leaving the engine
+>   bind off keeps pair estimates honest until that is gated to player-origin queries.
+>   `/dp probe` now prints `Bind: <name> -> <inn> (<zone>)` or `no inn matched`.
+> - `Nav.estimate(..., options)` / `Nav.TravelSeconds(from, to, options)` take `{ noHearth = true }`
+>   (clones the travel context with `hearthstoneReady=false, bind=nil`).
+> - After-run plans no longer show the pre-run hint: `SunkenTemple.Begin` clears `lastHearth` when
+>   `phase == "after"` (+ `RestoreSaved` skips a saved hint whose plan phase is `after`).
+> - Tests: `dev/tests/hearth_hint.lua` rewritten (tour scoring numbers, keep-bind baseline, detour counted,
+>   losing-bind regression where the old clipped sum said 950s and the tour says 35s, negative saving
+>   wording, unpriced fallback, Horde faction, Travel.BindInn resolution); `dev/tests/travel_context.lua`
+>   adds `Lakeshire -> Innkeeper Brianna` via the client subzone name + innkeeper/zone/unknown cases.
+>   18 suites + foreverrules OK. Zip `DungeonPreflight-0.8.75-dev.zip` 280,673 bytes, SHA-256
+>   `0f7390a244ef9dd8d46626fc21c874a246baaee09734088bd2871eb5ffee1e20`.
+> **Probe owed**: install `DungeonPreflight-0.8.75-dev.zip` into `_forever_\Interface\AddOns\DungeonPreflight`,
+> `/reload`; run `/dp probe` and read the `Bind:` line — it must say `Lakeshire -> Innkeeper Brianna (Redridge
+> Mountains)`; if it says `no inn matched`, paste that line (the client may not expose a subzone map for
+> Lakeshire and we need a town-name table instead). Then `Plan pickups` on a dungeon with outside hand-ins:
+> the HEARTHSTONE block either says `Keep your bind: ...` or quotes a saving with `vs keeping your current
+> bind` / `vs no hearthstone` and `(trip to the inn counted)`; `/dp back` (hand-in plan) shows no
+> HEARTHSTONE block.
+
 > **Latest update, 2026-12-24 00:22 CET (0.8.74-dev: chain hand-ins resolve from DungeonJournal maps again — the Defias Brotherhood / Westfall chain works):**
 > Player bug: "I have many sub chain-quests hand ins ready but the addon fails to include them in a plan."
 > Pasted plan (Deadmines, lvl 15 Alliance, DJ 3.0.14, matching state: 65 completed, 132 ready to hand in,

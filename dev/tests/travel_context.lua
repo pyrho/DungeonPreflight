@@ -16,6 +16,7 @@ local T = ns.Travel
 local ZONES = {
     [1429] = { map = 0, minX = -10254, minY = -1935, maxX = -7940, maxY = 1535 },   -- Elwynn
     [1439] = { map = 1, minX = 3967, minY = -3608, maxX = 8333, maxY = 2942 },     -- Darkshore
+    [1433] = { map = 0, minX = -10800, minY = -3900, maxX = -8200, maxY = -1500 }, -- Redridge
 }
 CreateVector2D = function(x, y) return { GetXY = function() return x, y end } end
 C_Map = {
@@ -27,6 +28,17 @@ C_Map = {
         end }
     end,
 }
+C_Map.GetMapPosFromWorldPos = function(map, v)
+    local x, y = v:GetXY()
+    for uiMap, z in pairs(ZONES) do
+        if z.map == map and x >= z.minX and x <= z.maxX and y >= z.minY and y <= z.maxY then
+            local u = (x - z.minX) / (z.maxX - z.minX)
+            local vv = (z.maxY - y) / (z.maxY - z.minY)
+            return uiMap, CreateVector2D(u, vv)
+        end
+    end
+    return nil
+end
 local NOW = 1000
 GetTime = function() return NOW end
 UnitFactionGroup = function() return "Alliance" end
@@ -169,4 +181,20 @@ local secs, steps = T.PlanWorld(dark.map, dark.x, dark.y, sw.map, sw.x, sw.y, T.
 local found
 for _, st in ipairs(steps or {}) do if st.mode == "teleport" and st.title == "Teleport: Stormwind" then found = true end end
 assert(secs and found, "context-provided teleport used in the plan")
-print("ok   travel context: identity, bind, hearthstone, teleport cooldowns, taxi scan gating")
+-- 6. Bind name -> inn. GetBindLocation returns the PLACE name ("Lakeshire"),
+--    not the innkeeper: the client's subzone name at the inn has to resolve.
+local brianna
+for _, inn in ipairs(ns.Inns) do if inn.name == "Innkeeper Brianna" then brianna = inn end end
+assert(brianna and brianna.z == 1433, "Lakeshire innkeeper fixture present")
+C_Map.GetMapInfoAtPosition = function(uiMap, u, v)
+    if uiMap == 1433 then return { mapID = 1433, name = "Lakeshire" } end
+    return nil
+end
+T.ResetBindNames()
+assert(T.BindInn("Lakeshire") == brianna, "place name resolves to the Lakeshire inn")
+assert(T.BindInn("  lakeshire ") == brianna, "match ignores case and padding")
+assert(T.BindInn("Innkeeper Farley") and T.BindInn("Innkeeper Farley").name == "Innkeeper Farley",
+    "innkeeper name still resolves")
+assert(T.BindInn("Redridge Mountains") == brianna, "zone name resolves to its inn")
+assert(T.BindInn("Nowhere At All") == nil, "unknown name resolves to nothing")
+print("ok   travel context: identity, bind, hearthstone, teleport cooldowns, taxi scan gating, bind name -> inn")

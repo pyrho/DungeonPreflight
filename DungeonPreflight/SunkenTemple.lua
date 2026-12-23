@@ -309,7 +309,10 @@ function Sunken.RestoreSaved()
         Sunken.lastForecast = saved.forecast
     end
     if not Sunken.lastHearth and type(saved.hearth) == "table" then
-        Sunken.lastHearth = saved.hearth
+        -- A restored after-run plan must not bring the pre-run bind advice back.
+        if type(saved.plan) ~= "table" or saved.plan.phase ~= "after" then
+            Sunken.lastHearth = saved.hearth
+        end
     end
     if saved.journeyActive == true then journeyActiveFlag = true end
 end
@@ -708,9 +711,12 @@ function Sunken.Begin(phase, sendOnReady, opts)
         carryCompletedSubsteps(previousPlan, result.stops, snapshot)
         Sunken.lastPlan = result
         -- Hearthstone advice belongs to the pickups plan (the route ends at
-        -- the dungeon, the after-run hand-ins are what the bind serves).
+        -- the dungeon, the after-run hand-ins are what the bind serves). An
+        -- after-run plan must not keep rendering the pre-run bind advice.
         if phase ~= "after" and ns.HearthHint and ns.HearthHint.Compute then
             Sunken.lastHearth = ns.HearthHint.Compute(snapshot, result)
+        elseif phase == "after" then
+            Sunken.lastHearth = nil
         end
         persistState()
         if ns.SunkenUI and ns.SunkenUI.Refresh then ns.SunkenUI.Refresh() end
