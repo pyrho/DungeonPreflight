@@ -10,6 +10,17 @@ pickup / hand-in route in a side panel with an interactive world map and a compa
 > engine, but the in-game experience is still being verified dungeon by dungeon. Run `/dp probe`
 > and include the output if you hit a problem.
 
+## Screenshots
+
+![Dungeon Preflight main panel: a planned route for The Deadmines with the stop list on the left and the world route map on the right](docs/screenshots/main-panel.png)
+
+*Main panel: planned route with numbered stops, travel legs and actions, a hearthstone hint, and the
+world map with the route plotted.*
+
+| HUD: next step | HUD: map view |
+| --- | --- |
+| ![HUD showing the next step, its title, objective lines and PathLab ETA](docs/screenshots/hud.png) | ![HUD expanded into a zoomed map with the player and the next goal in view](docs/screenshots/hud-map.png) |
+
 ## Features
 
 - **Journal-driven.** Reads quest chains, prerequisites, objectives, turn-ins, in-dungeon steps and

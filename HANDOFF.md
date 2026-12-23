@@ -1,5 +1,21 @@
 # Dungeon Preflight — handoff (was Quest Route until 0.8.61-dev)
 
+> **Latest update, 2026-12-23 22:50 CET (0.8.65-dev docs: GPL-3.0 stated explicitly, README screenshots added, GitHub release workflow; master pushed to github.com/pyrho/DungeonPreflight):**
+> - License: `DungeonPreflight.toc` `X-License: GPL-3.0-only` (was GPL-3.0-or-later), README + THIRD_PARTY say
+>   GNU GPL v3.0 (vendored SPF travel data stays GPL-3.0-or-later, used under GPLv3). `LICENSE` file unchanged
+>   (already the full GPLv3 text). Version bumped to 0.8.65-dev so the next zip is not a silent variant of the
+>   published 0.8.64-dev asset. Local zip `DungeonPreflight-0.8.65-dev.zip` 260,376 bytes, SHA-256
+>   `b7962cd79bda081ac747eda20c01818e525ac62f50ca670acfbaf39d770310e9`.
+> - Remote: `origin ssh://git@github-dungeonpreflight/pyrho/DungeonPreflight.git` (new deploy key
+>   `~/.ssh/dungeonpreflight_deploy_ed25519`, alias `github-dungeonpreflight`, write access). Repo's
+>   GitHub-generated MIT initial commit was merged with `--allow-unrelated-histories`, keeping GPLv3 LICENSE.
+>   Release v0.8.64-dev published with asset `DungeonPreflight-0.8.64-dev.zip` (260,379 bytes,
+>   sha256 dc5921bd...bfe2a2) via browser; `.github/workflows/release.yml` publishes on `v*` tags, but GitHub
+>   Actions is BLOCKED on the account ("account is locked due to a billing issue") until billing is fixed.
+> - README: rewritten for a public repo (features, requirements, generic install, usage/buttons/commands/map
+>   controls, estimate model, data/credits, development, disclaimer) + Screenshots section with
+>   `docs/screenshots/main-panel.png`, `hud.png`, `hud-map.png` (player screenshots, 0.8.64-dev in game).
+
 > **Latest update, 2026-12-23 21:35 CET (0.8.64-dev: hero empty states (no dungeon / no plan yet) hide the map panel and action bar; primary button restyled dark-teal + white label; branch `fix/ui-feedback`):**
 > Player: for BOTH empty states do not show the right world map panel - use centred hero text with a single CTA.
 > And the Go pickups button (primary style) still looked like a bright accent slab with black outlined text.
