@@ -147,8 +147,14 @@ ns.API = function() return { version = 2, minor = 18,
                       from = { map = 2, x = 0.1, y = 0.5 }, to = { map = 2, x = 0.2, y = 0.5 } },
                     { mode = "walk", text = "Walk to the flight master", seconds = 5 } } })
             elseif dest == "A" then
-                cb({ seconds = 12, legs = { { mode = "teleport", text = "Use Hearthstone", seconds = 12,
-                    from = { map = 2, x = 0.2, y = 0.5 }, to = { map = 1, x = 10, y = 50 } } } })
+                cb({ seconds = 12, legs = {
+                    { mode = "teleport", text = "Use Hearthstone", seconds = 12,
+                      from = { map = 2, x = 0.2, y = 0.5 }, to = { map = 1, x = 10, y = 50 } },
+                    { mode = "walk", text = "Walk to Deeprun Tram", seconds = 14,
+                      from = { map = 369, interior = true }, to = { map = 369, interior = true } },
+                    { mode = "tram", text = "Take the Deeprun Tram", seconds = 130,
+                      from = { map = 369, interior = true }, to = { map = 369, interior = true } },
+                } })
             else
                 cb(nil, "unreachable")
             end
@@ -171,6 +177,10 @@ assert(travel[1][1].from and travel[1][1].from.z == 2 and travel[1][1].from.x ==
     "leg endpoints are retained in normalised point form")
 assert(travel[2][1].to and travel[2][1].to.z == 1 and travel[2][1].to.x == 10,
     "teleport destination endpoint retained")
+assert(travel[2][3] and travel[2][3].mode == "tram" and travel[2][3].from
+    and travel[2][3].from.z == 369 and travel[2][3].from.interior == true
+    and travel[2][3].to and travel[2][3].to.interior == true,
+    "interior map endpoints keep their interior marker instead of vanishing")
 assert(travel[3] == nil, "a failed hop leaves no travel lines but the route still returns")
 ns.API = oldEstimate
 print("ok   travel legs are collected sequentially per hop")

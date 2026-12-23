@@ -175,14 +175,18 @@ local function planRoute(owner, from, to, cb)
                         text = step.title or ((mode == "walk" and "Walk to " or "Travel to ") .. zoneLabel(to)),
                     }
                     if type(Travel.ZonePoint) == "function" then
-                        if step.from then
-                            local m, u, v = Travel.ZonePoint(step.from.map, step.from.x, step.from.y)
-                            if m then leg.from = { z = m, x = u, y = v } end
+                        local function place(point)
+                            if not point then return nil end
+                            local m, u, v = Travel.ZonePoint(point.map, point.x, point.y)
+                            if m then return { z = m, x = u, y = v } end
+                            -- Interior maps (the Deeprun Tram's 369) do not
+                            -- project onto a zone map: keep the map id with an
+                            -- interior marker so the panel can collapse the leg
+                            -- onto the surface passages it runs between.
+                            return { z = point.map, interior = true }
                         end
-                        if step.to then
-                            local m, u, v = Travel.ZonePoint(step.to.map, step.to.x, step.to.y)
-                            if m then leg.to = { z = m, x = u, y = v } end
-                        end
+                        leg.from = place(step.from)
+                        leg.to = place(step.to)
                     end
                     legs[#legs + 1] = leg
                 end

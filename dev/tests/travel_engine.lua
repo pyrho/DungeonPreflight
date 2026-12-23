@@ -115,6 +115,29 @@ ShortestPathForever = { API = { version = 2, Estimate = function() return 42 end
     PlanRoute = function() error("SPF PlanRoute must not be called") end } }
 local ownAgain = facade.Estimate(1429, 0.6142, 0.3047, 1439, 0.5437, 0.3640)
 assert(type(ownAgain) == "number" and math.abs(ownAgain - alliance) < 15, "SPF ignored: " .. tostring(ownAgain))
+-- Interior-map legs (Deeprun Tram 369) keep an interior marker instead of
+-- dropping the endpoint: Ironforge -> Stormwind with no known flights rides it.
+local ironNode = ns.TaxiNodes[6]
+ZONES[1426] = { map = ironNode.map, minX = ironNode.x - 500, minY = ironNode.y - 500,
+    maxX = ironNode.x + 500, maxY = ironNode.y + 500 }
+QuestRouteDB = { flightNodes = {} }
+T.InvalidateContext()
+local tramLegs
+facade.PlanRoute("QuestRoute", { map = 1426, x = 0.5, y = 0.5 }, { map = 1429, x = 0.6142, y = 0.3047 },
+    function(route) tramLegs = route end)
+QuestRouteDB = nil
+T.InvalidateContext()
+assert(tramLegs and type(tramLegs.legs) == "table", "tram route legs returned")
+local sawTram, sawInterior = false, false
+for _, leg in ipairs(tramLegs.legs) do
+    if (leg.from and leg.from.interior) or (leg.to and leg.to.interior) then sawInterior = true end
+    if leg.mode == "tram" then
+        sawTram = true
+        assert(leg.from and leg.from.interior and leg.from.z == 369, "tram from keeps interior marker")
+        assert(leg.to and leg.to.interior and leg.to.z == 369, "tram to keeps interior marker")
+    end
+end
+assert(sawTram and sawInterior, "Deeprun Tram leg carries interior map markers")
 local planLegs
 facade.PlanRoute("QuestRoute", { map = 1429, x = 0.6142, y = 0.3047 }, { map = 1439, x = 0.5437, y = 0.3640 },
     function(route) planLegs = route end)

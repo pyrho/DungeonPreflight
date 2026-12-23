@@ -495,28 +495,58 @@ local function solidSeg(x1, y1, x2, y2, thickness, sublevel, r, g, b, a, registe
     end
 end
 
--- The bowed route curve, drawn solid: the same quadratic bezier shape as
--- before (control point pushed off the midpoint by 16% of the distance, at
--- most 48px), sampled into short rotated segments that share their
--- endpoints, so it reads as one continuous line instead of a dotted chain.
-U.drawCurve = function(x1, y1, x2, y2, thickness, sublevel, r, g, b, a, register)
+-- The bowed route curve: the same quadratic bezier shape as before
+-- (control point pushed off the midpoint by 16% of the distance, at most
+-- 48px), sampled into short rotated segments that share their endpoints, so
+-- it reads as one continuous line instead of a dotted chain. Optional
+-- dash/gap pixel lengths turn it into a dashed (vehicle) or dotted (portal)
+-- stroke; pieces stay short so the curve still bends.
+U.drawCurve = function(x1, y1, x2, y2, thickness, sublevel, r, g, b, a, register, dash, gap)
     local dx, dy = x2 - x1, y2 - y1
     local dist = math.sqrt(dx * dx + dy * dy)
     if dist < 2 then return end
     local nx, ny = -dy / dist, dx / dist
     local bend = math.min(48, dist * 0.16)
     local cx, cy = (x1 + x2) / 2 + nx * bend, (y1 + y2) / 2 + ny * bend
-    local steps = math.max(2, math.ceil(dist / 8))
-    local px, py
+    local steps = math.max(2, math.ceil(dist / 6))
+    local pts = {}
     for i = 0, steps do
         local t = i / steps
         local u = 1 - t
         local x = u * u * x1 + 2 * u * t * cx + t * t * x2
         local y = u * u * y1 + 2 * u * t * cy + t * t * y2
-        if px then
-            solidSeg(px, py, x, y, thickness, sublevel, r, g, b, a, register)
+        pts[#pts + 1] = { x, y }
+    end
+    if not dash or dash <= 0 then
+        for i = 2, #pts do
+            solidSeg(pts[i - 1][1], pts[i - 1][2], pts[i][1], pts[i][2],
+                thickness, sublevel, r, g, b, a, register)
         end
-        px, py = x, y
+        return
+    end
+    local period = dash + (gap or dash)
+    local travelled = 0
+    for i = 2, #pts do
+        local ax, ay = pts[i - 1][1], pts[i - 1][2]
+        local bx, by = pts[i][1], pts[i][2]
+        local segLen = math.sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay))
+        if segLen > 0.01 then
+            local s = 0
+            while s < segLen - 0.01 do
+                local phase = (travelled + s) % period
+                if phase < dash then
+                    local take = math.min(dash - phase, segLen - s)
+                    local t0, t1 = s / segLen, (s + take) / segLen
+                    solidSeg(ax + (bx - ax) * t0, ay + (by - ay) * t0,
+                        ax + (bx - ax) * t1, ay + (by - ay) * t1,
+                        thickness, sublevel, r, g, b, a, register)
+                    s = s + take
+                else
+                    s = s + math.min(period - phase, segLen - s)
+                end
+            end
+            travelled = travelled + segLen
+        end
     end
 end
 
@@ -625,10 +655,28 @@ end
 -- checked with C_Texture.GetAtlasInfo before use, file art by SetTexture's
 -- result; anything unavailable falls back to a small mode-coloured dot.
 local MODE_DOT = {
-    flight = { 0.85, 0.85, 0.90 }, boat = { 0.35, 0.70, 1.00 }, zeppelin = { 0.70, 0.70, 0.75 },
-    lift = { 0.80, 0.80, 0.80 }, tram = { 0.80, 0.80, 0.80 },
-    hearthstone = { 1.00, 0.80, 0.35 }, teleport = { 0.75, 0.60, 1.00 },
+    flight = { 0.85, 0.85, 0.90 }, boat = { 0.35, 0.70, 1.00 }, zeppelin = { 0.72, 0.72, 0.80 },
+    lift = { 0.55, 0.90, 0.55 }, tram = { 1.00, 0.78, 0.30 },
+    hearthstone = { 1.00, 0.80, 0.35 }, teleport = { 0.78, 0.62, 1.00 },
 }
+-- Per-mode line treatment on the world map: colour and stroke pattern so
+-- every journey mode reads as itself. Walk stays the faint accent connector
+-- and flight the solid accent arc; boats, zeppelins, trams and lifts are
+-- dashed in their own colour; portals/passages/hearthstone are dotted violet.
+-- Kept on U (not module locals) so render() stays inside Lua 5.1's 60-upvalue
+-- budget.
+U.ModeStyle = {
+    walk = { thick = 2, alpha = 0.5, color = "accent" },
+    flight = { thick = 4, alpha = 0.95, color = "accent" },
+    boat = { thick = 3, alpha = 0.90, dash = 7, gap = 5, color = { 0.35, 0.70, 1.00 } },
+    zeppelin = { thick = 3, alpha = 0.90, dash = 7, gap = 5, color = { 0.72, 0.72, 0.80 } },
+    tram = { thick = 3, alpha = 0.95, dash = 9, gap = 4, color = { 1.00, 0.78, 0.30 } },
+    lift = { thick = 3, alpha = 0.90, dash = 4, gap = 4, color = { 0.55, 0.90, 0.55 } },
+    teleport = { thick = 3, alpha = 0.90, dash = 3, gap = 5, color = { 0.78, 0.62, 1.00 } },
+}
+-- Modes that carry the player across an interior map as one ride (the
+-- Deeprun Tram on map 369, lifts, boats/zeppelins between docks).
+U.TransitModes = { flight = true, boat = true, zeppelin = true, tram = true, lift = true }
 local function travelIconKind(mode, text)
     if mode == "teleport" and type(text) == "string"
         and text:lower():find("hearthstone", 1, true) then
@@ -1449,11 +1497,14 @@ local function render()
             end
         end
     end
-    -- Travel legs on the map: each hop's real intermediate places joined by a
-    -- faint polyline, with mode icons at leg ends (flight masters at both
-    -- flight ends, ferry/zeppelin docks at both ends, hearthstone/teleport
-    -- icon at its destination). Stops with no leg endpoints keep the plain
-    -- stop-to-stop connector above.
+    -- Travel legs on the map: every journey mode draws in its own treatment
+    -- (walk faint connector, flight solid accent arc, ship/zeppelin/tram/lift
+    -- dashed in the mode colour, portal/hearthstone dotted violet) with mode
+    -- icons at the leg ends. Legs whose places live on an interior map (the
+    -- Deeprun Tram's map 369) are collapsed onto the surface places that
+    -- enter and leave that interior, so the tram span draws between the
+    -- Ironforge and Stormwind passages instead of vanishing. Stops with no
+    -- leg endpoints keep the plain stop-to-stop connector above.
     do
         local iconSeen = {}
         local function iconAt(px, py, kind)
@@ -1496,6 +1547,18 @@ local function render()
             if px then return { x = px, y = py } end
             return nil
         end
+        -- Visible line for one leg in its mode's colour and stroke; the
+        -- hover highlight copy is registered on the destination hop.
+        local function legLine(dest, x1, y1, x2, y2, mode)
+            local style = U.ModeStyle[mode] or U.ModeStyle.walk
+            local cr, cg, cb = accR, accG, accB
+            if type(style.color) == "table" then
+                cr, cg, cb = style.color[1], style.color[2], style.color[3]
+            end
+            U.drawCurve(x1, y1, x2, y2, style.thick, 5, cr, cg, cb, style.alpha,
+                function(tex) mapPool[#mapPool + 1] = tex end, style.dash, style.gap)
+            hiSegment(dest, x1, y1, x2, y2)
+        end
         local hopCount = #drawStops
         if not pricing and plan and plan.travel and plan.travel[#drawStops + 1] then hopCount = hopCount + 1 end
         for dest = 1, hopCount do
@@ -1507,33 +1570,82 @@ local function render()
                 else
                     prevPt = plotted[dest - 1]
                 end
-                local legPts = {}
-                for _, leg in ipairs(legs) do
-                    local fromPt = placePt(leg.from)
-                    local toPt = placePt(leg.to)
-                    if prevPt and fromPt then
-                        U.connector(prevPt.x, prevPt.y, fromPt.x, fromPt.y, accR, accG, accB, 0.5)
-                        hiSegment(dest, prevPt.x, prevPt.y, fromPt.x, fromPt.y)
-                    end
-                    if fromPt and toPt then
-                        U.connector(fromPt.x, fromPt.y, toPt.x, toPt.y, accR, accG, accB, 0.5)
-                        hiSegment(dest, fromPt.x, fromPt.y, toPt.x, toPt.y)
-                    end
-                    legPts[#legPts + 1] = { leg = leg, fromPt = fromPt, toPt = toPt }
-                    prevPt = toPt or fromPt or prevPt
+                -- Raw projections: a nil where the leg carries a place means
+                -- that place is on a map this world view cannot plot (an
+                -- interior such as the Deeprun Tram's map 369).
+                local rawFrom, rawTo = {}, {}
+                for i, leg in ipairs(legs) do
+                    rawFrom[i] = placePt(leg.from)
+                    rawTo[i] = placePt(leg.to)
                 end
-                -- Icons second, so they draw on top of lines and highlights.
-                for _, entry in ipairs(legPts) do
-                    local leg, fromPt, toPt = entry.leg, entry.fromPt, entry.toPt
-                    local mode = leg.mode
-                    if mode == "flight" or mode == "boat" or mode == "zeppelin"
-                        or mode == "lift" or mode == "tram" then
+                local anchored = plotted[dest] ~= nil
+                local run
+                local function closeRun(exitPt)
+                    if not (run and run.entry and exitPt) then run = nil return end
+                    local mode = run.mode or "teleport"
+                    local kind = run.mode and travelIconKind(run.mode, run.text) or "teleport"
+                    legLine(dest, run.entry.x, run.entry.y, exitPt.x, exitPt.y, mode)
+                    iconAt(run.entry.x, run.entry.y, kind)
+                    iconAt(exitPt.x, exitPt.y, kind)
+                    prevPt = exitPt
+                    run = nil
+                end
+                for i, leg in ipairs(legs) do
+                    local mode = leg.mode or "walk"
+                    local fromPt, toPt = rawFrom[i], rawTo[i]
+                    local missingFrom = leg.from ~= nil and fromPt == nil
+                    local missingTo = leg.to ~= nil and toPt == nil
+                    if anchored and (missingFrom or missingTo) then
+                        -- Leg through an interior map: it belongs to one run
+                        -- between the surface point that enters the interior
+                        -- and the surface point that leaves it. The transit
+                        -- leg inside names the mode drawn across the span.
+                        if not run then
+                            local entryPt = fromPt or prevPt
+                            if entryPt then run = { entry = entryPt } end
+                        end
+                        if run then
+                            if fromPt then
+                                if prevPt and not run.entered then
+                                    legLine(dest, prevPt.x, prevPt.y, fromPt.x, fromPt.y, "walk")
+                                end
+                                run.entry, run.entered = fromPt, true
+                            end
+                            if U.TransitModes[mode] then
+                                run.mode, run.text = mode, leg.text
+                            end
+                            if toPt then
+                                closeRun(toPt)
+                            elseif missingFrom or missingTo then
+                                prevPt = prevPt or run.entry
+                            end
+                        end
+                    else
+                        if prevPt and fromPt then
+                            legLine(dest, prevPt.x, prevPt.y, fromPt.x, fromPt.y, "walk")
+                        end
+                        if fromPt and toPt then
+                            legLine(dest, fromPt.x, fromPt.y, toPt.x, toPt.y, mode)
+                        end
+                        -- Mode icons at the leg's mapped ends: both ends for
+                        -- rides and portals/passages, destination only for a
+                        -- hearthstone.
                         local kind = travelIconKind(mode, leg.text)
-                        if fromPt then iconAt(fromPt.x, fromPt.y, kind) end
-                        if toPt then iconAt(toPt.x, toPt.y, kind) end
-                    elseif mode == "teleport" then
-                        if toPt then iconAt(toPt.x, toPt.y, travelIconKind(mode, leg.text)) end
+                        if mode == "flight" or mode == "boat" or mode == "zeppelin"
+                            or mode == "lift" or mode == "tram" then
+                            if fromPt then iconAt(fromPt.x, fromPt.y, kind) end
+                            if toPt then iconAt(toPt.x, toPt.y, kind) end
+                        elseif mode == "teleport" then
+                            if fromPt and kind ~= "hearthstone" then iconAt(fromPt.x, fromPt.y, kind) end
+                            if toPt then iconAt(toPt.x, toPt.y, kind) end
+                        end
+                        prevPt = toPt or fromPt or prevPt
                     end
+                end
+                if run then
+                    -- A run with no mapped exit leg closes on the destination
+                    -- stop when that stop plots on this map.
+                    if plotted[dest] then closeRun(plotted[dest]) else run = nil end
                 end
                 if plotted[dest] then ring(dest, plotted[dest].x, plotted[dest].y) end
             end

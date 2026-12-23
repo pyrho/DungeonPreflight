@@ -1,5 +1,37 @@
 # Quest Route — handoff
 
+> **Latest update, 2026-12-23 (0.8.56-dev: every journey mode drawn on the world map, Deeprun Tram materialized):**
+> Player report: on the world map the Deeprun Tram passage vanished — the route card listed
+> Passage to Deeprun Tram (Ironforge) -> Take the Deeprun Tram -> Passage to Stormwind, but the
+> map showed only the flight to Ironforge and the Stormwind stop.
+> - Cause: tram/passage legs touch the interior map 369 (Deeprun Tram), which projects to no zone
+>   map. `Travel.ZonePoint` returns nil for it, `Nav.planRoute` dropped those endpoints,
+>   `LiveRoute.normPlace` dropped the rest, and `SunkenUI` drew every leg as the same faint
+>   connector (vehicle/portal legs indistinguishable, none of them collapsed across interiors).
+> - `Nav.planRoute` + `LiveRoute.normPlace`: an endpoint `Travel.ZonePoint` cannot project keeps
+>   `{ z = mapID, interior = true }` instead of vanishing (LiveRoute passes the marker through).
+> - `SunkenUI.lua`: per-mode map treatment in `U.ModeStyle` (walk = faint 2px accent; flight =
+>   solid 4px accent arc; boat blue / zeppelin grey / tram amber / lift green dashed; teleport,
+>   portal, passage, hearthstone dotted violet), drawn through `U.drawCurve(..., dash, gap)` which
+>   now walks the bowed bezier by arc length. Mode icons at both ends for rides and
+>   portals/passages, destination only for a hearthstone. Interior legs collapse into one run
+>   between the surface place that enters the interior and the one that leaves it; the transit
+>   leg inside names the mode drawn across the span (tram = Ironforge passage -> Stormwind
+>   passage, amber dashed + tram icons both ends; passage legs add no extra icon). `U.ModeStyle`
+>   and `U.TransitModes` sit on `U` to keep `render()` inside Lua 5.1's 60-upvalue limit.
+> - Tests: `dev/tests/sunken_ui.lua` new block (all modes + 369 interior collapse, colour/dash
+>   piece counts, exact map icon counts; fails on 0.8.55 with `pieces 0`), `live_route.lua`
+>   interior marker retention, `travel_engine.lua` Nav interior marker over the IF->SW tram
+>   route (`QuestRouteDB = { flightNodes = {} }` to force it). 18 suites + foreverrules OK.
+> - Zip `QuestRoute-0.8.56-dev.zip` 250,985 bytes, SHA-256
+>   `d5bfa10ffb3604ab0859ea0363d7c97156b763c85955dd93bfb4f87a88d05903`.
+> **Probe owed**: install the zip, `/reload`, Plan pickups on a route whose card lists the Deeprun
+> Tram (Sunken Temple with flights unknown, or any route crossing Ironforge <-> Stormwind by
+> tram): the map draws a dashed amber tram span between the Ironforge and Stormwind passages
+> with tram icons at both ends, plus a solid accent arc for flights, dashed blue for ships,
+> dashed grey for zeppelins, dashed green for lifts, dotted violet for portals; hovering a card
+> still shows the accent highlight and the numbered stop ring.
+
 > **Latest update, 2026-12-23 01:15 CET (0.8.55-dev: HUD restyled after EUI's quest tracker):**
 > Player asked to style the HUD like his EllesmereUI quest tracker (screenshot of `EUI_CustomQuestTracker`
 > with "Quests / 20/40 -", accent zone headers, gold quest titles, white "- " objective lines).

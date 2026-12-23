@@ -39,6 +39,11 @@ function LiveRoute.Start(stops, finish, callback, progressCb)
     local function placeOf(p) return { map = p.z, x = p.x / 100, y = p.y / 100 } end
     local function normPlace(p)
         if type(p) ~= "table" then return nil end
+        if p.interior then
+            -- Interior map place (no zone projection): keep the marker so the
+            -- panel can collapse the leg onto its surface entry/exit points.
+            return { z = p.map or p.z, interior = true }
+        end
         local map, x, y = p.map or p.z, p.x, p.y
         if type(map) ~= "number" or type(x) ~= "number" or type(y) ~= "number" then return nil end
         if x >= 0 and x <= 1 and y >= 0 and y <= 1 then

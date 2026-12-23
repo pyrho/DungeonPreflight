@@ -934,11 +934,118 @@ ns.SunkenUI.ToggleMinimized()
 assert(panelFrame().shown and not ns.SunkenUI.Minimized(), "Maximize returns to the full panel")
 print("ok   ToggleMapOnly: open map-only, close, reopen, maximize restores full panel")
 
+-- Every journey mode draws on the world map, and transit through an
+-- interior map (Deeprun Tram, map 369) collapses onto its surface passages
+-- instead of vanishing.
+mapInfos[369] = { mapID = 369, name = "Deeprun Tram", mapType = 3, parentMapID = 0 }
+local swStop = { z = 1444, x = 48.4, y = 50.2, npc = "Brohann Caskbelly",
+    actions = { "Hand in Rhapsody's Tale" }, questIDs = { 9001 } }
+ns.SunkenTemple.lastActions = { dungeonName = "Sunken Temple", stops = { swStop },
+    completed = {}, inProgress = {}, inside = {}, itemSteps = {}, snapshotWarnings = {},
+    counts = { completed = 0, unavailable = 0, blocked = 0, inProgress = 0, stops = 1, quests = 1 },
+    notes = {} }
+ns.SunkenTemple.lastForecast = { steps = {} }
+ns.SunkenTemple.lastPlan = { seconds = 900, origin = { z = 1425, x = 20, y = 20 },
+    stops = { swStop },
+    travel = { [1] = {
+        { mode = "flight", text = "Fly to Ironforge", seconds = 120,
+          from = { z = 1425, x = 20, y = 20 }, to = { z = 1425, x = 80, y = 80 } },
+        { mode = "boat", text = "Take the ship to Stormwind", seconds = 180,
+          from = { z = 1425, x = 80, y = 80 }, to = { z = 1444, x = 20, y = 20 } },
+        { mode = "zeppelin", text = "Take the zeppelin to Stormwind", seconds = 150,
+          from = { z = 1444, x = 20, y = 20 }, to = { z = 1444, x = 80, y = 80 } },
+        { mode = "lift", text = "Take the lift", seconds = 20,
+          from = { z = 1444, x = 80, y = 80 }, to = { z = 1446, x = 20, y = 20 } },
+        { mode = "teleport", text = "Portal to Darnassus", seconds = 5,
+          from = { z = 1446, x = 20, y = 20 }, to = { z = 1446, x = 80, y = 80 } },
+        { mode = "walk", text = "Walk to Passage to Deeprun Tram (Ironforge)", seconds = 46,
+          from = { z = 1446, x = 80, y = 80 }, to = { z = 1425, x = 55, y = 55 } },
+        { mode = "teleport", text = "Passage to Deeprun Tram (Ironforge)", seconds = 5,
+          from = { z = 1425, x = 55, y = 55 }, to = { z = 369, interior = true } },
+        { mode = "walk", text = "Walk to Deeprun Tram", seconds = 13,
+          from = { z = 369, interior = true }, to = { z = 369, interior = true } },
+        { mode = "tram", text = "Take the Deeprun Tram", seconds = 130,
+          from = { z = 369, interior = true }, to = { z = 369, interior = true } },
+        { mode = "walk", text = "Walk to Passage to Stormwind", seconds = 14,
+          from = { z = 369, interior = true }, to = { z = 369, interior = true } },
+        { mode = "teleport", text = "Passage to Stormwind", seconds = 5,
+          from = { z = 369, interior = true }, to = { z = 1444, x = 40, y = 45 } },
+        { mode = "teleport", text = "Use Hearthstone", seconds = 5,
+          from = { z = 1444, x = 40, y = 45 }, to = { z = 1444, x = 60, y = 60 } },
+        { mode = "walk", text = "Walk to Stormwind City", seconds = 16,
+          from = { z = 1444, x = 60, y = 60 }, to = { z = 1444, x = 48.4, y = 50.2 } },
+    } },
+}
+local beforeModeTex = {}
+for _, t in ipairs(collectTextures(panelFrame())) do beforeModeTex[t] = true end
+fontStrings = {}
+ns.SunkenUI.Refresh()
+local modeText = allFontText()
+assert(modeText:find("Passage to Deeprun Tram (Ironforge) (0m05s)", 1, true),
+    "tram passage leg text stays in the card")
+assert(modeText:find("Take the Deeprun Tram (2m10s)", 1, true), "tram ride leg text stays in the card")
+local freshTex = {}
+for _, t in ipairs(collectTextures(panelFrame())) do
+    if not beforeModeTex[t] then freshTex[#freshTex + 1] = t end
+end
+local function colorNear(t, r, g, b)
+    return t._rgba and math.abs(t._rgba[1] - r) < 0.01 and math.abs(t._rgba[2] - g) < 0.01
+        and math.abs(t._rgba[3] - b) < 0.01
+end
+local tramPieces, boatPieces, zeppPieces, liftPieces, portalPieces = 0, 0, 0, 0, 0
+local zeppDots = 0
+local tramMinX, tramMaxX, tramMinY, tramMaxY = math.huge, -math.huge, math.huge, -math.huge
+local mapAtlas, mapFiles = {}, {}
+for _, t in ipairs(freshTex) do
+    if t._owner == mapCanvasFrame then
+        if t._rot and t._rgba then
+            if colorNear(t, 1.00, 0.78, 0.30) then
+                tramPieces = tramPieces + 1
+                local px, py = t._point[4], -t._point[5]
+                if px < tramMinX then tramMinX = px end
+                if px > tramMaxX then tramMaxX = px end
+                if py < tramMinY then tramMinY = py end
+                if py > tramMaxY then tramMaxY = py end
+            elseif colorNear(t, 0.35, 0.70, 1.00) then boatPieces = boatPieces + 1
+            elseif colorNear(t, 0.72, 0.72, 0.80) then zeppPieces = zeppPieces + 1
+            elseif colorNear(t, 0.55, 0.90, 0.55) then liftPieces = liftPieces + 1
+            elseif colorNear(t, 0.78, 0.62, 1.00) then portalPieces = portalPieces + 1 end
+        end
+        if not t._rot and t._w == 10 and t._h == 10 and colorNear(t, 0.72, 0.72, 0.80) then
+            zeppDots = zeppDots + 1
+        end
+        if t._atlas then mapAtlas[t._atlas] = (mapAtlas[t._atlas] or 0) + 1 end
+        if t._texturePath == "Interface\\Icons\\INV_Misc_Rune_01" then
+            mapFiles.rune = (mapFiles.rune or 0) + 1
+        end
+    end
+end
+assert(tramPieces >= 4, "tram leg draws as a dashed amber line (pieces " .. tramPieces .. ")")
+assert(tramMaxX - tramMinX > 20 or tramMaxY - tramMinY > 10,
+    "tram span crosses the world map between its two surface passages")
+assert(boatPieces >= 2, "ship leg draws as a dashed blue line (pieces " .. boatPieces .. ")")
+assert(zeppPieces >= 1, "zeppelin leg draws as a dashed grey line (pieces " .. zeppPieces .. ")")
+assert(liftPieces >= 2, "lift leg draws as a dashed green line (pieces " .. liftPieces .. ")")
+assert(portalPieces >= 2, "portal leg draws as a dotted violet line (pieces " .. portalPieces .. ")")
+assert(zeppDots == 2, "zeppelin endpoints carry the mode dot (got " .. zeppDots .. ")")
+assert((mapAtlas["taxinode_alliance"] or 0) == 2, "flight draws a flight-master icon at both ends")
+assert((mapAtlas["flightmasterferry"] or 0) == 2, "ship draws a ferry icon at both ends")
+assert((mapAtlas["poi-door-arrow-up"] or 0) == 2, "lift draws a lift icon at both ends")
+assert((mapAtlas["poi-door-arrow-down"] or 0) == 2,
+    "tram draws a tram icon at both collapsed passage ends (got "
+    .. tostring(mapAtlas["poi-door-arrow-down"] or 0) .. ")")
+assert((mapAtlas["TaxiNode_Continent_Neutral"] or 0) == 2,
+    "portal draws its icon at both ends, and the collapsed tram passages add none (got "
+    .. tostring(mapAtlas["TaxiNode_Continent_Neutral"] or 0) .. ")")
+assert(mapFiles.rune == 1, "hearthstone draws its icon at the destination only")
+print("ok   all journey modes drawn on the world map; tram passage collapsed onto its surface ends")
+
 -- Empty state renders guidance instead of erroring, close/escape hide.
 ns.SunkenTemple.lastPlan, ns.SunkenTemple.lastActions, ns.SunkenTemple.lastForecast = nil, nil, nil
 fontStrings = {}
 ns.SunkenUI.Refresh()
 assert(allFontText():find("No plan yet.", 1, true), "empty state guidance rendered")
+
 buttonsByText()["Close"].scripts.OnClick()
 assert(not panelFrame().shown, "close button hides the panel")
 ns.SunkenTemple.Open()
