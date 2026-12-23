@@ -1,5 +1,32 @@
 # Dungeon Preflight — handoff (was Quest Route until 0.8.61-dev)
 
+> **Latest update, 2026-12-23 21:20 CET (0.8.63-dev: empty state redesign - no duplicated status, centred pick-a-dungeon card with outlined CTA, clean map placeholder; branch `fix/ui-feedback`):**
+> Player screenshot of the 0.8.62 empty state: header title "No dungeon selected" repeated in the status line and
+> again in the list column ("No dungeon selected."), a bright accent slab CTA with dark outlined text, an
+> empty map column carrying two floating labels ("World map - route overview" / "No dungeon selected - open
+> Dungeon Journal"), and the left column box stopping short of the column height.
+> - `DungeonPreflight/SunkenUI.lua`:
+>   - Status line: when no dungeon is selected the subtitle is left empty (the 15px title carries the status
+>     once; the minimized strip still reads "Dungeon Preflight - no dungeon selected").
+>   - List column empty state: compact centred card (338x164 at y=139, neutral card wash 0.13/0.14/0.165 @0.80
+>     with a 1px accent top rule): accent 14px heading "Pick a dungeon", two centred 12px muted lines
+>     ("Open the Dungeon Journal and choose a dungeon." / "Then press the gold Dungeon Preflight button in
+>     its header."), and the "Open Dungeon Journal" CTA centred at 190x28 in the `outline` style (dark plate,
+>     accent label) instead of the bright primary slab. The column frame now fills the 454px scroll viewport
+>     when empty.
+>   - Map column: title, caption and their scrims are skipped when no dungeon; one centred dim hint
+>     ("Route map appears once a dungeon is selected") sits in the middle of the plot area.
+> - Tests (`dev/tests/sunken_ui.lua`): empty state asserts exactly one "No dungeon selected" status text,
+>   the new heading/two guidance lines and map placeholder, no floating title/caption, CTA style `outline`
+>   with an accent label (not black text). 18 suites + foreverrules OK.
+> - Zip `DungeonPreflight-0.8.63-dev.zip` 259,915 bytes, SHA-256
+>   `2b8320adf3fac904f70dd125f8724345889e143d62eeed0c249e5e053e701017`.
+> **Probe owed**: install, `/reload`, open the panel with no dungeon selected (fresh install / clear the
+> saved dungeon): header reads brand + "No dungeon selected" with no second line; left column shows the
+> centred "Pick a dungeon" card with two lines and the outlined "Open Dungeon Journal" button (accent text on
+> dark, not cyan slab); right map area is empty except one dim centred "Route map appears once a dungeon is
+> selected"; clicking the button still opens the Dungeon Journal and hides the panel.
+
 > **Latest update, 2026-12-23 21:02 CET (0.8.62-dev: fix two 0.8.60 PoC defects seen in game - black Go pickups / empty-state CTA, black stop-1 badge; branch `fix/ui-feedback` off `rename/dungeon-preflight`):**
 > Player screenshot (0.8.60 PoC in game): "Go pickups" black label on the skin's dark fill, the empty-state
 > "Open Dungeon Journal" CTA black text with black outline, and the stop-1 badge a black disc with a white

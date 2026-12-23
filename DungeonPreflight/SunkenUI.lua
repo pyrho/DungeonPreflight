@@ -939,9 +939,7 @@ local function render()
     end
 
     local statusParts = {}
-    if not hasDun then
-        statusParts[#statusParts + 1] = "No dungeon selected"
-    else
+    if hasDun then
         if plan and type(plan.seconds) == "number" then
             statusParts[#statusParts + 1] = "estimate " .. fmtTime(plan.seconds)
         end
@@ -1361,15 +1359,37 @@ local function render()
         line("Planning routes...", accHex, 0, 13)
         line("Steps appear here as soon as pricing finishes.", C.muted)
     elseif not hasDun then
-        line("No dungeon selected.", accHex, 0, 13)
-        line("Pick a dungeon in the Dungeon Journal, then press the gold Dungeon Preflight button in its header. That dungeon's route appears here.", C.muted)
-        do
-            local cta = U.flatButton(listHolder, "Open Dungeon Journal", "TOPLEFT", "TOPLEFT",
-                80, -(y + 12), 190, 28, U.openJournal, nil, "primary", true)
-            if cta.Show then cta:Show() end
-            listPool[#listPool + 1] = cta
-            y = y + 12 + 28
+        -- Empty state: one compact centred card in the list column instead of
+        -- the status line repeated three times and a full-width accent slab.
+        -- The title carries "No dungeon selected"; the card says what to do.
+        local cardTop, cardH = 139, 164
+        local card = listHolder:CreateTexture(nil, "BACKGROUND", nil, -1)
+        card:SetPoint("TOPLEFT", listHolder, "TOPLEFT", 6, -cardTop)
+        card:SetSize(338, cardH)
+        card:SetColorTexture(0.13, 0.14, 0.165, 0.80)
+        listPool[#listPool + 1] = card
+        local cardRule = listHolder:CreateTexture(nil, "ARTWORK")
+        cardRule:SetPoint("TOPLEFT", listHolder, "TOPLEFT", 6, -cardTop)
+        cardRule:SetSize(338, 1)
+        cardRule:SetColorTexture(accR, accG, accB, 0.28)
+        listPool[#listPool + 1] = cardRule
+        local function centered(text, hex, size, top)
+            local fs = listHolder:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            fs:SetJustifyH("CENTER")
+            fs:SetWidth(310)
+            fs:SetPoint("TOPLEFT", listHolder, "TOPLEFT", 20, -top)
+            U.paintText(fs, esc(text), hex, size)
+            listPool[#listPool + 1] = fs
+            return fs
         end
+        centered("Pick a dungeon", accHex, 14, cardTop + 22)
+        centered("Open the Dungeon Journal and choose a dungeon.", C.muted, 12, cardTop + 50)
+        centered("Then press the gold Dungeon Preflight button in its header.", C.muted, 12, cardTop + 71)
+        local cta = U.flatButton(listHolder, "Open Dungeon Journal", "TOPLEFT", "TOPLEFT",
+            80, -(cardTop + 112), 190, 28, U.openJournal, nil, "outline", true)
+        if cta.Show then cta:Show() end
+        listPool[#listPool + 1] = cta
+        y = cardTop + cardH
     elseif not act and not plan then
         line("No plan yet.", accHex)
         line("Press Plan pickups. The route, locked steps, in-progress quests and completed quests appear here; full notes still print in chat. Tip: open any dungeon in DungeonJournal and use its DungeonPreflight header button to plan it here.", C.muted)
@@ -1537,6 +1557,7 @@ local function render()
     end
 
     local colH = math.max(10, y + 16)
+    if not hasDun then colH = math.max(colH, 454) end
     listHolder:SetHeight(colH)
     colFill:SetSize(COL_W, colH)
     do
@@ -1592,9 +1613,13 @@ local function render()
 
     local topInfo = bestTop and mapInfo(bestTop) or nil
     local topName = (topInfo and topInfo.name) or "World map"
-    local mapTitleText = esc(topName) .. " - route overview"
-    U.paintText(mapCanvasTitle, mapTitleText, accHex, 11)
-    mapLabelScrim(mapCanvasTitle, mapTitleText, false)
+    if hasDun then
+        local mapTitleText = esc(topName) .. " - route overview"
+        U.paintText(mapCanvasTitle, mapTitleText, accHex, 11)
+        mapLabelScrim(mapCanvasTitle, mapTitleText, false)
+    else
+        U.paintText(mapCanvasTitle, "", accHex, 11)
+    end
 
     local layer = bestTop and artLayer(bestTop) or nil
     local viewW = U.state.minimized and U.state.minW or CANVAS_W
@@ -1607,6 +1632,15 @@ local function render()
     local canvasH = PLOT_Y + plotH + 26
     mapCanvas:SetSize(viewW, canvasH)
     curCanvasH = canvasH
+    if not hasDun then
+        local hint = mapCanvas:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        hint:SetJustifyH("CENTER")
+        hint:SetWidth(plotW)
+        hint:SetPoint("TOPLEFT", mapCanvas, "TOPLEFT", PLOT_X,
+            -(PLOT_Y + math.floor(plotH / 2) - 8))
+        U.paintText(hint, "Route map appears once a dungeon is selected", C.dim, 12)
+        mapPool[#mapPool + 1] = hint
+    end
     curPlotW, curPlotH = plotW, plotH
     if U.state.minimized then
         -- Map-only window: a 24px drag strip + the map column, no list or
@@ -1885,10 +1919,8 @@ local function render()
     end
 
     local caption
-    if not hasDun then
-        caption = "No dungeon selected - open Dungeon Journal"
-    elseif bestTop == nil then
-        caption = "No routeable stops yet - press Plan pickups"
+    if bestTop == nil then
+        if hasDun then caption = "No routeable stops yet - press Plan pickups" end
     elseif not art then
         caption = "Map artwork unavailable - schematic positions"
     end

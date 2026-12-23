@@ -482,10 +482,32 @@ ns.SunkenUI.Refresh()
 local emptyText = allFontText()
 assert(emptyText:find("Dungeon Preflight - no dungeon selected", 1, true), "minimized strip says no dungeon selected")
 assert(hasExactFontText("No dungeon selected"), "title says no dungeon selected")
-assert(emptyText:find("No dungeon selected.", 1, true), "empty state says no dungeon selected")
+do
+    local hits = 0
+    for _, fs in ipairs(fontStrings) do
+        if fs.text == "No dungeon selected" then hits = hits + 1 end
+    end
+    assert(hits == 1, "no duplicated status line under the title (hits " .. hits .. ")")
+    assert(hasExactFontText("Pick a dungeon"), "empty state card heading")
+    assert(emptyText:find("Open the Dungeon Journal and choose a dungeon.", 1, true),
+        "empty state card explains the journal step")
+    assert(emptyText:find("Then press the gold Dungeon Preflight button in its header.", 1, true),
+        "empty state card explains the header button step")
+    assert(emptyText:find("Route map appears once a dungeon is selected", 1, true),
+        "map column shows one centred placeholder hint")
+    assert(not emptyText:find("No dungeon selected - open", 1, true),
+        "no floating map caption repeating the empty state")
+    assert(not emptyText:find("World map - route overview", 1, true),
+        "map title hidden while no dungeon is selected")
+end
 local emptyButtons = buttonsByText()
 assert(emptyButtons["Open Dungeon Journal"] and emptyButtons["Open Dungeon Journal"].shown == true,
     "Open Dungeon Journal button shown when no dungeon is selected")
+assert(emptyButtons["Open Dungeon Journal"]._qrStyle == "outline",
+    "empty-state CTA uses the dark outlined style, not a bright accent slab")
+assert(emptyButtons["Open Dungeon Journal"]._qrLabel and emptyButtons["Open Dungeon Journal"]._qrLabel._color
+    and math.abs(emptyButtons["Open Dungeon Journal"]._qrLabel._color[1] - 0.22) < 0.01,
+    "empty-state CTA label is accent-coloured, not black text")
 assert(emptyButtons["Plan pickups"].shown == false and emptyButtons["Go pickups"].shown == false
     and emptyButtons["Go hand-ins"].shown == false and emptyButtons["Cancel journey"].shown == false,
     "journey action buttons hidden when no dungeon is selected")
