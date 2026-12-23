@@ -1,5 +1,44 @@
 # Dungeon Preflight — handoff (was Quest Route until 0.8.61-dev)
 
+> **Latest update, 2026-12-24 00:22 CET (0.8.74-dev: chain hand-ins resolve from DungeonJournal maps again — the Defias Brotherhood / Westfall chain works):**
+> Player bug: "I have many sub chain-quests hand ins ready but the addon fails to include them in a plan."
+> Pasted plan (Deadmines, lvl 15 Alliance, DJ 3.0.14, matching state: 65 completed, 132 ready to hand in,
+> 167/168/2040/92745 in progress, 92742/92744 completed): `No actionable stops ... (18 blocked, 3 unavailable,
+> 4 in progress)` with `The Defias Brotherhood — hand-in location unknown; no stop planned (no structured
+> turn-in location)` — reproduced to the line against real DJ 3.0.14/3.0.15 data in a host smoke
+> (`scratch/dp_smoke/deadmines.lua`).
+> - Cause, `DungeonPreflight/JournalData.lua`:
+>   1. `knownJournalHand` treated tiny rounded-coordinate differences between maps of the SAME NPC as a
+>      conflict (`Gryan Stoutmantle` is recorded as 56.2,47.6 / 56.3,47.5 / 56.4,47.5 across DJ maps) and
+>      returned nil -> "no structured turn-in location" for 132/141/155/166.
+>   2. `stopFromMap` only derived an NPC name from `targetName` or a `Label — Zone` prefix, so plain-name
+>      labels (`QUEST_START_MAPS[166] label = "Gryan Stoutmantle"`, `[167]/[168] "Wilder Thistlenettle"`,
+>      `[214] "Scout Riell"` on DJ 3.0.14) had `npc = nil` and were skipped by the NPC matcher.
+>   3. The same-NPC pickup/turn-in shortcut compared whole strings (`"Gryan Stoutmantle, Sentinel Hill tower,
+>      Westfall (56.4, 47.5)"` vs `"Gryan Stoutmantle, Sentinel Hill, Westfall"`) instead of the leading NPC
+>      name, so Q166's hand-in never reused its own Gryan pickup stop.
+> - Fix (all in `JournalData.lua`): `stopFromMap` uses a plain label (no em-dash) as the NPC name; `knownJournalHand`
+>   collects all exact/titled NPC map matches and accepts them when same mapID and within 2.0 percentage points
+>   (same tolerance as QuestieSupplement's `CLOSE_PLACE`), picking a deterministic representative; genuinely
+>   different places (the existing .4 vs .8 conflict test) still stay unknown; the same-npc shortcut now compares
+>   `firstSegment` (leading NPC name) and emits `source = "same-npc"`.
+> - Real-data effect (DJ 3.0.14 and 3.0.15, all dungeons): hand-ins resolved 620 -> 656, hand unknown 120 -> 84,
+>   take unknown 51 -> 50, objective unknown 552 -> 549. Deadmines now leaves only 92750 (turn-in text
+>   "Stormwind Intelligence, Stormwind" — DJ has no map for that NPC anywhere; still reported unknown).
+>   Player's state now plans `hand in The Defias Brotherhood — Gryan Stoutmantle Westfall 56.2,47.6`; if
+>   167/168/2040/92745 are ready in the log they resolve too (Wilder Thistlenettle 70.3,40.8 x2, Shoni
+>   63.0,34.0, Alba Fairmoon 52.4,53.0).
+> - Tests (`dev/tests/journal_data.lua`): plain-label map locates a turn-in; rounded duplicates resolve while a
+>   genuine disagreement stays unknown; same leading NPC name reuses the pickup stop while a different NPC does
+>   not. Journal data suite 119 checks; 18 suites + foreverrules OK.
+> - Zip `DungeonPreflight-0.8.74-dev.zip` 278,360 bytes, SHA-256
+>   `864fd260cac00cdb60542ced9a4ec0df2387d7e3646e2333044c607c9f819730`.
+> **Probe owed**: install 0.8.74-dev, `/reload`, select The Deadmines, press `Plan pickups`: the note
+> "The Defias Brotherhood — hand-in location unknown" is gone and the plan lists `hand in The Defias
+> Brotherhood — Gryan Stoutmantle` (Westfall ~56,47); any other Completed chain quest in the log now shows a
+> hand-in stop instead of "hand-in location unknown". Still-unresolved hand-ins only remain where DJ has no
+> coordinates at all (e.g. 92750 "Stormwind Intelligence").
+
 > **Latest update, 2026-12-24 00:10 CET (0.8.73-dev: GitHub release workflow can upload to CurseForge automatically):**
 > Player: asked whether the GitHub workflow can publish to CurseForge too.
 > - `.github/workflows/release.yml`: new step `Upload to CurseForge` after `Publish GitHub release`.

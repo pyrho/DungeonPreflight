@@ -365,6 +365,43 @@ check(nameOnly.kind=='outside' and nameOnly.npc=='Quest Giver E',
     'use the journal label prefix when a targetName is absent')
 _G.ForeverDungeonJournal_NS=FDJ
 
+local plainLabel=fixture()
+plainLabel.DB['Sunken Temple'].quests[1].turnin='Quest Giver E, Zone'
+plainLabel.TURNIN_SPOTS={{mapID=1435,x=.4,y=.5,label='Quest Giver E'}}
+_G.ForeverDungeonJournal_NS=plainLabel
+local plainHand=assert(read('Sunken Temple')).quests[100].hand
+check(plainHand.kind=='outside' and plainHand.npc=='Quest Giver E',
+    'a journal map labelled with just the NPC name still locates a turn-in')
+_G.ForeverDungeonJournal_NS=FDJ
+
+local rounded=fixture()
+rounded.DB['Sunken Temple'].quests[1].turnin='Quest Giver E, Zone'
+rounded.TURNIN_SPOTS={{mapID=1435,x=.400,y=.500,targetName='Quest Giver E'},
+    {mapID=1435,x=.412,y=.495,label='Quest Giver E — Zone'}}
+_G.ForeverDungeonJournal_NS=rounded
+local roundedHand=assert(read('Sunken Temple')).quests[100].hand
+check(roundedHand.kind=='outside' and roundedHand.z==1435,
+    'rounding differences for the same NPC place must not be treated as a conflict')
+rounded.TURNIN_SPOTS[2].x=.450
+_G.ForeverDungeonJournal_NS=rounded
+check(assert(read('Sunken Temple')).quests[100].hand.kind=='unknown',
+    'maps for the same NPC that genuinely disagree stay unknown')
+_G.ForeverDungeonJournal_NS=FDJ
+
+local sameNpc=fixture()
+sameNpc.DB['Sunken Temple'].quests[1].pickup='Giver, Hill tower, Zone (56.4, 47.5)'
+sameNpc.DB['Sunken Temple'].quests[1].turnin='Giver, Hill, Zone'
+_G.ForeverDungeonJournal_NS=sameNpc
+local sameNpcHand=assert(read('Sunken Temple')).quests[100].hand
+check(sameNpcHand.kind=='outside' and sameNpcHand.source=='same-npc'
+    and math.abs(sameNpcHand.x-52.6)<0.01 and math.abs(sameNpcHand.y-45.8)<0.01,
+    'pickup and turn-in at the same leading NPC name reuse the pickup location')
+sameNpc.DB['Sunken Temple'].quests[1].turnin='Someone Else, Hill, Zone'
+_G.ForeverDungeonJournal_NS=sameNpc
+check(assert(read('Sunken Temple')).quests[100].hand.kind=='unknown',
+    'a different turn-in NPC must not reuse the pickup location')
+_G.ForeverDungeonJournal_NS=FDJ
+
 local titles=fixture()
 titles.DB['Sunken Temple'].quests[1].turnin='Quest Giver F, Zone'
 titles.TURNIN_SPOTS={{mapID=1435,x=.4,y=.5,targetName='High Quest Giver F'}}

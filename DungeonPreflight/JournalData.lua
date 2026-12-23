@@ -313,6 +313,15 @@ local function stopFromMap(map, kind, source)
         if prefix and trim(prefix) ~= "" then
             npc = trim(prefix)
             derived = true
+        elseif not label:find(EMDASH, 1, true) then
+            -- DungeonJournal also ships maps whose label is just the NPC name
+            -- (e.g. QUEST_START_MAPS[166] label "Gryan Stoutmantle"). Those
+            -- entries are still usable to locate that NPC for turn-ins.
+            local plain = trim(label)
+            if plain ~= "" then
+                npc = plain
+                derived = true
+            end
         end
     end
 
@@ -455,32 +464,48 @@ local function textMatchesLabel(text, label)
 end
 
 -- Prefer exact names; fall back to a unique titled name when recorded maps agree.
+-- DungeonJournal often records the same NPC from several quests with slightly
+-- different rounded coordinates (e.g. Gryan Stoutmantle 56.2,47.6 / 56.3,47.5 /
+-- 56.4,47.5). Those are the same place; maps that genuinely disagree still
+-- refuse a guess.
+local NPC_CLOSE = 2.0
+
+local function sameNpcPlace(a, b)
+    if not a or not b then return false end
+    if a.z ~= b.z then return false end
+    if lower(trim(a.npc or "")) ~= lower(trim(b.npc or "")) then return false end
+    return math.abs(a.x - b.x) <= NPC_CLOSE and math.abs(a.y - b.y) <= NPC_CLOSE
+end
+
+local function resolveNpcMatches(list)
+    if #list == 0 then return nil end
+    for i = 2, #list do
+        if not sameNpcPlace(list[1], list[i]) then return nil end
+    end
+    table.sort(list, function(a, b)
+        if a.z ~= b.z then return a.z < b.z end
+        if a.x ~= b.x then return a.x < b.x end
+        if a.y ~= b.y then return a.y < b.y end
+        return tostring(a.npc) < tostring(b.npc)
+    end)
+    return list[1]
+end
+
 local function knownJournalHand(fdj, text)
     local name = firstSegment(text)
     if not name or type(fdj.QUEST_PREREQ_DETAILS) ~= "table" then return nil end
     name = lower(name)
-    local exact, titled, exactConflict, titledConflict
-    local function add(found, stop)
-        if found and (found.z ~= stop.z or found.x ~= stop.x or found.y ~= stop.y
-            or lower(trim(found.npc)) ~= lower(trim(stop.npc))) then
-            return found, true
-        end
-        return stop, false
-    end
+    local exact, titled = {}, {}
     local function consider(map, source)
         if type(map) ~= "table" then return end
         local stop = stopFromMap(map, "outside", source)
-        local target = stop and lower(trim(stop.npc))
-        if not target then return end
+        local target = stop and lower(trim(stop.npc or ""))
+        if not target or target == "" then return end
         if target == name then
-            local conflict
-            exact, conflict = add(exact, stop)
-            exactConflict = exactConflict or conflict
+            exact[#exact + 1] = stop
         elseif (#target > #name and target:sub(-(#name + 1)) == " " .. name)
             or (#name > #target and name:sub(-(#target + 1)) == " " .. target) then
-            local conflict
-            titled, conflict = add(titled, stop)
-            titledConflict = titledConflict or conflict
+            titled[#titled + 1] = stop
         end
     end
     for _, detail in pairs(fdj.QUEST_PREREQ_DETAILS) do
@@ -495,8 +520,12 @@ local function knownJournalHand(fdj, text)
     for _, map in ipairs(fdj.TURNIN_SPOTS or {}) do
         consider(map, "TURNIN_SPOTS")
     end
-    local found = exact or titled
-    if not found or (exact and exactConflict) or (not exact and titledConflict) then return nil end
+    local found = resolveNpcMatches(exact)
+    if not found then
+        if #exact > 0 then return nil end
+        found = resolveNpcMatches(titled)
+    end
+    if not found then return nil end
     found.text = text
     found.derived = true
     return found
@@ -716,8 +745,17 @@ local function buildHand(fdj, dungeon, id, raw, detail, turninText, pickupText, 
         end
     end
 
+    -- Same recipient NPC for pickup and turn-in: the pickup stop is the
+    -- hand-in stop even when the two journal texts differ in detail (e.g.
+    -- "Gryan Stoutmantle, Sentinel Hill tower, Westfall (56.4, 47.5)" vs
+    -- "Gryan Stoutmantle, Sentinel Hill, Westfall"). Compare the leading NPC
+    -- name, not the whole string.
+    local function sameLeadingNpc(a, b)
+        local na, nb = firstSegment(a), firstSegment(b)
+        return na ~= nil and nb ~= nil and lower(trim(na)) == lower(trim(nb))
+    end
     if type(turninText) == "string" and type(pickupText) == "string"
-        and lower(trim(turninText)) == lower(trim(pickupText))
+        and sameLeadingNpc(turninText, pickupText)
         and take and take.kind == "outside" and take.z ~= nil then
         local stop = deepCopy(take)
         stop.source = "same-npc"
