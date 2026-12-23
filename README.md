@@ -160,6 +160,9 @@ lua5.1 dev/tests/travel_engine.lua  # travel-cost engine
 bash dev/tools/release.sh           # run the checks and build DungeonPreflight-<version>.zip
 ```
 
+Pushing a `v*` tag (for example `v0.8.64-dev`) runs `.github/workflows/release.yml`, which re-runs
+the suites and publishes a GitHub Release with the installable zip attached.
+
 Offline tests do not replace checking a change in the game client. `HANDOFF.md` tracks release
 notes and pending in-game verification steps.
 

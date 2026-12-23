@@ -1,0 +1,77 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Lua 5.1
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq lua5.1
+
+      - name: Run offline test suites
+        run: |
+          for t in run ui travel_contract live_route sunken_source journal_data \
+                   chain_planner character_state journal_flow auto_replan auto_flow \
+                   sunken_ui hud hearth_hint pathlab_nav travel_data travel_engine \
+                   travel_context; do
+            echo "== $t"
+            lua5.1 "dev/tests/$t.lua" | tail -1
+          done
+
+      - name: Build addon zip
+        id: build
+        run: |
+          ver=$(grep -m1 '^## Version:' DungeonPreflight/DungeonPreflight.toc | sed 's/.*: *//')
+          python3 - "$ver" <<'EOF'
+          import os, sys, zipfile
+          ver = sys.argv[1]
+          name = "DungeonPreflight-%s.zip" % ver
+          with zipfile.ZipFile(name, "w", zipfile.ZIP_DEFLATED) as z:
+              with open("DungeonPreflight/DungeonPreflight.toc", encoding="utf-8") as toc:
+                  files = [line.strip() for line in toc if line.strip() and not line.startswith("#")]
+              files = ["DungeonPreflight.toc"] + files
+              for f in files:
+                  p = os.path.join("DungeonPreflight", f.replace("\\", "/"))
+                  info = zipfile.ZipInfo(p.replace(os.sep, "/"), (2026, 1, 1, 0, 0, 0))
+                  info.compress_type = zipfile.ZIP_DEFLATED
+                  with open(p, "rb") as source:
+                      z.writestr(info, source.read())
+          print("wrote", name, os.path.getsize(name), "bytes")
+          EOF
+          echo "version=$ver" >> "$GITHUB_OUTPUT"
+          echo "zip=DungeonPreflight-$ver.zip" >> "$GITHUB_OUTPUT"
+          sha256sum "DungeonPreflight-$ver.zip"
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ver="${{ steps.build.outputs.version }}"
+          zip="${{ steps.build.outputs.zip }}"
+          cat > release-notes.md <<EOF
+          Dungeon Preflight $ver
+
+          **Install:** download the zip below and extract it into
+          \`_forever_\\Interface\\AddOns\\\` so the folder is \`AddOns\\DungeonPreflight\\\`.
+
+          Requires Exehn's DungeonJournal. PathLab and EllesmereUI are optional.
+
+          Verify the download: \`sha256sum $zip\` should match
+          \`$(sha256sum "$zip" | cut -d' ' -f1)\`.
+          EOF
+          gh release create "$GITHUB_REF_NAME" "$zip" \
+            --title "Dungeon Preflight $ver" \
+            --notes-file release-notes.md \
+            --verify-tag
