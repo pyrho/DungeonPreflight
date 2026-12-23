@@ -1306,6 +1306,60 @@ function JournalData.Read(dungeonName)
             end
         end
     end
+    -- DungeonJournal 3.x keeps its breadcrumb table outside
+    -- QUEST_PREREQ_CHAINS and appends those quests to the dungeon quest list
+    -- (hideFromMainList, dungeonStep = false). Fold that map into the same
+    -- optional/suppressed model as inline chain breadcrumbs.
+    if type(fdj.QUEST_BREADCRUMBS) == "table" then
+        for followerID, list in pairs(fdj.QUEST_BREADCRUMBS) do
+            if isQuestID(followerID) and type(list) == "table" then
+                for _, crumb in ipairs(list) do
+                    local crumbID = type(crumb) == "table" and crumb.id or nil
+                    if isQuestID(crumbID) then
+                        suppressed[crumbID] = suppressed[crumbID] or {}
+                        addUnique(suppressed[crumbID], followerID)
+                        -- DJ.CrumbLost also treats the follower's first
+                        -- non-breadcrumb chain step as suppressing the crumb.
+                        local followerChain = fdj.QUEST_PREREQ_CHAINS[followerID]
+                        if type(followerChain) == "table" then
+                            for _, fstep in ipairs(followerChain) do
+                                if type(fstep) == "table" and isQuestID(fstep.id)
+                                    and not fstep.breadcrumb then
+                                    addUnique(suppressed[crumbID], fstep.id)
+                                    break
+                                end
+                            end
+                        end
+                        local record = quests[crumbID]
+                        if record then
+                            record.breadcrumb = true
+                            record.optional = true
+                        end
+                    end
+                end
+            end
+        end
+    end
+    if type(fdj.IsBreadcrumbQuest) == "function" then
+        for id, record in pairs(quests) do
+            local ok, isCrumb = pcall(fdj.IsBreadcrumbQuest, id)
+            if ok and isCrumb == true then
+                record.breadcrumb = true
+                record.optional = true
+            end
+        end
+    end
+    local function flaggedBreadcrumb(source)
+        return type(source) == "table"
+            and (source.breadcrumb == true or source.isBreadcrumb == true)
+    end
+    local altDetails = type(fdj.QUEST_PREREQ_DETAILS) == "table" and fdj.QUEST_PREREQ_DETAILS or nil
+    for id, record in pairs(quests) do
+        if flaggedBreadcrumb(rawByID[id]) or (altDetails and flaggedBreadcrumb(altDetails[id])) then
+            record.breadcrumb = true
+            record.optional = true
+        end
+    end
     for id, list in pairs(suppressed) do
         local record = quests[id]
         if record then

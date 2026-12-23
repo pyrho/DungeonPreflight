@@ -685,6 +685,47 @@ check(fingerprint(chainFDJ) == chainBefore,
     "reading choice, breadcrumb and item chains must not mutate DungeonJournal")
 _G.ForeverDungeonJournal_NS = FDJ
 
+-- DungeonJournal 3.x breadcrumbs live in QUEST_BREADCRUMBS and are appended to
+-- the dungeon quest list as hidden candidates (e.g. Speak with Shoni on the
+-- Deadmines) instead of appearing as a breadcrumb chain step.
+local crumbMapFDJ = {
+    DB = {
+        ["Crumb Temple"] = {
+            entrance = { mapID = 1435, x = 0.5, y = 0.5, label = "Crumb Entrance" },
+            quests = {
+                { id = 9004, name = "Chain Final", faction = "Both", level = 20, requires = 1,
+                    pickup = "Giver, Zone", turnin = "Giver, Zone" },
+                { id = 9003, name = "Crumb Lead", faction = "Both", level = 15, requires = 15,
+                    pickup = "Lead Giver, Zone", turnin = "Lead Turn-in, Zone",
+                    hideFromMainList = true, dungeonStep = false },
+            },
+        },
+    },
+    QUEST_PREREQ_CHAINS = {
+        [9004] = { { id = 9001, name = "First Step" } },
+    },
+    QUEST_PREREQ_DETAILS = {
+        [9001] = { level = 20, requires = 1, pickup = "Giver, Zone", turnin = "Giver, Zone" },
+        [9003] = { level = 15, requires = 15, pickup = "Lead Giver, Zone", turnin = "Lead Turn-in, Zone" },
+        [9004] = { level = 20, requires = 1, pickup = "Giver, Zone", turnin = "Giver, Zone" },
+    },
+    QUEST_BREADCRUMBS = { [9004] = { { id = 9003, name = "Crumb Lead" } } },
+    IsBreadcrumbQuest = function(id) return id == 9003 end,
+    QUEST_START_MAPS = {},
+}
+_G.ForeverDungeonJournal_NS = crumbMapFDJ
+local crumbMapSnap = assert(read("Crumb Temple"))
+local mapCrumb = crumbMapSnap.quests[9003]
+check(mapCrumb and mapCrumb.optional == true and mapCrumb.breadcrumb == true,
+    "a QUEST_BREADCRUMBS dungeon candidate is marked optional without a chain breadcrumb step")
+check(mapCrumb.suppressedBy and #mapCrumb.suppressedBy == 2
+    and mapCrumb.suppressedBy[1] == 9001 and mapCrumb.suppressedBy[2] == 9004,
+    "the QUEST_BREADCRUMBS follower and its first chain step suppress the breadcrumb")
+check(crumbMapSnap.quests[9004].pre and #crumbMapSnap.quests[9004].pre == 1
+    and crumbMapSnap.quests[9004].pre[1] == 9001,
+    "a QUEST_BREADCRUMBS candidate never becomes a required prerequisite")
+_G.ForeverDungeonJournal_NS = FDJ
+
 -- Dungeon list for the picker: sorted canonical names with a quest list only.
 FDJ.DB["Deadmines"] = { quests = { { id = 1 } } }
 FDJ.DB["Blackrock Depths"] = { quests = {} }

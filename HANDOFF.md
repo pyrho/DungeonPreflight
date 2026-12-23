@@ -1,5 +1,26 @@
 # Dungeon Preflight — handoff (was Quest Route until 0.8.61-dev)
 
+> **Latest update, 2026-12-23 23:18 CET (0.8.71-dev: DJ 3.x breadcrumb table (`QUEST_BREADCRUMBS`) is honoured):**
+> Player: after 0.8.70 "Speak with Shoni" was still in the plan (non complete). Cause: DungeonJournal 3.0.14/15
+> does not put standard breadcrumbs in `QUEST_PREREQ_CHAINS` as `breadcrumb = true` steps (that only happens
+> for a few inline ones). It keeps `FDJ.QUEST_BREADCRUMBS` keyed by follower quest (`[2040] = {{ id = 2041,
+> name = "Speak with Shoni" }}`) and appends the crumb to the dungeon's quest list with `hideFromMainList = true,
+> dungeonStep = false` (verified in the 3.0.14 and 3.0.15 Forever zips: `Data/Breadcrumbs.lua`). So 2041 arrived
+> in DP's snapshot as an ordinary candidate with no `optional`/`breadcrumb` flag, and the 0.8.70 planner skip
+> never saw it.
+> - `DungeonPreflight/JournalData.lua`: after the existing inline-chain breadcrumb pass, fold in
+>   `fdj.QUEST_BREADCRUMBS` (each crumb id gets `breadcrumb/optional = true`, `suppressedBy` includes the
+>   follower and the follower's first non-breadcrumb chain step like `FDJ.CrumbLost`), plus
+>   `fdj.IsBreadcrumbQuest(id)` when the function exists, plus a raw/detail `breadcrumb`/`isBreadcrumb` flag.
+> - Tests (`dev/tests/journal_data.lua`): QUEST_BREADCRUMBS fixture where the crumb is a hidden dungeon
+>   candidate and not a chain step → optional/breadcrumb flags, suppressedBy, no prerequisite derivation.
+>   18 suites + foreverrules OK.
+> - Zip `DungeonPreflight-0.8.71-dev.zip` 263,596 bytes, SHA-256
+>   `83074f2ba84c167515408e21bad517c52c87decd6a1ba73e2ead56f9c47818a8`.
+> **Probe owed**: install 0.8.71-dev over 0.8.70-dev, `/reload`, select Deadmines, press `Plan pickups`:
+> "Speak with Shoni" is gone from NEXT / LOCKED / the route (no Gnoarn stop in Ironforge); Underground
+> Assault is still there. Also open Gnomeregan (crumbs 2923/2925/2931) and confirm none of them appear as steps.
+
 > **Latest update, 2026-12-23 23:25 CET (0.8.70-dev: breadcrumb quests are never routed):**
 > Player: DP was suggesting breadcrumb pickups (e.g. "Speak with Shoni", Deadmines breadcrumb to
 > "Underground Assault"). A DungeonJournal `breadcrumb` step is an optional lead-in, so the plan must not
