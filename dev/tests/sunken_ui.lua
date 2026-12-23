@@ -333,19 +333,27 @@ assert(buttons["Cancel journey"]._point[1] == "BOTTOMRIGHT" and buttons["Cancel 
     "Cancel journey is anchored to the right edge")
 do
     local primaryBg = buttons["Go pickups"]._qrPlate
-    assert(primaryBg and math.abs(primaryBg._rgba[1] - 0.22) < 0.01
-        and math.abs(primaryBg._rgba[2] - 0.85) < 0.01 and math.abs(primaryBg._rgba[3] - 0.97) < 0.01,
-        "primary action plate is filled with the live accent")
+    -- Primary = dark plate washed 24% with the live accent and a white
+    -- label: never a full-bright accent slab with dark outlined text.
+    local pr, pg, pb = 0.085 + 0.22 * 0.24, 0.09 + 0.85 * 0.24, 0.105 + 0.97 * 0.24
+    assert(primaryBg and math.abs(primaryBg._rgba[1] - pr) < 0.01
+        and math.abs(primaryBg._rgba[2] - pg) < 0.01 and math.abs(primaryBg._rgba[3] - pb) < 0.01,
+        "primary action plate is a dark plate washed with the live accent")
+    assert(primaryBg._rgba[1] < 0.2 and primaryBg._rgba[2] < 0.45,
+        "primary plate is not the raw bright accent fill")
+    local pLabel = buttons["Go pickups"]._qrLabel and buttons["Go pickups"]._qrLabel._color
+    assert(pLabel and pLabel[1] > 0.9 and pLabel[2] > 0.9 and pLabel[3] > 0.9,
+        "primary action label is white (no dark text on the button)")
     -- EUI restrips skinned buttons whenever loot/mail/calendar updates: ours
     -- must hand the plate over as a kept region or the accent fill vanishes.
     euiRestrip()
     for _, name in ipairs({ "Plan pickups", "Go pickups", "Go hand-ins", "Cancel journey" }) do
         local b = buttons[name]
-        assert(b.qrPlate and b.qrPlate == b._qrPlate and b._qrPlate._alpha ~= 0,
+        assert(b.qrPlate and b.qrPlate == b._qrPlate and b.qrPlate._alpha ~= 0,
             name .. " plate survives an EUI restrip (kept region)")
     end
-    assert(math.abs(primaryBg._rgba[1] - 0.22) < 0.01 and math.abs(primaryBg._rgba[3] - 0.97) < 0.01,
-        "primary accent fill unchanged after restrip")
+    assert(math.abs(primaryBg._rgba[1] - pr) < 0.01 and math.abs(primaryBg._rgba[3] - pb) < 0.01,
+        "primary wash unchanged after restrip")
 end
 assert(not buttons["Dungeon: Sunken Temple"], "panel has no dungeon picker button")
 buttons["Plan pickups"].scripts.OnClick()
@@ -483,44 +491,52 @@ local emptyText = allFontText()
 assert(emptyText:find("Dungeon Preflight - no dungeon selected", 1, true), "minimized strip says no dungeon selected")
 assert(hasExactFontText("No dungeon selected"), "title says no dungeon selected")
 do
-    local hits = 0
+    local hits, heroTitleFs = 0, nil
     for _, fs in ipairs(fontStrings) do
         if fs.text == "No dungeon selected" then hits = hits + 1 end
+        if fs.text == "Pick a dungeon" then heroTitleFs = fs end
     end
     assert(hits == 1, "no duplicated status line under the title (hits " .. hits .. ")")
-    assert(hasExactFontText("Pick a dungeon"), "empty state card heading")
-    assert(emptyText:find("Open the Dungeon Journal and choose a dungeon.", 1, true),
-        "empty state card explains the journal step")
-    assert(emptyText:find("Then press the gold Dungeon Preflight button in its header.", 1, true),
-        "empty state card explains the header button step")
-    assert(emptyText:find("Route map appears once a dungeon is selected", 1, true),
-        "map column shows one centred placeholder hint")
-    assert(not emptyText:find("No dungeon selected - open", 1, true),
-        "no floating map caption repeating the empty state")
+    assert(heroTitleFs, "centred hero title rendered")
+    assert(heroTitleFs._point and heroTitleFs._point[1] == "TOPLEFT" and heroTitleFs._point[5] == -248,
+        "hero title sits centred in the panel body")
+    assert(heroTitleFs._color and math.abs(heroTitleFs._color[1] - 0.22) < 0.01
+        and math.abs(heroTitleFs._color[2] - 0.85) < 0.01 and math.abs(heroTitleFs._color[3] - 0.97) < 0.01,
+        "hero title uses the live accent")
+    assert(emptyText:find("Open the Dungeon Journal, choose a dungeon, then press the gold Dungeon Preflight button in its header to plan and preview its route here.", 1, true),
+        "hero body explains the journal step")
     assert(not emptyText:find("World map - route overview", 1, true),
-        "map title hidden while no dungeon is selected")
+        "world map panel not drawn in the no-dungeon empty state")
+    assert(not emptyText:find("Route map appears", 1, true),
+        "no map placeholder in the empty state")
+    assert(not emptyText:find("0 stops", 1, true), "status line hidden in the hero state")
 end
 local emptyButtons = buttonsByText()
-assert(emptyButtons["Open Dungeon Journal"] and emptyButtons["Open Dungeon Journal"].shown == true,
-    "Open Dungeon Journal button shown when no dungeon is selected")
-assert(emptyButtons["Open Dungeon Journal"]._qrStyle == "outline",
-    "empty-state CTA uses the dark outlined style, not a bright accent slab")
-assert(emptyButtons["Open Dungeon Journal"]._qrLabel and emptyButtons["Open Dungeon Journal"]._qrLabel._color
-    and math.abs(emptyButtons["Open Dungeon Journal"]._qrLabel._color[1] - 0.22) < 0.01,
-    "empty-state CTA label is accent-coloured, not black text")
+local heroCta = emptyButtons["hero:Open Dungeon Journal"]
+assert(heroCta and heroCta.shown == true,
+    "single centred hero CTA shown when no dungeon is selected")
+assert(heroCta._qrStyle == "primary" and heroCta._point[1] == "TOPLEFT"
+    and heroCta._point[4] == 380 and heroCta._point[5] == -346,
+    "hero CTA is one centred primary button")
+assert(heroCta._qrLabel and heroCta._qrLabel._color and heroCta._qrLabel._color[1] > 0.9,
+    "hero CTA label is white, not black text")
 assert(emptyButtons["Plan pickups"].shown == false and emptyButtons["Go pickups"].shown == false
     and emptyButtons["Go hand-ins"].shown == false and emptyButtons["Cancel journey"].shown == false,
-    "journey action buttons hidden when no dungeon is selected")
+    "bottom action bar hidden in the hero state")
 journalToggleCalls = 0
-emptyButtons["Open Dungeon Journal"].scripts.OnClick()
-assert(journalToggleCalls == 1, "button opens Dungeon Journal")
+heroCta.scripts.OnClick()
+assert(journalToggleCalls == 1, "hero CTA opens Dungeon Journal")
 assert(panelFrame().shown == false, "panel hides so the journal is visible")
 ns.SunkenTemple.currentDungeon = savedDungeon
 fontStrings = {}
 ns.SunkenUI.Refresh()
 ns.SunkenTemple.Open()
-assert(buttonsByText()["Open Dungeon Journal"].shown == false, "journal button hides once a dungeon is selected")
-assert(buttonsByText()["Plan pickups"].shown == true, "journey buttons return once a dungeon is selected")
+assert(buttonsByText()["hero:Open Dungeon Journal"].shown == false,
+    "journal hero CTA disappears once a dungeon is selected")
+assert(buttonsByText()["hero:Plan pickups"].shown == true,
+    "hero CTA becomes Plan pickups while the selected dungeon has no plan")
+assert(buttonsByText()["Plan pickups"].shown == false,
+    "bottom action bar stays hidden until a plan exists")
 print("ok   no-dungeon state points at Dungeon Journal and opens it")
 local mmb = ns.SunkenUI.MinimapButton()
 assert(mmb, "minimap button created")
@@ -1239,11 +1255,20 @@ assert((mapAtlas["TaxiNode_Continent_Neutral"] or 0) == 2,
 assert(mapFiles.rune == 1, "hearthstone draws its icon at the destination only")
 print("ok   all journey modes drawn on the world map; tram passage collapsed onto its surface ends")
 
--- Empty state renders guidance instead of erroring, close/escape hide.
+-- No-plan empty state: same centred hero + single CTA, map panel hidden.
 ns.SunkenTemple.lastPlan, ns.SunkenTemple.lastActions, ns.SunkenTemple.lastForecast = nil, nil, nil
 fontStrings = {}
 ns.SunkenUI.Refresh()
-assert(allFontText():find("No plan yet.", 1, true), "empty state guidance rendered")
+local noPlanText = allFontText()
+assert(hasExactFontText("No plan yet"), "no-plan hero title rendered")
+assert(noPlanText:find("Press Plan pickups to route this dungeon's quests and price the travel order; full notes still print in chat.", 1, true),
+    "no-plan hero body rendered")
+assert(not noPlanText:find("World map - route overview", 1, true),
+    "world map panel not drawn in the no-plan empty state")
+local heroPlan = buttonsByText()["hero:Plan pickups"]
+assert(heroPlan and heroPlan.shown == true and heroPlan._qrStyle == "primary",
+    "single Plan pickups hero CTA shown in the no-plan state")
+assert(buttonsByText()["Plan pickups"].shown == false, "bottom action bar hidden in the no-plan state")
 
 buttonsByText()["close"].scripts.OnClick()
 assert(not panelFrame().shown, "close button hides the panel")

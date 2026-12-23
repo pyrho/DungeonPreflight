@@ -216,8 +216,11 @@ local function flatButton(parent, label, point, relPoint, rx, ry, w, h, onClick,
     local function paint(hover)
         local dim = b._qrDisabled and true or false
         if style == "primary" then
-            local f = dim and 0.45 or (hover and 1.12 or 1)
-            bg:SetColorTexture(math.min(1, r * f), math.min(1, g * f), math.min(1, bl * f),
+            -- Accent-tinted dark plate (not a full-bright accent slab): the
+            -- accent washes the dark plate at 24% (36% on hover) and the label
+            -- stays white, so no black-outlined text sits on the button.
+            local k = dim and 0.10 or (hover and 0.36 or 0.24)
+            bg:SetColorTexture(0.085 + r * k, 0.09 + g * k, 0.105 + bl * k,
                 dim and 0.55 or 0.96)
         elseif style == "outline" then
             local k = hover and 0.18 or 0.06
@@ -245,7 +248,7 @@ local function flatButton(parent, label, point, relPoint, rx, ry, w, h, onClick,
     skinFont(fs, 12)
     local tr, tg, tb = 0.94, 0.94, 0.96
     if style == "primary" then
-        tr, tg, tb = 0.055, 0.06, 0.075
+        tr, tg, tb = 0.96, 0.96, 0.97
     elseif style == "outline" then
         tr, tg, tb = r, g, bl
     elseif style == "danger" then
@@ -890,6 +893,10 @@ local function render()
     local accHex = accentHex()
     local dn = dungeonName()
     local hasDun = dn ~= nil
+    -- Empty states (no dungeon / dungeon picked but no plan yet): no map
+    -- panel, no bottom action bar, one centred hero block with a single CTA.
+    local heroMode = (not U.state.minimized) and Sunken.pricing == nil
+        and (not hasDun or (not act and not plan))
 
     -- Borderless dark scrim behind a map label (title / caption) so it
     -- stays legible over bright map art.
@@ -924,7 +931,7 @@ local function render()
         local mini = U.state.minimized == true
         local busy = Sunken.pricing ~= nil
         for i, b in ipairs(U.actionButtons) do
-            if hasDun and not mini then b:Show() else b:Hide() end
+            if hasDun and not mini and not heroMode then b:Show() else b:Hide() end
             -- while pricing, the three route actions are locked out;
             -- Cancel journey stays live.
             if i < 4 then U.setButtonEnabled(b, not busy) end
@@ -954,7 +961,11 @@ local function render()
             if unavail > 0 then statusParts[#statusParts + 1] = unavail .. " unavailable" end
         end
     end
-    U.paintText(subtitle, esc(table.concat(statusParts, " \194\183 ")), C.muted, 11)
+    if heroMode then
+        U.paintText(subtitle, "", C.muted, 11)
+    else
+        U.paintText(subtitle, esc(table.concat(statusParts, " \194\183 ")), C.muted, 11)
+    end
 
     local pricing = Sunken.pricing
     loaderActive = pricing ~= nil
@@ -988,6 +999,56 @@ local function render()
             U.loaderBarBg:Hide()
             U.loaderBarFill:Hide()
         end
+    end
+
+    if heroMode then
+        -- Single-column empty state: hide the list column, the map panel and
+        -- the divider, and draw one centred hero block with one CTA.
+        if U.listScroll then U.listScroll:Hide() end
+        if U.mapScroll then U.mapScroll:Hide() end
+        if U.mapHolder then U.mapHolder:Hide() end
+        if U.dividerTex then U.dividerTex:Hide() end
+        local rule = frame:CreateTexture(nil, "ARTWORK")
+        rule:SetPoint("TOPLEFT", frame, "TOPLEFT", 480 - 24, -234)
+        rule:SetSize(48, 2)
+        rule:SetColorTexture(accR, accG, accB, 0.85)
+        mapPool[#mapPool + 1] = rule
+        local function heroText(text, hex, size, top, width)
+            local fs = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            fs:SetJustifyH("CENTER")
+            fs:SetWidth(width)
+            fs:SetPoint("TOPLEFT", frame, "TOPLEFT", (960 - width) / 2, -top)
+            U.paintText(fs, esc(text), hex, size)
+            mapPool[#mapPool + 1] = fs
+            return fs
+        end
+        local heroTitle, heroBody, ctaLabel, ctaOnClick
+        if not hasDun then
+            heroTitle = "Pick a dungeon"
+            heroBody = "Open the Dungeon Journal, choose a dungeon, then press the gold Dungeon Preflight button in its header to plan and preview its route here."
+            ctaLabel = "Open Dungeon Journal"
+            ctaOnClick = U.openJournal
+        else
+            heroTitle = "No plan yet"
+            heroBody = "Press Plan pickups to route this dungeon's quests and price the travel order; full notes still print in chat."
+            ctaLabel = "Plan pickups"
+            ctaOnClick = function() Sunken.Begin("before", false) end
+        end
+        heroText(heroTitle, accHex, 22, 248, 720)
+        heroText(heroBody, C.muted, 12, 292, 560)
+        local cta = U.flatButton(frame, ctaLabel, "TOPLEFT", "TOPLEFT", 480 - 100, -346, 200, 30,
+            ctaOnClick, nil, "primary", true)
+        cta.qrText = "hero:" .. ctaLabel
+        if cta.Show then cta:Show() end
+        mapPool[#mapPool + 1] = cta
+        return
+    elseif not U.state.minimized then
+        -- Normal two-column layout: restore the panes a previous empty
+        -- state hid.
+        if U.listScroll then U.listScroll:Show() end
+        if U.mapScroll then U.mapScroll:Show() end
+        if U.mapHolder then U.mapHolder:Show() end
+        if U.dividerTex then U.dividerTex:Show() end
     end
 
     local hopHighlights = {}
@@ -1359,37 +1420,8 @@ local function render()
         line("Planning routes...", accHex, 0, 13)
         line("Steps appear here as soon as pricing finishes.", C.muted)
     elseif not hasDun then
-        -- Empty state: one compact centred card in the list column instead of
-        -- the status line repeated three times and a full-width accent slab.
-        -- The title carries "No dungeon selected"; the card says what to do.
-        local cardTop, cardH = 139, 164
-        local card = listHolder:CreateTexture(nil, "BACKGROUND", nil, -1)
-        card:SetPoint("TOPLEFT", listHolder, "TOPLEFT", 6, -cardTop)
-        card:SetSize(338, cardH)
-        card:SetColorTexture(0.13, 0.14, 0.165, 0.80)
-        listPool[#listPool + 1] = card
-        local cardRule = listHolder:CreateTexture(nil, "ARTWORK")
-        cardRule:SetPoint("TOPLEFT", listHolder, "TOPLEFT", 6, -cardTop)
-        cardRule:SetSize(338, 1)
-        cardRule:SetColorTexture(accR, accG, accB, 0.28)
-        listPool[#listPool + 1] = cardRule
-        local function centered(text, hex, size, top)
-            local fs = listHolder:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-            fs:SetJustifyH("CENTER")
-            fs:SetWidth(310)
-            fs:SetPoint("TOPLEFT", listHolder, "TOPLEFT", 20, -top)
-            U.paintText(fs, esc(text), hex, size)
-            listPool[#listPool + 1] = fs
-            return fs
-        end
-        centered("Pick a dungeon", accHex, 14, cardTop + 22)
-        centered("Open the Dungeon Journal and choose a dungeon.", C.muted, 12, cardTop + 50)
-        centered("Then press the gold Dungeon Preflight button in its header.", C.muted, 12, cardTop + 71)
-        local cta = U.flatButton(listHolder, "Open Dungeon Journal", "TOPLEFT", "TOPLEFT",
-            80, -(cardTop + 112), 190, 28, U.openJournal, nil, "outline", true)
-        if cta.Show then cta:Show() end
-        listPool[#listPool + 1] = cta
-        y = cardTop + cardH
+        line("No dungeon selected.", accHex, 0, 13)
+        line("Open the Dungeon Journal and choose a dungeon.", C.muted)
     elseif not act and not plan then
         line("No plan yet.", accHex)
         line("Press Plan pickups. The route, locked steps, in-progress quests and completed quests appear here; full notes still print in chat. Tip: open any dungeon in DungeonJournal and use its DungeonPreflight header button to plan it here.", C.muted)
@@ -1974,6 +2006,8 @@ local function setMinimized(on)
     show(subtitle, not mini)
     show(hairline, not mini)
     show(listScroll, not mini)
+    show(mapScroll, true)
+    if mapHolder then show(mapHolder, true) end
     show(dividerTex, not mini)
     show(closeButton, not mini)
     show(minimizeBtn, not mini)
@@ -2132,7 +2166,9 @@ function Sunken.Open()
         title:SetText("")
 
         listScroll, listHolder = makeScroll(frame, 12, 364, 454)
+        U.listScroll, U.mapHolder, U.mapScroll = listScroll, nil, nil
         mapScroll, mapHolder = makeScroll(frame, 396, 552, 454, false)
+        U.mapScroll, U.mapHolder = mapScroll, mapHolder
 
         mapCanvas = CreateFrame("Frame", nil, mapHolder, "BackdropTemplate")
         mapCanvas:SetSize(CANVAS_W, 320)
@@ -2268,6 +2304,7 @@ function Sunken.Open()
         dividerTex:SetPoint("TOPLEFT", frame, "TOPLEFT", 384, -60)
         local dr, dg, db = accent()
         dividerTex:SetColorTexture(dr, dg, db, 0.45)
+        U.dividerTex = dividerTex
 
         -- Action bar: left cluster aligned with the list column (x=12) with
         -- the primary action accent-filled, secondary outlined and third

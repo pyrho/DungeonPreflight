@@ -1,5 +1,38 @@
 # Dungeon Preflight — handoff (was Quest Route until 0.8.61-dev)
 
+> **Latest update, 2026-12-23 21:35 CET (0.8.64-dev: hero empty states (no dungeon / no plan yet) hide the map panel and action bar; primary button restyled dark-teal + white label; branch `fix/ui-feedback`):**
+> Player: for BOTH empty states do not show the right world map panel - use centred hero text with a single CTA.
+> And the Go pickups button (primary style) still looked like a bright accent slab with black outlined text.
+> - `DungeonPreflight/SunkenUI.lua`:
+>   - `heroMode` in render: full panel (not map-only), `Sunken.pricing == nil`, and either no dungeon selected or
+>     dungeon selected with neither `lastActions` nor `lastPlan`. In heroMode the list scroll, map scroll/holder
+>     and divider are hidden, the four bottom action buttons are hidden, the status subtitle is left empty, and
+>     the render returns before the list-column and map layout code. One centred block is drawn on `frame`:
+>     48x2 accent rule at y=234, 22px accent title at y=248, 12px centred muted body at y=292 (width 560),
+>     and a single 200x30 primary CTA at (380,-346) with `qrText = "hero:<label>"` for tests.
+>     - No dungeon: title "Pick a dungeon", body "Open the Dungeon Journal, choose a dungeon, then press the gold
+>       Dungeon Preflight button in its header to plan and preview its route here.", CTA "Open Dungeon Journal".
+>     - Dungeon selected, no plan: title "No plan yet", body "Press Plan pickups to route this dungeon's quests and
+>       price the travel order; full notes still print in chat.", CTA "Plan pickups".
+>     - Leaving heroMode re-shows listScroll/mapScroll/mapHolder/divider; `setMinimized` explicitly shows
+>       mapScroll/mapHolder so map-only mode still works from an empty state. Panes exposed on `U.listScroll`,
+>       `U.mapScroll`, `U.mapHolder`, `U.dividerTex` (render is at the 60-upvalue limit).
+>   - Primary button style (`flatButton`): dark plate washed with the live accent at 24% (36% hover, 10% dimmed):
+>     (0.085 + r*k, 0.09 + g*k, 0.105 + b*k) at 0.96 alpha, label white (0.96, 0.96, 0.97). No more bright accent
+>     fill with dark outlined text. Outline/quiet/danger unchanged; hero CTA and Go pickups both use it.
+> - Tests (`dev/tests/sunken_ui.lua`): primary plate wash values + not-raw-accent + white label; empty-state block
+>   rewritten for the hero (title font 22px accent at y=-248, body copy, no map title/placeholder, no "0 stops",
+>   hero:Open Dungeon Journal CTA position/style/white label, bottom bar hidden, CTA click still opens journal);
+>   no-plan state asserts hero "No plan yet" + body + hero:Plan pickups CTA + hidden bottom bar. 18 suites +
+>   foreverrules OK.
+> - Zip `DungeonPreflight-0.8.64-dev.zip` 260,379 bytes, SHA-256
+>   `dc5921bde2612ea829c3dff9135bd63f70f6e5491a67bc2c2c733136c6bfe2a2`.
+> **Probe owed**: install, `/reload`, open with no dungeon -> whole panel is one centred hero (accent rule,
+> "Pick a dungeon", body, one accent-washed white-text "Open Dungeon Journal" button), no right map, no bottom
+> bar; pick a dungeon without a plan -> hero "No plan yet" + single "Plan pickups" CTA, no map panel; press it ->
+> normal two-column layout returns with map; on a planned dungeon "Go pickups" is a dark accent-tinted button
+> with white text.
+
 > **Latest update, 2026-12-23 21:20 CET (0.8.63-dev: empty state redesign - no duplicated status, centred pick-a-dungeon card with outlined CTA, clean map placeholder; branch `fix/ui-feedback`):**
 > Player screenshot of the 0.8.62 empty state: header title "No dungeon selected" repeated in the status line and
 > again in the list column ("No dungeon selected."), a bright accent slab CTA with dark outlined text, an
