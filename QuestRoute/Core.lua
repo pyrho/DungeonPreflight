@@ -110,7 +110,7 @@ function ns.Help()
         return
     end
     ns.Print("/qr <dungeon>   plan a dungeon (e.g. /qr bfd)")
-    ns.Print("/qr go          hand the plan to Shortest Path Forever")
+    ns.Print("/qr go          start the calculated pickup journey")
     ns.Print("/qr list        dungeons with data")
     ns.Print("/qr probe       what the planner can see (paste this back if something looks wrong)")
     ns.Print("/qr clear       cancel the Quest Route journey")

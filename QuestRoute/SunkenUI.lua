@@ -191,26 +191,45 @@ local function darken(r, g, b, f)
     return r * f, g * f, b * f
 end
 
-local function flatButton(parent, label, point, relPoint, rx, ry, w, h, onClick, alignLeft)
+-- Shared button builder. style: "primary" (accent fill, dark label),
+-- "outline" (dark plate, accent label), "quiet" (subtle plate), "danger"
+-- (red-tinted plate) or nil (plain plate). The plate is a BACKGROUND
+-- texture at sublevel 2, above any EUI skin background and below the
+-- OVERLAY label. noRegister keeps transient buttons (the empty-state CTA
+-- rebuilt on every render) out of the persistent list.
+local function flatButton(parent, label, point, relPoint, rx, ry, w, h, onClick, alignLeft, style, noRegister)
     local b = CreateFrame("Button", nil, parent)
     b:SetSize(w, h)
     b:SetPoint(point, parent, relPoint, rx, ry)
     b.qrText = label
-    if skin and skin.Button then
-        skin.Button(b)
-    else
-        local bg = b:CreateTexture(nil, "BACKGROUND")
-        bg:SetAllPoints(b)
-        bg:SetColorTexture(0.13, 0.13, 0.16, 0.96)
-        b._qrBg = bg
-        b:SetScript("OnEnter", function()
-            local r, g, bl = accent()
-            bg:SetColorTexture(0.10 + r * 0.22, 0.10 + g * 0.22, 0.12 + bl * 0.22, 0.98)
-        end)
-        b:SetScript("OnLeave", function()
-            bg:SetColorTexture(0.13, 0.13, 0.16, 0.96)
-        end)
+    b._qrStyle = style
+    if skin and skin.Button then skin.Button(b) end
+    local r, g, bl = accent()
+    local bg = b:CreateTexture(nil, "BACKGROUND", nil, 2)
+    bg:SetAllPoints(b)
+    b._qrPlate = bg
+    local function paint(hover)
+        local dim = b._qrDisabled and true or false
+        if style == "primary" then
+            local f = dim and 0.45 or (hover and 1.12 or 1)
+            bg:SetColorTexture(math.min(1, r * f), math.min(1, g * f), math.min(1, bl * f),
+                dim and 0.55 or 0.96)
+        elseif style == "outline" then
+            local k = hover and 0.18 or 0.06
+            bg:SetColorTexture(0.085 + r * k, 0.09 + g * k, 0.105 + bl * k, dim and 0.5 or 0.94)
+        elseif style == "quiet" then
+            local k = hover and 0.12 or 0.0
+            bg:SetColorTexture(0.10 + r * k, 0.10 + g * k, 0.12 + bl * k, dim and 0.35 or 0.60)
+        elseif style == "danger" then
+            bg:SetColorTexture(hover and 0.38 or 0.19, hover and 0.14 or 0.07,
+                hover and 0.12 or 0.06, dim and 0.45 or 0.92)
+        else
+            local k = hover and 0.20 or 0.0
+            bg:SetColorTexture(0.10 + r * k, 0.10 + g * k, 0.12 + bl * k, dim and 0.5 or 0.94)
+        end
     end
+    b._qrPaint = paint
+    paint(false)
     local fs = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     if alignLeft then
         fs:SetPoint("LEFT", b, "LEFT", 8, 0)
@@ -218,10 +237,83 @@ local function flatButton(parent, label, point, relPoint, rx, ry, w, h, onClick,
         fs:SetPoint("CENTER", b, "CENTER", 0, 0)
     end
     fs:SetText(label)
-    skinFont(fs, 11)
+    skinFont(fs, 12)
+    local tr, tg, tb = 0.94, 0.94, 0.96
+    if style == "primary" then
+        tr, tg, tb = 0.055, 0.06, 0.075
+    elseif style == "outline" then
+        tr, tg, tb = r, g, bl
+    elseif style == "danger" then
+        tr, tg, tb = 0.96, 0.70, 0.62
+    end
+    pcall(fs.SetTextColor, fs, tr, tg, tb, 1)
     b._qrLabel = fs
+    b:SetScript("OnEnter", function() if not b._qrDisabled then paint(true) end end)
+    b:SetScript("OnLeave", function() paint(false) end)
+    b:SetScript("OnClick", function()
+        if b._qrDisabled then return end
+        onClick()
+    end)
+    if not noRegister then flatButtons[#flatButtons + 1] = b end
+    return b
+end
+U.flatButton = flatButton
+
+U.openJournal = function()
+    if openDungeonJournal() then
+        isOpen = false
+        if frame then frame:Hide() end
+    elseif ns.Print then
+        ns.Print("QuestRoute: Dungeon Journal is not available; open it with /dj.")
+    end
+end
+
+U.setButtonEnabled = function(b, on)
+    if not b then return end
+    b._qrDisabled = not on
+    if b._qrPaint then b._qrPaint(false) end
+end
+
+-- 24px icon button for the window chrome (minimize / maximize / close):
+-- drawn glyph bars, no font glyph, idle plate 0.05/0.65 with an accent-lit
+-- hover, the same recipe the HUD header uses.
+local function iconButton(parent, kind, point, relPoint, rx, ry, onClick)
+    local b = CreateFrame("Button", nil, parent)
+    b:SetSize(24, 24)
+    b:SetPoint(point, parent, relPoint, rx, ry)
+    b.qrText = kind
+    local bg = b:CreateTexture(nil, "BACKGROUND")
+    bg:SetAllPoints(b)
+    local r, g, bl = accent()
+    local function plate(hover)
+        if hover then
+            bg:SetColorTexture(0.10 + r * 0.22, 0.10 + g * 0.22, 0.12 + bl * 0.22, 0.95)
+        else
+            bg:SetColorTexture(0.05, 0.05, 0.06, 0.65)
+        end
+    end
+    plate(false)
+    local function bar(w, h, ang, ox, oy)
+        local t = b:CreateTexture(nil, "OVERLAY")
+        t:SetSize(w, h)
+        t:SetPoint("CENTER", b, "CENTER", ox or 0, oy or 0)
+        if ang and t.SetRotation then pcall(t.SetRotation, t, ang) end
+        t:SetColorTexture(0.88, 0.88, 0.90, 1)
+    end
+    if kind == "close" then
+        bar(13, 2, 0.785398, 0, 0)
+        bar(13, 2, -0.785398, 0, 0)
+    elseif kind == "minimize" then
+        bar(11, 2, 0, 0, 0)
+    elseif kind == "maximize" then
+        bar(10, 1, 0, 0, 4.5)
+        bar(10, 1, 0, 0, -4.5)
+        bar(1, 10, 0, -4.5, 0)
+        bar(1, 10, 0, 4.5, 0)
+    end
+    b:SetScript("OnEnter", function() plate(true) end)
+    b:SetScript("OnLeave", function() plate(false) end)
     b:SetScript("OnClick", onClick)
-    flatButtons[#flatButtons + 1] = b
     return b
 end
 
@@ -773,7 +865,8 @@ local function applySkinToFrame()
     end
     if skin.Button and djButton then skin.Button(djButton) end
     local r, g, bl = accent()
-    if title then skinFont(title, 14, r, g, bl) end
+    if title then skinFont(title, 15, r, g, bl) end
+    if U.brand then skinFont(U.brand, 10, r, g, bl) end
     if subtitle then skinFont(subtitle, 11) end
 end
 
@@ -793,19 +886,43 @@ local function render()
     local dn = dungeonName()
     local hasDun = dn ~= nil
 
-    title:SetText("QuestRoute - " .. (dn or U.EMPTY_TITLE))
-    skinFont(title, 14, accR, accG, accB)
+    -- Borderless dark scrim behind a map label (title / caption) so it
+    -- stays legible over bright map art.
+    local function mapLabelScrim(fs, text, bottom)
+        local w = 0
+        if fs and fs.GetStringWidth then
+            local okW, sw = pcall(fs.GetStringWidth, fs)
+            if okW and type(sw) == "number" and sw > 0 then w = sw end
+        end
+        if w <= 0 then w = #tostring(text or "") * 6 + 20 end
+        local tex = mapCanvas:CreateTexture(nil, "ARTWORK")
+        if tex.SetDrawLayer then pcall(tex.SetDrawLayer, tex, "ARTWORK", 3) end
+        tex:SetSize(w + 16, 20)
+        if bottom then
+            tex:SetPoint("BOTTOMLEFT", mapCanvas, "BOTTOMLEFT", 2, 0)
+        else
+            tex:SetPoint("TOPLEFT", mapCanvas, "TOPLEFT", 2, 0)
+        end
+        tex:SetColorTexture(0.015, 0.02, 0.03, 0.62)
+        mapPool[#mapPool + 1] = tex
+        return tex
+    end
+
+    if U.brand then U.paintText(U.brand, "QuestRoute", accHex, 10) end
+    title:SetText(dn or "No dungeon selected")
+    skinFont(title, 15, accR, accG, accB)
     if hairline then hairline:SetColorTexture(accR, accG, accB, 0.9) end
     if U.minLabel then
         U.paintText(U.minLabel, "QuestRoute - " .. (dn or U.EMPTY_TITLE), accHex, 11)
     end
     if U.actionButtons then
         local mini = U.state.minimized == true
-        for _, b in ipairs(U.actionButtons) do
+        local busy = Sunken.pricing ~= nil
+        for i, b in ipairs(U.actionButtons) do
             if hasDun and not mini then b:Show() else b:Hide() end
-        end
-        if U.journalButton then
-            if (not hasDun) and not mini then U.journalButton:Show() else U.journalButton:Hide() end
+            -- while pricing, the three route actions are locked out;
+            -- Cancel journey stays live.
+            if i < 4 then U.setButtonEnabled(b, not busy) end
         end
     end
 
@@ -823,16 +940,18 @@ local function render()
         if plan and type(plan.seconds) == "number" then
             statusParts[#statusParts + 1] = "estimate " .. fmtTime(plan.seconds)
         end
-        statusParts[#statusParts + 1] = #stops .. " route stops"
+        statusParts[#statusParts + 1] = #stops .. (#stops == 1 and " stop" or " stops")
         if #futureSteps > 0 then
             statusParts[#statusParts + 1] = #futureSteps .. " locked"
         end
         if counts then
-            statusParts[#statusParts + 1] = secureCount(counts.completed) .. " completed"
-            statusParts[#statusParts + 1] = secureCount(counts.unavailable) .. " unavailable"
+            local done = secureCount(counts.completed)
+            if done > 0 then statusParts[#statusParts + 1] = done .. " done" end
+            local unavail = secureCount(counts.unavailable)
+            if unavail > 0 then statusParts[#statusParts + 1] = unavail .. " unavailable" end
         end
     end
-    U.paintText(subtitle, esc(table.concat(statusParts, " - ")), C.muted, 11)
+    U.paintText(subtitle, esc(table.concat(statusParts, " \194\183 ")), C.muted, 11)
 
     local pricing = Sunken.pricing
     loaderActive = pricing ~= nil
@@ -848,6 +967,23 @@ local function render()
         else
             loaderFrame:Hide()
             loaderText:Hide()
+        end
+    end
+    if U.loaderBarBg then
+        if pricing and not U.state.minimized then
+            U.loaderBarBg:Show()
+            U.loaderBarFill:Show()
+            local total = pricing.total or 0
+            local done = pricing.done or 0
+            local frac = 0
+            if type(total) == "number" and total > 0 and type(done) == "number" then
+                frac = done / total
+            end
+            if frac < 0 then frac = 0 elseif frac > 1 then frac = 1 end
+            U.loaderBarFill:SetSize(math.max(2, math.floor(936 * frac)), 2)
+        else
+            U.loaderBarBg:Hide()
+            U.loaderBarFill:Hide()
         end
     end
 
@@ -876,7 +1012,7 @@ local function render()
         fs:SetJustifyH("LEFT")
         fs:SetWidth(340 - (indent or 0))
         fs:SetPoint("TOPLEFT", listHolder, "TOPLEFT", 6 + (indent or 0), -y)
-        U.paintText(fs, esc(text), hex or C.text, fontSize or 11)
+        U.paintText(fs, esc(text), hex or C.text, fontSize or 12)
         listPool[#listPool + 1] = fs
         local wraps = 1
         local measured = false
@@ -889,7 +1025,7 @@ local function render()
         end
         if not measured and #text > (indent and 48 or 56) then wraps = 2 end
         if wraps < 1 then wraps = 1 elseif wraps > 4 then wraps = 4 end
-        local base = (fontSize or 11) >= 12 and 20 or 19
+        local base = (fontSize or 12) >= 12 and 21 or 19
         local h = wraps == 1 and base or wraps * base - 2
         y = y + h
         return h
@@ -900,19 +1036,34 @@ local function render()
     -- (LOCKED) · 11 ...). The client font has no bold face, so the header
     -- reads as one through the accent colour, the size step and the rule.
     local function heading(label, count, onToggle)
-        if y > 0 then y = y + 6 end
-        local text = label
-        if count ~= nil then text = label .. " \194\183 " .. tostring(count) end
+        if y > 0 then y = y + 8 end
         local fs = listHolder:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
         fs:SetJustifyH("LEFT")
-        fs:SetWidth(340)
         fs:SetPoint("TOPLEFT", listHolder, "TOPLEFT", 6, -y)
-        U.paintText(fs, esc(text), accHex, 12)
+        U.paintText(fs, esc(label), accHex, 12)
         listPool[#listPool + 1] = fs
+        local labelW = 0
+        if fs.GetStringWidth then
+            local okW, sw = pcall(fs.GetStringWidth, fs)
+            if okW and type(sw) == "number" and sw > 0 then labelW = sw end
+        end
+        if labelW <= 0 then labelW = #label * 7 + 4 end
+        local countW = 0
+        if count ~= nil then
+            local cnt = listHolder:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            cnt:SetJustifyH("LEFT")
+            cnt:SetPoint("TOPLEFT", listHolder, "TOPLEFT", 6 + labelW + 8, -(y + 1))
+            U.paintText(cnt, " \194\183 " .. tostring(count), C.dim, 11)
+            listPool[#listPool + 1] = cnt
+            if cnt.GetStringWidth then
+                local okC, cw = pcall(cnt.GetStringWidth, cnt)
+                if okC and type(cw) == "number" and cw > 0 then countW = cw end
+            end
+        end
         local ul = listHolder:CreateTexture(nil, "ARTWORK")
         ul:SetPoint("TOPLEFT", listHolder, "TOPLEFT", 6, -(y + 16))
-        ul:SetSize(340, 1)
-        ul:SetColorTexture(accR, accG, accB, 0.32)
+        ul:SetSize(math.min(340, labelW + countW), 1)
+        ul:SetColorTexture(accR, accG, accB, 0.28)
         listPool[#listPool + 1] = ul
         if onToggle then
             -- Transparent hit target over the header row (the visible label
@@ -1059,7 +1210,7 @@ local function render()
     -- font metrics, and the number centres on the disc's own centre.
     local TITLE_SIZE = 13
     local TITLE_LINE = 22
-    local function chip(titleFs, number)
+    local function chip(titleFs, number, dimmed)
         local face = listHolder:CreateTexture(nil, "ARTWORK")
         if face.SetDrawLayer then pcall(face.SetDrawLayer, face, "ARTWORK", 0) end
         face:SetSize(CHIP, CHIP)
@@ -1067,9 +1218,13 @@ local function render()
         local okT = face.SetTexture and pcall(face.SetTexture, face,
             "Interface\\Minimap\\UI-Minimap-Background")
         if okT then
-            if face.SetVertexColor then face:SetVertexColor(accR, accG, accB, 1) end
+            if face.SetVertexColor then
+                local f = dimmed and 0.55 or 1
+                face:SetVertexColor(accR * f, accG * f, accB * f, 1)
+            end
         else
-            face:SetColorTexture(accR, accG, accB, 0.92)
+            local f = dimmed and 0.55 or 0.92
+            face:SetColorTexture(accR * f, accG * f, accB * f, 0.92)
         end
         listPool[#listPool + 1] = face
         local ring = listHolder:CreateTexture(nil, "ARTWORK")
@@ -1106,7 +1261,7 @@ local function render()
         fs:SetPoint("TOPLEFT", listHolder, "TOPLEFT", 6 + indent, -y)
         U.paintText(fs, esc(text), C.text, TITLE_SIZE)
         listPool[#listPool + 1] = fs
-        if number then chip(fs, number) end
+        if number then chip(fs, number, (number or 1) > 1) end
         local wraps = 1
         local measured = false
         if fs.GetStringWidth then
@@ -1132,7 +1287,14 @@ local function render()
         local card = CreateFrame("Button", nil, listHolder)
         card:SetSize(CARD_W, 1)
         card:SetPoint("TOPLEFT", listHolder, "TOPLEFT", CARD_X, -y)
-        local wash = muted and { 0.10, 0.10, 0.12, 0.55 } or { 0.16, 0.17, 0.20, 0.85 }
+        local wash
+        if muted then
+            wash = { 0.10, 0.10, 0.12, 0.55 }
+        elseif dest == 1 then
+            wash = { 0.16 + accR * 0.11, 0.17 + accG * 0.11, 0.20 + accB * 0.11, 0.88 }
+        else
+            wash = { 0.13, 0.14, 0.165, 0.80 }
+        end
         local bg = listHolder:CreateTexture(nil, "BACKGROUND", nil, -1)
         bg:SetPoint("TOPLEFT", listHolder, "TOPLEFT", CARD_X, -y)
         bg:SetSize(CARD_W, 1)
@@ -1145,7 +1307,7 @@ local function render()
             bar = listHolder:CreateTexture(nil, "ARTWORK")
             bar:SetPoint("TOPLEFT", listHolder, "TOPLEFT", CARD_X, -y)
             bar:SetSize(2, 1)
-            bar:SetColorTexture(accR, accG, accB, 0.85)
+            bar:SetColorTexture(accR, accG, accB, dest == 1 and 0.95 or 0.50)
         end
         if dest then
             local highlights = hopHighlights
@@ -1210,11 +1372,18 @@ local function render()
     end
 
     if pricing then
-        line("Planning route via Shortest Path Forever...", accHex)
+        line("Planning routes...", accHex, 0, 13)
         line("Steps appear here as soon as pricing finishes.", C.muted)
     elseif not hasDun then
-        line("No dungeon selected.", accHex)
-        line("Press Open Dungeon Journal, pick a dungeon, then press the QuestRoute button in the journal header. That dungeon's route appears here.", C.muted)
+        line("No dungeon selected.", accHex, 0, 13)
+        line("Pick a dungeon in the Dungeon Journal, then press the gold QuestRoute button in its header. That dungeon's route appears here.", C.muted)
+        do
+            local cta = U.flatButton(listHolder, "Open Dungeon Journal", "TOPLEFT", "TOPLEFT",
+                80, -(y + 12), 190, 28, U.openJournal, nil, "primary", true)
+            if cta.Show then cta:Show() end
+            listPool[#listPool + 1] = cta
+            y = y + 12 + 28
+        end
     elseif not act and not plan then
         line("No plan yet.", accHex)
         line("Press Plan pickups. The route, locked steps, in-progress quests and completed quests appear here; full notes still print in chat. Tip: open any dungeon in DungeonJournal and use its QuestRoute header button to plan it here.", C.muted)
@@ -1235,6 +1404,11 @@ local function render()
             local collapsed = U.state.doneCollapsed ~= false
             heading((collapsed and "+ DONE" or "- DONE"), #completedList, function()
                 U.state.doneCollapsed = not (U.state.doneCollapsed ~= false)
+                local db = QuestRouteDB
+                if type(db) == "table" then
+                    db.ui = db.ui or {}
+                    db.ui.doneCollapsed = U.state.doneCollapsed
+                end
                 render()
             end)
             if not collapsed then
@@ -1249,7 +1423,7 @@ local function render()
         end
 
         if #stops > 0 then
-            heading("NEXT (TRAVEL ORDER)", #stops .. (#stops == 1 and " STOP" or " STOPS"))
+            heading("NEXT", #stops .. (#stops == 1 and " STOP" or " STOPS"))
             for i, stop in ipairs(stops) do
                 local cardTop = y
                 local card = cardFrame(i, false)
@@ -1267,8 +1441,9 @@ local function render()
                             txt = txt .. " (" .. fmtTime(leg.seconds) .. ")"
                         end
                         local lt = y
-                        -- NEXT card text is white (player: sub-steps were not legible).
-                        line(txt, C.text, CARD_PADX + CHIP + 6)
+                        -- Travel legs read muted so the quest objective
+                        -- lines (white) are the loudest thing on the card.
+                        line(txt, C.dim, CARD_PADX + CHIP + 6)
                         glyphTex(CARD_X + CARD_PADX, lt + 7, legGlyphKind(leg), leg.text)
                     end
                 end
@@ -1301,7 +1476,7 @@ local function render()
         end
 
         if #futureSteps > 0 then
-            heading("FUTURE (LOCKED)", #futureSteps)
+            heading("LOCKED", #futureSteps)
             for i, step in ipairs(futureSteps) do
                 local loc = step.location or {}
                 local tail = ""
@@ -1331,7 +1506,7 @@ local function render()
             end
         end
         if #inProgress > 0 then
-            heading("IN PROGRESS (NO STOP)", #inProgress)
+            heading("IN PROGRESS", #inProgress)
             local group = insetStart(true)
             for _, q in ipairs(inProgress) do
                 local why = q.code or "in progress"
@@ -1431,7 +1606,9 @@ local function render()
 
     local topInfo = bestTop and mapInfo(bestTop) or nil
     local topName = (topInfo and topInfo.name) or "World map"
-    U.paintText(mapCanvasTitle, esc(topName) .. " - route overview", accHex, 11)
+    local mapTitleText = esc(topName) .. " - route overview"
+    U.paintText(mapCanvasTitle, mapTitleText, accHex, 11)
+    mapLabelScrim(mapCanvasTitle, mapTitleText, false)
 
     local layer = bestTop and artLayer(bestTop) or nil
     local viewW = U.state.minimized and U.state.minW or CANVAS_W
@@ -1729,7 +1906,12 @@ local function render()
     elseif not art then
         caption = "Map artwork unavailable - schematic positions"
     end
-    U.paintText(mapCanvasCaption, esc(caption), C.muted, 11)
+    if type(caption) == "string" and caption ~= "" then
+        U.paintText(mapCanvasCaption, esc(caption), C.muted, 11)
+        mapLabelScrim(mapCanvasCaption, caption, true)
+    else
+        U.paintText(mapCanvasCaption, "", C.muted, 11)
+    end
 
     local mapY = curCanvasH + 8
     for _, name in ipairs(offOrder) do
@@ -1770,16 +1952,16 @@ local function setMinimized(on)
         if v then obj:Show() else obj:Hide() end
     end
     show(title, not mini)
+    show(U.brand, not mini)
     show(subtitle, not mini)
     show(hairline, not mini)
     show(listScroll, not mini)
     show(dividerTex, not mini)
     show(closeButton, not mini)
     show(minimizeBtn, not mini)
+    show(maximizeBtn, mini)
     show(minBar, mini)
-    for _, b in ipairs(flatButtons) do
-        if b == maximizeBtn then show(b, mini) else show(b, not mini) end
-    end
+    for _, b in ipairs(flatButtons) do show(b, not mini) end
     if mapScroll then
         if mapScroll.ClearAllPoints then mapScroll:ClearAllPoints() end
         if mini then
@@ -1870,6 +2052,19 @@ function Sunken.Open()
         local hr, hg, hb = accent()
         hairline:SetColorTexture(hr, hg, hb, 0.9)
 
+        -- Pricing progress: a 2px accent bar under the hairline, filled by
+        -- done/total while the planner prices the route.
+        U.loaderBarBg = frame:CreateTexture(nil, "ARTWORK")
+        U.loaderBarBg:SetPoint("TOPLEFT", frame, "TOPLEFT", 12, -58)
+        U.loaderBarBg:SetSize(936, 2)
+        U.loaderBarBg:SetColorTexture(hr, hg, hb, 0.16)
+        U.loaderBarBg:Hide()
+        U.loaderBarFill = frame:CreateTexture(nil, "ARTWORK")
+        U.loaderBarFill:SetPoint("TOPLEFT", frame, "TOPLEFT", 12, -58)
+        U.loaderBarFill:SetSize(2, 2)
+        U.loaderBarFill:SetColorTexture(hr, hg, hb, 0.92)
+        U.loaderBarFill:Hide()
+
         loaderFrame = CreateFrame("Frame", nil, frame)
         loaderFrame:SetSize(12, 12)
         loaderFrame:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -40, -42)
@@ -1901,39 +2096,22 @@ function Sunken.Open()
         loaderText:SetText("")
         loaderText:Hide()
 
-        -- Close button: drawn X from two rotated bars, always single and
-        -- centred regardless of font or skin availability (the skin glyph
-        -- and a text label both failed in game before).
-        local closeX = CreateFrame("Button", nil, frame)
-        closeX:SetSize(24, 24)
-        closeX:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -10, -10)
-        closeX.qrText = "x"
-        local xbg = closeX:CreateTexture(nil, "BACKGROUND")
-        xbg:SetAllPoints(closeX)
-        xbg:SetColorTexture(0.13, 0.13, 0.16, 0.96)
-        for _, ang in ipairs({ 0.785398, -0.785398 }) do
-            local bar = closeX:CreateTexture(nil, "OVERLAY")
-            bar:SetSize(13, 2)
-            bar:SetPoint("CENTER", closeX, "CENTER", 0, 0)
-            if bar.SetRotation then pcall(bar.SetRotation, bar, ang) end
-            bar:SetColorTexture(0.88, 0.88, 0.88, 1)
-        end
-        closeX:SetScript("OnEnter", function()
-            local r, g, b = accent()
-            xbg:SetColorTexture(0.10 + r * 0.22, 0.10 + g * 0.22, 0.12 + b * 0.22, 0.98)
-        end)
-        closeX:SetScript("OnLeave", function()
-            xbg:SetColorTexture(0.13, 0.13, 0.16, 0.96)
-        end)
-        closeX:SetScript("OnClick", function()
+        -- Close button: 24px icon button (drawn X), same widget as
+        -- minimize/maximize so the three window controls read as a set.
+        closeButton = iconButton(frame, "close", "TOPRIGHT", "TOPRIGHT", -10, -10, function()
             isOpen = false
             frame:Hide()
         end)
-        closeButton = closeX
+
+        -- Small accent brand caption over the dungeon title. Lives on U so
+        -- render() can repaint it in the live accent without a new upvalue.
+        U.brand = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        U.brand:SetPoint("TOPLEFT", frame, "TOPLEFT", 12, -7)
+        U.paintText(U.brand, "QuestRoute", accentHex(), 10)
 
         title = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-        title:SetPoint("TOPLEFT", frame, "TOPLEFT", 12, -18)
-        title:SetText("QuestRoute - " .. dungeonName())
+        title:SetPoint("TOPLEFT", frame, "TOPLEFT", 12, -19)
+        title:SetText("")
 
         listScroll, listHolder = makeScroll(frame, 12, 364, 454)
         mapScroll, mapHolder = makeScroll(frame, 396, 552, 454, false)
@@ -2053,6 +2231,19 @@ function Sunken.Open()
             panStartX, panStartY = nil, nil
             self:SetScript("OnUpdate", nil)
         end)
+        pcall(mapCanvas.SetScript, mapCanvas, "OnEnter", function(self)
+            if not GameTooltip then return end
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            GameTooltip:SetText("QuestRoute map")
+            GameTooltip:AddLine("Wheel: zoom   Drag: pan   Double-click: reset", 0.8, 0.8, 0.8)
+            if U.state and U.state.minimized then
+                GameTooltip:AddLine("Ctrl + wheel: resize this window", 0.8, 0.8, 0.8)
+            end
+            GameTooltip:Show()
+        end)
+        pcall(mapCanvas.SetScript, mapCanvas, "OnLeave", function()
+            if GameTooltip then GameTooltip:Hide() end
+        end)
 
         dividerTex = frame:CreateTexture(nil, "ARTWORK")
         dividerTex:SetSize(1, 454)
@@ -2060,32 +2251,24 @@ function Sunken.Open()
         local dr, dg, db = accent()
         dividerTex:SetColorTexture(dr, dg, db, 0.45)
 
+        -- Action bar: left cluster aligned with the list column (x=12) with
+        -- the primary action accent-filled, secondary outlined and third
+        -- quiet; Cancel sits alone at the far right in a danger tint. The
+        -- no-dungeon state draws its own centered CTA inside the list.
         U.actionButtons = {
-            flatButton(frame, "Plan pickups", "BOTTOMLEFT", "BOTTOMLEFT", 79, 10, 130, 24,
-                function() Sunken.Begin("before", false) end),
-            flatButton(frame, "Go pickups", "BOTTOMLEFT", "BOTTOMLEFT", 247, 10, 130, 24,
-                Sunken.ReplanAndGo),
-            flatButton(frame, "Go hand-ins", "BOTTOMLEFT", "BOTTOMLEFT", 415, 10, 130, 24,
-                function() Sunken.Begin("after", true) end),
-            flatButton(frame, "Cancel journey", "BOTTOMLEFT", "BOTTOMLEFT", 583, 10, 130, 24,
-                function() Sunken.Cancel(); if ns.Clear then ns.Clear() end end),
+            flatButton(frame, "Plan pickups", "BOTTOMLEFT", "BOTTOMLEFT", 12, 10, 110, 24,
+                function() Sunken.Begin("before", false) end, nil, "outline"),
+            flatButton(frame, "Go pickups", "BOTTOMLEFT", "BOTTOMLEFT", 130, 10, 110, 24,
+                Sunken.ReplanAndGo, nil, "primary"),
+            flatButton(frame, "Go hand-ins", "BOTTOMLEFT", "BOTTOMLEFT", 248, 10, 110, 24,
+                function() Sunken.Begin("after", true) end, nil, "quiet"),
+            flatButton(frame, "Cancel journey", "BOTTOMRIGHT", "BOTTOMRIGHT", -12, 10, 130, 24,
+                function() Sunken.Cancel(); if ns.Clear then ns.Clear() end end, nil, "danger"),
         }
-        U.journalButton = flatButton(frame, "Open Dungeon Journal", "BOTTOMLEFT", "BOTTOMLEFT", 79, 10, 190, 24,
-            function()
-                if openDungeonJournal() then
-                    isOpen = false
-                    if frame then frame:Hide() end
-                elseif ns.Print then
-                    ns.Print("QuestRoute: Dungeon Journal is not available; open it with /dj.")
-                end
-            end)
-        flatButton(frame, "Close", "BOTTOMLEFT", "BOTTOMLEFT", 751, 10, 130, 24, function()
-            isOpen = false
-            frame:Hide()
-        end)
 
-        -- Minimize (full mode) and the map-only header with Maximize.
-        minimizeBtn = flatButton(frame, "-", "TOPRIGHT", "TOPRIGHT", -38, -10, 24, 24,
+        -- Window chrome: minimize (full mode) and maximize (map-only),
+        -- the same 24px icon widget as the close button.
+        minimizeBtn = iconButton(frame, "minimize", "TOPRIGHT", "TOPRIGHT", -38, -10,
             function() setMinimized(true) end)
         minBar = CreateFrame("Frame", nil, frame)
         minBar:SetSize(552, 24)
@@ -2103,7 +2286,7 @@ function Sunken.Open()
         U.paintText(minLabel, "QuestRoute - " .. (dungeonName() or U.EMPTY_TITLE), accentHex(), 11)
         U.minLabel = minLabel
         minBar:Hide()
-        maximizeBtn = flatButton(frame, "Maximize", "TOPRIGHT", "TOPRIGHT", -8, -3, 84, 22,
+        maximizeBtn = iconButton(frame, "maximize", "TOPRIGHT", "TOPRIGHT", -8, -4,
             function() setMinimized(false) end)
         -- Above the drag strip (both are children of frame at its default +1
         -- level; the strip is mouse-enabled and used to swallow the click).
@@ -2127,6 +2310,10 @@ function Sunken.Open()
         end)
         if UISpecialFrames then UISpecialFrames[#UISpecialFrames + 1] = "QuestRouteSunkenFrame" end
         applySkinToFrame()
+    end
+    if type(QuestRouteDB) == "table" and type(QuestRouteDB.ui) == "table"
+        and QuestRouteDB.ui.doneCollapsed ~= nil then
+        U.state.doneCollapsed = QuestRouteDB.ui.doneCollapsed and true or false
     end
     isOpen = true
     frame:Show()

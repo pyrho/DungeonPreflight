@@ -2,7 +2,7 @@
 ## Title: Quest Route
 ## Notes: DungeonJournal quest routing companion — route any journal dungeon's quests with PathLab.
 ## Author: Dinesh
-## Version: 0.8.59-dev
+## Version: 0.8.60-dev
 ## SavedVariables: QuestRouteDB
 ## Dependencies: ForeverDungeonJournal
 ## OptionalDeps: PathLab, QuestieDB, EllesmereUI

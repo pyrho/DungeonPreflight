@@ -266,6 +266,12 @@ local function allFontText()
     end
     return table.concat(parts, "\n")
 end
+local function hasExactFontText(wanted)
+    for _, fs in ipairs(fontStrings) do
+        if fs.text == wanted then return true end
+    end
+    return false
+end
 
 Minimap = newObject("Frame")
 Minimap.GetWidth = function() return 160 end
@@ -279,7 +285,38 @@ assert(UISpecialFrames[1] == "QuestRouteSunkenFrame", "escape close registration
 
 local buttons = buttonsByText()
 assert(buttons["Plan pickups"] and buttons["Go pickups"] and buttons["Go hand-ins"]
-    and buttons["Cancel journey"] and buttons.Close, "action buttons exist")
+    and buttons["Cancel journey"], "action buttons exist")
+assert(buttons["close"] and not buttons["Close"], "window close is the header icon button, not a bottom-bar chip")
+assert(buttons["minimize"] and buttons["maximize"], "minimize/maximize are matching icon buttons")
+assert(buttons["Plan pickups"]._qrStyle == "outline", "Plan pickups is the outlined secondary action")
+assert(buttons["Go pickups"]._qrStyle == "primary", "Go pickups is the accent-filled primary action")
+assert(buttons["Go hand-ins"]._qrStyle == "quiet", "Go hand-ins is the quiet action")
+assert(buttons["Cancel journey"]._qrStyle == "danger", "Cancel journey carries the danger style")
+do
+    local closeBars, minBars, maxBars = 0, 0, 0
+    for _, c in ipairs(buttons["close"].children) do
+        if c._rot then closeBars = closeBars + 1 end
+    end
+    for _, c in ipairs(buttons["minimize"].children) do
+        if c.kind == "Texture" and c._w == 11 and c._h == 2 then minBars = minBars + 1 end
+    end
+    for _, c in ipairs(buttons["maximize"].children) do
+        if c.kind == "Texture" and c._w == 10 and c._h == 1 then maxBars = maxBars + 1 end
+    end
+    assert(closeBars == 2, "close icon is two drawn bars (no font glyph)")
+    assert(minBars == 1, "minimize icon is one drawn bar")
+    assert(maxBars == 2, "maximize icon is a drawn expand box")
+end
+assert(buttons["Go pickups"]._point[1] == "BOTTOMLEFT" and buttons["Go pickups"]._point[4] == 130,
+    "action cluster starts at the list column edge (x=130 for the primary)")
+assert(buttons["Cancel journey"]._point[1] == "BOTTOMRIGHT" and buttons["Cancel journey"]._point[4] == -12,
+    "Cancel journey is anchored to the right edge")
+do
+    local primaryBg = buttons["Go pickups"]._qrPlate
+    assert(primaryBg and math.abs(primaryBg._rgba[1] - 0.22) < 0.01
+        and math.abs(primaryBg._rgba[2] - 0.85) < 0.01 and math.abs(primaryBg._rgba[3] - 0.97) < 0.01,
+        "primary action plate is filled with the live accent")
+end
 assert(not buttons["Dungeon: Sunken Temple"], "panel has no dungeon picker button")
 buttons["Plan pickups"].scripts.OnClick()
 assert(calls[#calls][1] == "Begin" and calls[#calls][2] == "before", "Plan pickups action")
@@ -298,8 +335,8 @@ local function skinCallCount(name)
 end
 assert(skinCallCount("RegisterSkin:QuestRoute") == 1, "panel registers with the EUI skinning API")
 assert(skinCallCount("Shell") == 0, "main frame uses the explicit 90% backdrop, not the themed Shell")
-assert(skinCallCount("Button") >= 5, "buttons are skinned through EUI, not Blizzard templates")
-assert(skinCallCount("CloseButton") == 0, "close button draws its own X; skin glyph unused")
+assert(skinCallCount("Button") >= 4, "action buttons are skinned through EUI, not Blizzard templates")
+assert(skinCallCount("CloseButton") == 0, "window chrome draws its own icon glyphs; skin glyph unused")
 assert(skinCallCount("OnLooksChanged") == 1, "live accent changes are hooked")
 print("ok   EllesmereUI skinning API registration and primitives")
 
@@ -320,14 +357,19 @@ assert(pf._bdBorder and pf._bdBorder[1] == 0 and pf._bdBorder[2] == 0 and pf._bd
 for _, fs in ipairs(fontStrings) do
     assert(fs.text ~= "x", "close button carries no competing x label")
 end
-local titlePadded = false
+local brandPadded, titlePadded = false, false
 for _, fs in ipairs(fontStrings) do
-    if type(fs.text) == "string" and fs.text:find("QuestRoute -", 1, true) == 1
-        and fs._point and fs._point[5] == -18 then
+    if type(fs.text) == "string" and fs.text == "QuestRoute"
+        and fs._point and fs._point[5] == -7 then
+        brandPadded = true
+    end
+    if type(fs.text) == "string" and fs.text == "Sunken Temple"
+        and fs._point and fs._point[5] == -19 then
         titlePadded = true
     end
 end
-assert(titlePadded, "title sits 14px below the top border")
+assert(brandPadded, "small QuestRoute brand caption sits above the title")
+assert(titlePadded, "title shows the dungeon name (no QuestRoute - prefix) below the brand")
 print("ok   solid 90% background, 1px border and header padding")
 
 -- Drag position persists to the saved ui slot.
@@ -408,7 +450,8 @@ ns.SunkenTemple.lastPlan, ns.SunkenTemple.lastActions, ns.SunkenTemple.lastForec
 fontStrings = {}
 ns.SunkenUI.Refresh()
 local emptyText = allFontText()
-assert(emptyText:find("QuestRoute - no dungeon selected", 1, true), "title says no dungeon selected")
+assert(emptyText:find("QuestRoute - no dungeon selected", 1, true), "minimized strip says no dungeon selected")
+assert(hasExactFontText("No dungeon selected"), "title says no dungeon selected")
 assert(emptyText:find("No dungeon selected.", 1, true), "empty state says no dungeon selected")
 local emptyButtons = buttonsByText()
 assert(emptyButtons["Open Dungeon Journal"] and emptyButtons["Open Dungeon Journal"].shown == true,
@@ -495,32 +538,29 @@ local atlasBefore, stringBefore, hearthBefore = atlasSets, stringSetCount, heart
 local markerBefore, framesBefore = markerSets, #frames
 ns.SunkenUI.Refresh()
 local text = allFontText()
-assert(text:find("NEXT (TRAVEL ORDER)", 1, true), "next heading rendered")
-assert(text:find("NEXT (TRAVEL ORDER) \194\183 2 STOPS", 1, true),
-    "NEXT header carries its counted suffix")
-assert(text:find("+ DONE \194\183 2", 1, true), "DONE header carries its count and collapsed marker")
+assert(hasExactFontText("NEXT"), "next heading rendered")
+assert(hasExactFontText(" \194\183 2 STOPS"), "NEXT header carries its counted suffix")
+assert(hasExactFontText("+ DONE") and hasExactFontText(" \194\183 2"),
+    "DONE header carries its count and collapsed marker")
 assert(not text:find("Muigin and Larion", 1, true),
     "DONE section is collapsed by default (no completed rows rendered)")
-assert(text:find("FUTURE (LOCKED) \194\183 2", 1, true), "FUTURE header carries its count")
-assert(text:find("IN PROGRESS (NO STOP) \194\183 1", 1, true), "in-progress header carries its count")
-assert(text:find("INSIDE SUNKEN TEMPLE \194\183 1", 1, true), "inside header keeps the dungeon name and a count")
-assert(text:find("ITEM STEPS \194\183 1", 1, true), "item-steps header carries its count")
-assert(text:find("WARNINGS \194\183 1", 1, true), "warnings header carries its count")
+assert(hasExactFontText("LOCKED") and text:find(" \194\183 2", 1, true), "LOCKED header carries its count")
+assert(hasExactFontText("IN PROGRESS") and text:find(" \194\183 1", 1, true),
+    "in-progress header carries its count")
+assert(hasExactFontText("INSIDE SUNKEN TEMPLE"), "inside header keeps the dungeon name")
+assert(hasExactFontText("ITEM STEPS"), "item-steps header rendered")
+assert(hasExactFontText("WARNINGS"), "warnings header rendered")
+assert(not text:find("(TRAVEL ORDER)", 1, true) and not text:find("FUTURE (LOCKED)", 1, true)
+    and not text:find("NO STOP", 1, true), "long parenthetical headings removed")
 assert(text:find("HEARTHSTONE", 1, true), "hearthstone heading rendered")
 assert(text:find("Bind your hearthstone at stop 2 (Brohann Caskbelly) at Innkeeper Shyria (31.0, 43.5) in Stormwind City", 1, true),
     "hearthstone hint says where (innkeeper + coords) and when")
 assert(text:find("about 10m00s saved", 1, true), "hearthstone hint quotes the saving")
-assert(text:find("HEARTHSTONE", 1, true) and text:find("NEXT (TRAVEL ORDER)", 1, true)
+assert(text:find("HEARTHSTONE", 1, true) and hasExactFontText("NEXT")
     and text:find("HEARTHSTONE", 1, true) < text:find("DONE", 1, true), "hint sits above the step list")
 local eggPos = text:find("Ancient Egg", 1, true)
 local graysonPos = text:find("Lord Grayson Shadowbreaker", 1, true)
 assert(eggPos and graysonPos and eggPos < graysonPos, "route list follows priced order, not planner order")
-local function hasExactFontText(wanted)
-    for _, fs in ipairs(fontStrings) do
-        if fs.text == wanted then return true end
-    end
-    return false
-end
 assert(hasExactFontText("1") and hasExactFontText("2"), "next steps carry numbered circle labels")
 assert(not hasExactFontText("3"), "future numbering lives in marker art, not font labels")
 assert(not hasExactFontText("OK"), "done steps are muted bullet lines without disc labels")
@@ -538,8 +578,10 @@ local function colorIs(fs, r, g, b)
         and math.abs(fs._color[2] - g) < 0.01 and math.abs(fs._color[3] - b) < 0.01
         and fs._color[4] == 1
 end
-assert(colorIs(exactFont("NEXT (TRAVEL ORDER) \194\183 2 STOPS"), 0.22, 0.85, 0.97),
+assert(colorIs(exactFont("NEXT"), 0.22, 0.85, 0.97),
     "section headings use the live EUI accent")
+assert(colorIs(exactFont(" \194\183 2 STOPS"), 164/255, 157/255, 179/255),
+    "section counts are painted in the dim tone")
 local ulCount = 0
 for _, fs in ipairs(fontStrings) do
     if type(fs.text) == "string" and fs.text:find("\194\183", 1, true) then ulCount = ulCount + 1 end
@@ -572,15 +614,16 @@ for _, fs in ipairs(fontStrings) do
 end
 assert(nextTitleFs and not nextTitleFs.text:find("|cff", 1, true) and colorIs(nextTitleFs, 1, 1, 1),
     "NEXT card title is white")
-assert(nextLegFs and not nextLegFs.text:find("|cff", 1, true) and colorIs(nextLegFs, 1, 1, 1),
-    "NEXT card travel legs are white")
+assert(nextLegFs and not nextLegFs.text:find("|cff", 1, true)
+    and colorIs(nextLegFs, 164/255, 157/255, 179/255),
+    "NEXT card travel legs read muted so objectives stay loudest")
 assert(nextActionFs and not nextActionFs.text:find("|cff", 1, true) and colorIs(nextActionFs, 1, 1, 1),
     "NEXT card action lines are white")
 local doneSubFs = exactFont("Objective: An Earlier Step")
 assert(doneSubFs and colorIs(doneSubFs, 164/255, 157/255, 179/255),
     "completed substep of the current step is rendered greyed")
 assert(text:find("Take Chillwind Point", 1, true), "stop actions rendered")
-assert(text:find("FUTURE (LOCKED)", 1, true) and text:find("To The Hinterlands", 1, true), "locked future steps rendered")
+assert(hasExactFontText("LOCKED") and text:find("To The Hinterlands", 1, true), "locked future steps rendered")
 assert(text:find("Jammal'an the Prophet - objective location unknown", 1, true), "unroutable in-progress quest explained")
 assert(not text:find("The Ancient Egg - objective location unknown", 1, true), "routed in-progress quest not duplicated")
 assert(text:find("INSIDE SUNKEN TEMPLE", 1, true) and text:find("The Essence of Eraniku", 1, true), "inside quests rendered")
@@ -588,7 +631,8 @@ assert(text:find("Acquire Quest token for quest 9102 (inside)", 1, true), "item 
 assert(text:find("DONE", 1, true) and not text:find("Muigin and Larion", 1, true)
     and not text:find("A Finished Task", 1, true), "completed quests stay hidden while DONE is collapsed")
 assert(text:find("quest 3447: turn-in text differs from inside pin", 1, true), "warnings rendered")
-assert(text:find("27m02s", 1, true), "estimate in the subtitle")
+assert(hasExactFontText("estimate 27m02s \194\183 2 stops \194\183 2 locked \194\183 2 done \194\183 16 unavailable"),
+    "subtitle joins stats with middle dots and names stops/done")
 assert(text:find("Azeroth - route overview", 1, true), "single world map titled")
 assert(not text:find("Off this map: Tanaris", 1, true), "Tanaris plots on the world map via its continent rect")
 assert(not text:find("Numbers = route stops", 1, true), "map legend removed")
@@ -641,8 +685,23 @@ fontStrings = {}
 ns.SunkenUI.Refresh()
 local pricingText = allFontText()
 assert(pricingText:find("Pricing routes... 12/25", 1, true), "pricing loader shows phase and progress while computing")
-assert(pricingText:find("Planning route via Shortest Path Forever", 1, true), "pricing placeholder shown instead of steps")
+assert(pricingText:find("Planning routes...", 1, true), "pricing placeholder shown instead of steps")
+assert(not pricingText:find("Shortest Path Forever", 1, true), "no stale Shortest Path Forever label")
 assert(not pricingText:find("Brohann Caskbelly", 1, true), "no interim steps shown while pricing")
+local barFound = false
+local function findBar(root)
+    for _, c in ipairs(root.children or {}) do
+        if c.kind == "Texture" and c._h == 2 and c._w == math.floor(936 * 12 / 25) then barFound = true end
+        findBar(c)
+    end
+end
+findBar(panelFrame())
+assert(barFound, "pricing draws its progress fraction under the hairline")
+assert(buttonsByText()["Plan pickups"]._qrDisabled == true, "route actions locked while pricing")
+local callsBeforeLock = #calls
+buttonsByText()["Plan pickups"].scripts.OnClick()
+assert(#calls == callsBeforeLock, "disabled action button ignores clicks")
+assert(buttonsByText()["Cancel journey"]._qrDisabled ~= true, "Cancel stays live while pricing")
 ns.SunkenTemple.pricing = nil
 local accentFontSeen = false
 for _, fc in ipairs(fontCalls) do
@@ -699,6 +758,23 @@ for _, f in ipairs(frames) do
 end
 assert(cardGrounds >= 4, "card grounds drawn for stops and locked cards")
 assert(cardBars >= 2, "live stop cards carry the accent bar on the holder")
+do
+    local tinted, neutral = 0, 0
+    for _, f in ipairs(frames) do
+        if f._qrBg and f._qrBg._w == 338 and f._qrBg._rgba then
+            local c = f._qrBg._rgba
+            if math.abs(c[1] - (0.16 + 0.22 * 0.11)) < 0.01
+                and math.abs(c[2] - (0.17 + 0.85 * 0.11)) < 0.01
+                and math.abs(c[3] - (0.20 + 0.97 * 0.11)) < 0.01 then
+                tinted = tinted + 1
+            elseif math.abs(c[1] - 0.13) < 0.01 and math.abs(c[2] - 0.14) < 0.01 then
+                neutral = neutral + 1
+            end
+        end
+    end
+    assert(tinted == 1, "stop 1 card ground is accent-tinted (got " .. tinted .. ")")
+    assert(neutral == 1, "later stop card ground stays neutral (got " .. neutral .. ")")
+end
 -- Cards keep their ground and the left accent bar, with no outline around
 -- the card itself (the only accent line on a step is the bar).
 for _, f in ipairs(frames) do
@@ -744,11 +820,12 @@ assert(#chipFonts == 2, "one route number chip per NEXT card (got " .. #chipFont
 assert(#chipFaces == 2 and #chipRings == 2,
     "each chip is a round client texture badge (face + ring), not a masked square (faces "
     .. #chipFaces .. ", rings " .. #chipRings .. ")")
-for _, t in ipairs(chipFaces) do
+for i, t in ipairs(chipFaces) do
     assert(t._w == 18 and t._h == 18, "chip face is 18px")
-    assert(t._vcolor and math.abs(t._vcolor[1] - 0.22) < 0.01
-        and math.abs(t._vcolor[2] - 0.85) < 0.01 and math.abs(t._vcolor[3] - 0.97) < 0.01,
-        "chip face is vertex-coloured to the accent")
+    local f = (i == 1) and 1 or 0.55
+    assert(t._vcolor and math.abs(t._vcolor[1] - 0.22 * f) < 0.01
+        and math.abs(t._vcolor[2] - 0.85 * f) < 0.01 and math.abs(t._vcolor[3] - 0.97 * f) < 0.01,
+        "chip face is vertex-coloured to the accent (stop 1 full, later stops dimmed)")
     assert(t._point and t._point[1] == "CENTER" and t._point[3] == "LEFT",
         "chip face is anchored to the title's own middle-left (vertical alignment)")
     local anchor = t._point and t._point[2]
@@ -836,8 +913,10 @@ assert(doneToggle and doneToggle.scripts and doneToggle.scripts.OnClick,
 fontStrings = {}
 doneToggle.scripts.OnClick()
 local expandedText = allFontText()
-assert(expandedText:find("- DONE \194\183 2", 1, true),
+assert(hasExactFontText("- DONE") and hasExactFontText(" \194\183 2"),
     "expanded DONE header flips its marker")
+assert(QuestRouteDB.ui and QuestRouteDB.ui.doneCollapsed == false,
+    "expanding DONE persists the state in QuestRouteDB.ui")
 assert(expandedText:find("Muigin and Larion", 1, true)
     and expandedText:find("A Finished Task", 1, true),
     "expanded DONE lists the completed quests")
@@ -854,13 +933,21 @@ local function countGreen(root)
 end
 countGreen(panelFrame())
 assert(greenExpanded == 2, "expanded DONE rows carry the green check-dot (got " .. greenExpanded .. ")")
+-- Reopening re-reads the persisted state: the expanded section stays open.
+ns.SunkenUI.Open()
+fontStrings = {}
+ns.SunkenUI.Refresh()
+assert(hasExactFontText("- DONE") and allFontText():find("Muigin and Larion", 1, true),
+    "expanded DONE survives reopening (state persisted in QuestRouteDB.ui)")
 fontStrings = {}
 buttonsByText()["DONE"].scripts.OnClick()
 local recollapsedText = allFontText()
-assert(recollapsedText:find("+ DONE \194\183 2", 1, true)
+assert(hasExactFontText("+ DONE") and hasExactFontText(" \194\183 2")
     and not recollapsedText:find("Muigin and Larion", 1, true),
     "second click collapses DONE again")
-print("ok   DONE section toggles collapsed/expanded from its header")
+assert(QuestRouteDB.ui and QuestRouteDB.ui.doneCollapsed == true,
+    "collapsing DONE persists the state too")
+print("ok   DONE section toggles collapsed/expanded and persists in the saved ui slot")
 
 -- Map view: wheel zooms, left-drag pans (art follows cursor), double-click resets.
 local mapCanvasFrame
@@ -869,6 +956,20 @@ for _, f in ipairs(frames) do
 end
 assert(mapCanvasFrame and mapCanvasFrame.scripts.OnMouseWheel, "map canvas handles wheel zoom")
 assert(mapCanvasFrame.scripts.OnMouseDown and mapCanvasFrame.scripts.OnMouseUp, "map canvas handles drag pan")
+assert(mapCanvasFrame.scripts.OnEnter and mapCanvasFrame.scripts.OnLeave,
+    "map canvas carries a hover tooltip hint (wheel/drag/resize)")
+mapCanvasFrame.scripts.OnEnter(mapCanvasFrame)
+mapCanvasFrame.scripts.OnLeave(mapCanvasFrame)
+do
+    local scrims = 0
+    for _, t in ipairs(collectTextures(panelFrame())) do
+        if t._owner == mapCanvasFrame and t._rgba and t._h == 20
+            and math.abs(t._rgba[1] - 0.015) < 0.01 and math.abs(t._rgba[2] - 0.02) < 0.01 then
+            scrims = scrims + 1
+        end
+    end
+    assert(scrims >= 2, "map title and caption sit on dark scrims (got " .. scrims .. ")")
+end
 local mv0 = ns.SunkenTemple.MapView()
 mapCanvasFrame.scripts.OnMouseWheel(mapCanvasFrame, 1)
 local mv1 = ns.SunkenTemple.MapView()
@@ -910,20 +1011,20 @@ assert(math.abs(zo - 1) < 1e-9, "wheel out returns to zoom 1")
 print("ok   map wheel zoom, drag pan and double-click reset (zoom anchored at cursor)")
 
 -- Minimized mode: map only + Maximize; Ctrl+wheel resizes the window.
-local miniBtn = buttonsByText()["-"]
+local miniBtn = buttonsByText()["minimize"]
 assert(miniBtn, "minimize button exists in full mode")
 miniBtn.scripts.OnClick()
 assert(ns.SunkenUI.Minimized(), "minimized state set")
 assert(panelFrame()._w == 554, "minimized frame wraps the map column (538 + 16)")
-assert(buttonsByText()["Close"].shown == false, "close button hidden while minimized")
+assert(buttonsByText()["close"].shown == false, "close button hidden while minimized")
 assert(buttonsByText()["Plan pickups"].shown == false, "action buttons hidden while minimized")
-assert(buttonsByText()["Maximize"].shown == true, "maximize button shown while minimized")
+assert(buttonsByText()["maximize"].shown == true, "maximize button shown while minimized")
 do
     -- The drag strip must not cover the Maximize button; the button sits on a
     -- higher frame level than the strip anyway.
     local mb, bar
     for _, f in ipairs(frames) do
-        if f.kind == "Button" and buttonLabel(f) == "Maximize" then mb = f end
+        if f.kind == "Button" and buttonLabel(f) == "maximize" then mb = f end
     end
     for _, f in ipairs(panelFrame().children or {}) do
         if f.kind == "Frame" and f._w and f._h == 24 and f.scripts and f.scripts.OnDragStart then bar = f end
@@ -941,10 +1042,10 @@ assert(ns.SunkenTemple.MapView() == mvMini, "Ctrl+wheel resizes instead of zoomi
 mapCanvasFrame.scripts.OnMouseWheel(mapCanvasFrame, -1)
 assert(panelFrame()._w == widthBefore, "Ctrl+wheel shrinks back")
 ctrlDown = false
-buttonsByText()["Maximize"].scripts.OnClick()
+buttonsByText()["maximize"].scripts.OnClick()
 assert(not ns.SunkenUI.Minimized(), "maximize leaves minimized mode")
 assert(panelFrame()._w == 960 and panelFrame()._h == 560, "full panel size restored")
-assert(buttonsByText()["Close"].shown == true and buttonsByText()["Maximize"].shown == false,
+assert(buttonsByText()["close"].shown == true and buttonsByText()["maximize"].shown == false,
     "full-mode chrome restored, maximize hidden")
 assert(buttonsByText()["Plan pickups"].shown == true, "action buttons restored")
 print("ok   minimized mode: map only, Maximize restores, Ctrl+wheel resizes")
@@ -1011,6 +1112,9 @@ for _, t in ipairs(collectTextures(panelFrame())) do beforeModeTex[t] = true end
 fontStrings = {}
 ns.SunkenUI.Refresh()
 local modeText = allFontText()
+assert(hasExactFontText("estimate 15m00s \194\183 1 stop"),
+    "subtitle drops zero counts and singularises one stop")
+assert(buttonsByText()["Plan pickups"]._qrDisabled ~= true, "route actions unlock once pricing ends")
 assert(modeText:find("Passage to Deeprun Tram (Ironforge) (0m05s)", 1, true),
     "tram passage leg text stays in the card")
 assert(modeText:find("Take the Deeprun Tram (2m10s)", 1, true), "tram ride leg text stays in the card")
@@ -1076,7 +1180,7 @@ fontStrings = {}
 ns.SunkenUI.Refresh()
 assert(allFontText():find("No plan yet.", 1, true), "empty state guidance rendered")
 
-buttonsByText()["Close"].scripts.OnClick()
+buttonsByText()["close"].scripts.OnClick()
 assert(not panelFrame().shown, "close button hides the panel")
 ns.SunkenTemple.Open()
 assert(panelFrame().shown, "reopen shows the panel")

@@ -1,5 +1,48 @@
 # Quest Route — handoff
 
+> **Latest update, 2026-12-23 02:58 CET (0.8.60-dev: UI polish PoC on branch `feat/ui-polish` - header, action bar, cards, map labels, empty state):**
+> Branch only (off master 0.8.59-dev), NOT merged: cherry-pick 0.8.60-dev or pick parts of it.
+> Player asked for a UI review of the open panel; all 15 suggestions were implemented as a PoC:
+> - `QuestRoute/SunkenUI.lua`:
+>   - Header: brand caption "QuestRoute" (10px accent) over a 15px dungeon title (no "QuestRoute - "
+>     prefix; the minimized strip keeps it); subtitle stats joined with " · " (estimate / stops /
+>     locked / done / unavailable) and zero counts skipped (`done`/`unavailable` only when > 0, singular
+>     "1 stop"); window controls are three matching 24px drawn-glyph icon buttons (minimize `minimize`,
+>     maximize `maximize`, close `close`) with the 0.05/0.65 plate + accent-lit hover from the HUD header;
+>     bottom-bar "Close" removed (the X is the only close).
+>   - Action bar: left cluster aligned to the list column (x=12, 110px wide buttons, 8px gaps):
+>     `Plan pickups` outline, `Go pickups` accent-filled primary (dark label), `Go hand-ins` quiet;
+>     `Cancel journey` alone at the right edge (`BOTTOMRIGHT` -12) in a red danger tint. All four
+>     actions lock (dim + click ignored) while `Sunken.pricing` runs; Cancel stays live.
+>   - Cards: stop 1 ground is accent-tinted (wash + accent*0.11), later stops neutral darker wash,
+>     stop 1 bar alpha 0.95 vs 0.50; stop 1 number badge full accent, later badges vertex-dimmed x0.55;
+>     body text 12px (was 11) with 21px line pitch; travel legs muted `C.dim` so white objective lines
+>     stay the loudest text.
+>   - Section headers shortened: `NEXT`, `LOCKED` (was FUTURE (LOCKED)), `IN PROGRESS` (was IN PROGRESS
+>     (NO STOP)); count sits in its own dim fontstring (" · N") and the underline is capped to the
+>     measured label+count width at 0.28 alpha.
+>   - Map labels: dark borderless scrims (ARTWORK sublevel 3, 0.62 black) behind the map title and the
+>     caption; map tooltip on hover (Wheel zoom / Drag pan / Double-click reset, + Ctrl+wheel resize
+>     hint in minimized mode).
+>   - Empty state (no dungeon): centered accent "Open Dungeon Journal" CTA inside the list column under
+>     the guidance text (U.openJournal), bottom bar no longer hosts it; "No dungeon selected." at 13px.
+>   - Pricing: fading copy fixed ("Planning routes...", the stale "Shortest Path Forever" line is gone);
+>     2px accent progress bar under the hairline filled by done/total.
+>   - DONE collapse state persists in `QuestRouteDB.ui.doneCollapsed` and is re-read on Open.
+> - `QuestRoute/Core.lua`: `/qr go` help line no longer mentions Shortest Path Forever (legacy branch).
+> - Tests: `dev/tests/sunken_ui.lua` updated + extended (icon buttons, button styles/positions, primary
+>   plate accent, heading fonts + dim count, accent-tinted stop 1 ground, dimmed later badges, muted
+>   legs, subtitle middle-dot format + singular/zero-skip, pricing progress bar + locked buttons, DONE
+>   persistence, map scrims + canvas tooltip). 18 suites + foreverrules OK.
+> - Zip `QuestRoute-0.8.60-dev.zip` 258,893 bytes, SHA-256
+>   `7e3400525868a7be90dfc4e5aa940a99ceaa5eb457c59c6b887df7cc4e9984f5`.
+> **Probe owed** (if this branch is ever merged): install, `/reload`, open the panel with a dungeon and
+> a plan: header shows accent "QuestRoute" caption + dungeon name + three icon buttons; Go pickups is
+> accent-filled, Cancel is red-tinted at the right; stop 1 card is tinted, later cards neutral; travel
+> legs grey vs white objectives; headings read NEXT / LOCKED / IN PROGRESS with the count dimmed; map
+> title/caption sit on dark strips; Toggle map-only shows the `maximize` icon; empty state has the
+> centered accent button; DONE toggle survives `/reload`.
+
 > **Latest update, 2026-12-23 02:34 CET (0.8.59-dev: no default dungeon - panel empty state offers Open Dungeon Journal):**
 > Player: the panel defaulted to Sunken Temple; if no dungeon has been selected yet it should say so and offer
 > a button to open Dungeon Journal first.
