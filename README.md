@@ -143,8 +143,8 @@ falls back to a rough zone-distance heuristic.
   cjber) at commit `830175abb5889d22cfb0763164309934eb2ef737`. Details and upstream data sources
   (wago.tools DB2 exports, CMaNGOS classic-db, InFlight) are listed in
   [`THIRD_PARTY.md`](THIRD_PARTY.md).
-- Dungeon Preflight is released under the **GNU General Public License v3.0 or later** — see
-  [`LICENSE`](LICENSE).
+- Dungeon Preflight is released under the **GNU General Public License v3.0** (GPL-3.0) — see
+  [`LICENSE`](LICENSE). The vendored travel data is GPL-3.0-or-later and is used here under GPLv3.
 
 ## Development
 

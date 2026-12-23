@@ -1,6 +1,6 @@
 # Third-party data
 
-Dungeon Preflight is licensed under GPL-3.0-or-later (see `LICENSE`).
+Dungeon Preflight is licensed under GPL-3.0 (see `LICENSE`).
 
 ## Vendored generated travel data
 

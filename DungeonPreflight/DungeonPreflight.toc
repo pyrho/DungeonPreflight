@@ -2,12 +2,12 @@
 ## Title: Dungeon Preflight
 ## Notes: DungeonJournal quest routing companion — route any journal dungeon's quests with PathLab.
 ## Author: Dinesh
-## Version: 0.8.64-dev
+## Version: 0.8.65-dev
 ## SavedVariables: DungeonPreflightDB
 ## Dependencies: ForeverDungeonJournal
 ## OptionalDeps: PathLab, QuestieDB, EllesmereUI
 ## X-Category: Quests
-## X-License: GPL-3.0-or-later
+## X-License: GPL-3.0-only
 
 Core.lua
 Nav.lua
