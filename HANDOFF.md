@@ -1,5 +1,39 @@
 # Quest Route — handoff
 
+> **Latest update, 2026-12-23 01:30 CET (0.8.57-dev: HUD map icon expands the HUD with a zoomed route map; panel icon opens the panel):**
+> Player: replace the "MAP" text button with a map icon fitting EUI's feel; the map button must expand the HUD
+> to show the world map zoomed so player position and next goal are in view (not open the main panel); add a
+> second button next to it that opens the main panel.
+> - `QuestRoute/Hud.lua`:
+>   - Header buttons are now 20px icon buttons in EUI Quickdraw's style (idle plate 0.05/0.05/0.06 at 0.65 with
+>     a 1px near-black border; hover/active accent-lit plate r*0.22.. at 0.9 + 1px accent border; white 14px
+>     icon; text fallback if the texture is missing; tooltips). Icons are EUI's own micromenu files
+>     `Interface\AddOns\EllesmereUI\media\micromenu\menu-map.png` (map toggle) and `menu-quests.png` (panel).
+>   - **Map** icon toggles `mapExpanded` on the HUD itself: frame grows by 4 + 170px with an inline 274x170 map
+>     area below the objective lines. `drawHudMap` projects player (`ns.PlayerSpot`) and goal (`model.map/x/y`)
+>     onto the top-level map (same `C_Map` rect/compose projection as SunkenUI), fits zoom so both points stay in
+>     view (span clamped to >= 0.18 of the map, zoom 1..6, 0.70 view margin; goal-only: 2.4x) and clamps pan to the
+>     art; tiles are pooled textures with texcoord cropping (no clip frame). Markers: dark-rim accent goal dot
+>     (15/11px) and white player dot (13/9px) via the portrait circle mask. View recomputes only when the goal key
+>     or top map changes, or the player dot leaves the inner view (no per-tick panning); markers update every
+>     refresh. No art layer -> markers plot on the raw fractions. 1s ticker also runs while the map is expanded
+>     in preview so the player dot follows.
+>   - **Panel** icon calls `ns.SunkenTemple.Open()` (main panel). `SunkenUI.ToggleMapOnly/MapOnlyOpen` are left
+>     exported/tested but no longer called by the HUD.
+> - Tests: `dev/tests/hud.lua` section 6 rewritten: both icons use the EUI micromenu paths, idle plate colour,
+>   Map click grows the HUD (>+150), 274x170 map area shown, art tiles drawn, accent goal dot + white player dot
+>   both inside the view, active button accent border, second click collapses + hides the map, Panel click calls
+>   `SunkenTemple.Open`. 18 suites + foreverrules OK.
+> - Zip `QuestRoute-0.8.57-dev.zip` 255,376 bytes, SHA-256
+>   `5baf3e473a0ad3f81f36d56d44ff3255268193098e4d03043b0493811b9c6198`. Branch `feat/hud-map` on top of
+>   `fe641c0` (0.8.56 world-map journey modes; version bumped to 0.8.57 because master used 0.8.56),
+>   fast-forward merged to master.
+> **Probe owed**: install, `/reload`, plan pickups: header shows two small icon buttons (map + quests) in EUI
+> icon style; hover lights the plate in accent with a tooltip. Click the map icon -> HUD grows downward with the
+> world map art zoomed, white dot at your spot and accent dot on the next goal both visible; walking updates the
+> player dot; click again -> map collapses. Click the quests icon -> main QuestRoute panel opens (full panel,
+> not map-only). EUI Unlock Mode shows the same HUD element with the map expanded height; placement unchanged.
+
 > **Latest update, 2026-12-23 (0.8.56-dev: every journey mode drawn on the world map, Deeprun Tram materialized):**
 > Player report: on the world map the Deeprun Tram passage vanished — the route card listed
 > Passage to Deeprun Tram (Ironforge) -> Take the Deeprun Tram -> Passage to Stormwind, but the

@@ -1,6 +1,7 @@
--- HUD contract: current step + PathLab ETA text, the Map button (routes to
--- the panel's map-only overview), EllesmereUI Unlock Mode registration and
--- the Blizzard Edit Mode drag fallback, against a fake frame/EUI/PathLab.
+-- HUD contract: current step + PathLab ETA text, the EUI-icon Map toggle
+-- (expands the HUD with a zoomed world map showing player + goal), the Panel
+-- button (opens the main panel), EllesmereUI Unlock Mode registration and the
+-- Blizzard Edit Mode drag fallback, against a fake frame/EUI/PathLab/C_Map.
 local ns = { SunkenTemple = {} }
 ns.SunkenTemple.lastPlan = nil
 ns.SunkenTemple.pricing = nil
@@ -8,14 +9,10 @@ ns.ZoneName = function(z)
     return ({ [1444] = "Stormwind City" })[z] or ("Zone " .. tostring(z))
 end
 
-local mapToggles, mapOpen = 0, false
+local panelOpens = 0
+ns.SunkenTemple.Open = function() panelOpens = panelOpens + 1 end
 ns.SunkenUI = {
     Skin = function() return nil end,
-    ToggleMapOnly = function()
-        mapToggles = mapToggles + 1
-        mapOpen = not mapOpen
-    end,
-    MapOnlyOpen = function() return mapOpen end,
 }
 
 local goal
@@ -106,6 +103,20 @@ local function newObject(kind, template)
         f._rgba = { r, g, b, a or 1 }
     end
     f.SetAllPoints = function() end
+    f.SetTexture = function(_, p)
+        assert(type(p) == "number" or type(p) == "string")
+        f._texturePath = p
+        return true
+    end
+    f.SetTexCoord = function(_, ...) f._texcoord = { ... } end
+    f.SetVertexColor = function(_, r, g, b, a) f._vcolor = { r, g, b, a } end
+    f.SetMask = function(_, p) f._mask = p end
+    f.CreateMaskTexture = function(self)
+        local m = newObject("MaskTexture")
+        self.children[#self.children + 1] = m
+        return m
+    end
+    f.AddMaskTexture = function() end
     if template == "BackdropTemplate" then
         f.SetBackdrop = function() end
         f.SetBackdropColor = function(_, r, g, b, a) f._bdColor = { r, g, b, a } end
@@ -284,19 +295,74 @@ for _, t in ipairs(tickers) do if t.canceled then canceledBefore = canceledBefor
 assert(canceledBefore >= 1, "no ticker left running")
 print("ok   pricing placeholder, empty hide, ticker cancel")
 
--- 6. Map button toggles the panel's map-only view (world map with steps).
+-- 6. Header icon buttons: EUI micromenu icons; Map expands the HUD with the
+-- zoomed world map (player + goal in view) instead of opening the panel;
+-- Panel opens the main QuestRoute panel.
+Enum = { UIMapType = { World = 0, Continent = 1, Zone = 2 } }
+C_Map = {
+    GetMapInfo = function(id)
+        if id == 1444 then return { mapID = 1444, name = "Stormwind City", mapType = 2, parentMapID = 1450 } end
+        if id == 1450 then return { mapID = 1450, name = "Eastern Kingdoms", mapType = 1, parentMapID = 1451 } end
+        if id == 1451 then return { mapID = 1451, name = "Azeroth", mapType = 0, parentMapID = 0 } end
+    end,
+    GetMapRectOnMap = function(id, top)
+        if id == 1444 and top == 1451 then return 0.30, 0.34, 0.40, 0.48 end
+        return nil
+    end,
+    GetMapArtLayers = function()
+        return { { layerWidth = 1000, layerHeight = 500, tileWidth = 250, tileHeight = 250 } }
+    end,
+    GetMapArtLayerTextures = function() return { 11, 12, 13, 14, 15, 16, 17, 18 } end,
+}
+ns.PlayerSpot = function() return { z = 1444, x = 30, y = 60 } end
+
 ns.SunkenTemple.lastPlan = { stops = { { npc = "Giver", z = 1444, x = 45.2, y = 71.1 } } }
 ns.Hud.Refresh()
-local mapBtn
+local mapBtn, panelBtn
 for _, f in ipairs(frames) do
     if f.kind == "Button" and f.qrText == "Map" then mapBtn = f end
+    if f.kind == "Button" and f.qrText == "Panel" then panelBtn = f end
 end
-assert(mapBtn, "Map button exists on the HUD")
+assert(mapBtn and panelBtn, "Map and Panel icon buttons exist on the HUD")
+assert(mapBtn.icon and mapBtn.icon._texturePath:find("micromenu\\menu%-map%.png"),
+    "Map button uses EUI's map icon")
+assert(panelBtn.icon and panelBtn.icon._texturePath:find("micromenu\\menu%-quests%.png"),
+    "Panel button uses EUI's quests icon")
+assert(mapBtn._bdColor and math.abs(mapBtn._bdColor[1] - 0.05) < 0.001 and mapBtn._bdColor[4] == 0.65,
+    "idle icon button plate matches EUI Quickdraw")
+local hCollapsed = hud._h
 mapBtn.scripts.OnClick(mapBtn)
-assert(mapToggles == 1, "Map button toggles map-only view on")
+assert(hud._h > hCollapsed + 150, "Map button expands the HUD with the map")
+local area
+for _, c in ipairs(hud.children) do
+    if c.kind == "Frame" and c._w == 274 and c._h == 170 then area = c end
+end
+assert(area and area.shown, "inline map area shown inside the HUD")
+local tiles, accentDot, whiteDot = 0, nil, nil
+for _, c in ipairs(area.children) do
+    if c.kind == "Texture" and c._layer == "ARTWORK" and type(c._texturePath) == "number" and c.shown then
+        tiles = tiles + 1
+    end
+    if c.kind == "Texture" and c._rgba and c.shown then
+        if math.abs(c._rgba[1] - 0.22) < 0.001 and math.abs(c._rgba[2] - 0.85) < 0.001 then accentDot = c end
+        if c._rgba[1] == 1 and c._rgba[2] == 1 and c._rgba[3] == 1 then whiteDot = c end
+    end
+end
+assert(tiles >= 1, "map art tiles drawn on the expanded HUD")
+assert(accentDot and whiteDot, "goal (accent) and player (white) dots drawn")
+for _, d in ipairs({ accentDot, whiteDot }) do
+    local px, py = d._point[4], -d._point[5]
+    assert(type(px) == "number" and type(py) == "number" and px >= 0 and px <= 274 and py >= 0 and py <= 170,
+        "both markers are inside the map view")
+end
+assert(mapBtn._bdBorder and math.abs(mapBtn._bdBorder[1] - 0.22) < 0.001 and mapBtn._bdBorder[4] == 1,
+    "expanded map button is accent-lit")
 mapBtn.scripts.OnClick(mapBtn)
-assert(mapToggles == 2, "Map button toggles map-only view off")
-print("ok   Map button toggles the map-only route overview")
+assert(hud._h == hCollapsed, "Map button collapses the HUD back")
+assert(not area.shown, "inline map hidden when collapsed")
+panelBtn.scripts.OnClick(panelBtn)
+assert(panelOpens == 1, "Panel button opens the main QuestRoute panel")
+print("ok   Map icon expands the zoomed inline map; Panel icon opens the panel")
 
 -- 7. EUI Unlock Mode: savePos/loadPos/clearPos round-trip through QuestRouteDB.
 local elem = registered.QuestRouteHud

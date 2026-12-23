@@ -53,7 +53,27 @@ local EDIT_MODE_TEXT = "QuestRoute HUD"
 local DEFAULT_ANCHOR = { "TOP", "TOP", 0, -100 }
 local UNLOCK_KEY = "QuestRouteHud"
 
-local frame, bgTex, headerLine, headFs, etaFs, titleFs, detailFs, mapBtn, mapLabel, editEdge
+-- Expanded map view (the HUD itself grows): world map art zoomed so the
+-- player's current position and the next goal are both in view.
+local MAP_W = HUD_W - 2 * HUD_PAD
+local MAP_H = 170
+local MAP_MAX_ZOOM = 6
+local MAP_MIN_SPAN = 0.18   -- never zoom closer than this fraction of the map
+local MAP_MARGIN = 0.70     -- how much of the view the two points may span
+local MAP_DEFAULT_ZOOM = 2.4 -- single-point (goal only) zoom
+-- EUI Quickdraw's own micromenu icons (same art EUI draws at 0.05/0.65 plate
+-- with an accent hover plate + border).
+local ICON_MAP = "Interface\\AddOns\\EllesmereUI\\media\\micromenu\\menu-map.png"
+local ICON_PANEL = "Interface\\AddOns\\EllesmereUI\\media\\micromenu\\menu-quests.png"
+
+local frame, bgTex, headerLine, headFs, etaFs, titleFs, detailFs, editEdge
+local mapBtn, panelBtn
+local hoverBtn
+local mapArea, mapBg, mapTilePool
+local goalOuter, goalInner, playerOuter, playerInner
+local mapExpanded = false
+local mapView = { key = nil, stale = true, top = nil, zoom = 1, panX = 0.5, panY = 0.5,
+    layer = nil, textures = nil, cols = 0, rows = 0, art = nil }
 local dragging = false
 local editModeOpen = false
 local registered = false
@@ -295,8 +315,389 @@ local function clampText(fs, text, width, size, maxLines)
 end
 
 -- ---------------------------------------------------------------------------
+-- Expanded map: world-map art zoomed around the player and the current goal
+-- (same C_Map projection contract as SunkenUI's map overview).
+-- ---------------------------------------------------------------------------
+
+local function cmap()
+    local m = _G.C_Map
+    if type(m) == "table" then return m end
+end
+
+local function mapInfo(mapID)
+    local m = cmap()
+    if not m or type(m.GetMapInfo) ~= "function" or type(mapID) ~= "number" then return nil end
+    local ok, info = pcall(m.GetMapInfo, mapID)
+    if ok and type(info) == "table" then return info end
+end
+
+local function mapAncestors(mapID)
+    local chain, seen = {}, {}
+    local cur = mapID
+    while type(cur) == "number" and cur ~= 0 and not seen[cur] do
+        seen[cur] = true
+        chain[#chain + 1] = cur
+        local info = mapInfo(cur)
+        cur = info and info.parentMapID or nil
+    end
+    return chain
+end
+
+local function continentOf(mapID)
+    local chain = mapAncestors(mapID)
+    if #chain == 0 then return nil end
+    local worldType
+    if Enum and Enum.UIMapType and type(Enum.UIMapType.World) == "number" then
+        worldType = Enum.UIMapType.World
+    end
+    local found
+    for i = 1, #chain do
+        local info = mapInfo(chain[i])
+        if worldType ~= nil then
+            if info and info.mapType ~= worldType then found = chain[i] end
+        else
+            found = chain[i]
+        end
+    end
+    if worldType == nil and #chain >= 3 then return chain[#chain - 1] end
+    return found or chain[1]
+end
+
+local function topOf(mapID)
+    local chain = mapAncestors(mapID)
+    if #chain == 0 then return nil end
+    if Enum and Enum.UIMapType and type(Enum.UIMapType.World) == "number" then
+        for i = #chain, 1, -1 do
+            local info = mapInfo(chain[i])
+            if info and info.mapType == Enum.UIMapType.World then return chain[i] end
+        end
+    end
+    return chain[#chain]
+end
+
+local function rectOnContinent(mapID, continentID)
+    local m = cmap()
+    if not m or type(m.GetMapRectOnMap) ~= "function" then return nil end
+    local ok, minX, maxX, minY, maxY = pcall(m.GetMapRectOnMap, mapID, continentID)
+    if not ok then return nil end
+    if type(minX) ~= "number" or type(maxX) ~= "number"
+        or type(minY) ~= "number" or type(maxY) ~= "number" then return nil end
+    if maxX <= minX or maxY <= minY then return nil end
+    return minX, maxX, minY, maxY
+end
+
+local function artLayer(mapID)
+    local m = cmap()
+    if not m or type(m.GetMapArtLayers) ~= "function"
+        or type(m.GetMapArtLayerTextures) ~= "function" then return nil end
+    local ok, layers = pcall(m.GetMapArtLayers, mapID)
+    if not ok or type(layers) ~= "table" then return nil end
+    local layer = layers[1]
+    if type(layer) ~= "table" then return nil end
+    local lw, lh, tw, th = layer.layerWidth, layer.layerHeight, layer.tileWidth, layer.tileHeight
+    if type(lw) ~= "number" or type(lh) ~= "number" or type(tw) ~= "number" or type(th) ~= "number" then
+        return nil
+    end
+    if lw <= 0 or lh <= 0 or tw <= 0 or th <= 0 then return nil end
+    local okT, textures = pcall(m.GetMapArtLayerTextures, mapID, 1)
+    if not okT or type(textures) ~= "table" then return nil end
+    local cols = math.ceil(lw / tw)
+    local rows = math.ceil(lh / th)
+    if cols * rows > 128 or cols * rows < 1 then return nil end
+    for i = 1, cols * rows do
+        if not textures[i] or textures[i] == 0 then return nil end
+    end
+    return layer, textures, cols, rows
+end
+
+-- Zone 0-100 percent -> top-level map 0-1 fraction (direct rect, else composed
+-- through the zone's continent rect).
+local function projectOnTop(mapID, xPct, yPct, top)
+    if top == nil or mapID == nil or type(xPct) ~= "number" or type(yPct) ~= "number" then
+        return nil
+    end
+    if topOf(mapID) ~= top then return nil end
+    local fx, fy = xPct / 100, yPct / 100
+    local minX, maxX, minY, maxY = rectOnContinent(mapID, top)
+    if minX then return minX + fx * (maxX - minX), minY + fy * (maxY - minY) end
+    local cont = continentOf(mapID)
+    local zMinX, zMaxX, zMinY, zMaxY, cMinX, cMaxX, cMinY, cMaxY
+    if cont then
+        zMinX, zMaxX, zMinY, zMaxY = rectOnContinent(mapID, cont)
+        cMinX, cMaxX, cMinY, cMaxY = rectOnContinent(cont, top)
+    end
+    if zMinX and cMinX then
+        local cfx = zMinX + fx * (zMaxX - zMinX)
+        local cfy = zMinY + fy * (zMaxY - zMinY)
+        return cMinX + cfx * (cMaxX - cMinX), cMinY + cfy * (cMaxY - cMinY)
+    end
+    return fx, fy
+end
+
+local function circleMask(parent, tex)
+    if parent.CreateMaskTexture and tex.AddMaskTexture then
+        local okM, mask = pcall(parent.CreateMaskTexture, parent)
+        if okM and mask then
+            if mask.SetAllPoints then pcall(mask.SetAllPoints, mask, tex) end
+            if mask.SetTexture then
+                pcall(mask.SetTexture, mask,
+                    "Interface\\CharacterFrame\\TempPortraitAlphaMask",
+                    "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+            end
+            local okA = pcall(tex.AddMaskTexture, tex, mask)
+            if okA == true then return true end
+        end
+    end
+    if tex.SetMask then
+        local okS = pcall(tex.SetMask, tex, "Interface\\CharacterFrame\\TempPortraitAlphaMask")
+        if okS == true then return true end
+    end
+    return false
+end
+
+local function ensureMapArea()
+    if mapArea then return mapArea end
+    local m = CreateFrame("Frame", nil, frame)
+    m:SetSize(MAP_W, MAP_H)
+    mapBg = m:CreateTexture(nil, "BACKGROUND")
+    mapBg:SetAllPoints(m)
+    mapBg:SetColorTexture(0.02, 0.02, 0.025, 0.55)
+    mapTilePool = {}
+    local function dot(size, sublevel)
+        local tex = m:CreateTexture(nil, "OVERLAY", nil, sublevel)
+        tex:SetSize(size, size)
+        tex:SetColorTexture(0.02, 0.03, 0.05, 0.95)
+        circleMask(m, tex)
+        tex:Hide()
+        return tex
+    end
+    goalOuter = dot(15, 2)
+    goalInner = dot(11, 3)
+    playerOuter = dot(13, 4)
+    playerInner = dot(9, 5)
+    mapArea = m
+    return mapArea
+end
+
+-- Draw the art layer tiles clipped to the view (texcoord crop, no clipping
+-- frame needed) and return the plotted art rect { left, top, w, h }.
+local function renderTiles(top, zoom, panX, panY)
+    local layer, textures, cols, rows = mapView.layer, mapView.textures, mapView.cols, mapView.rows
+    local used = 0
+    local art = nil
+    if layer then
+        local lw, lh, tw, th = layer.layerWidth, layer.layerHeight, layer.tileWidth, layer.tileHeight
+        local scale = math.min(MAP_W / lw, MAP_H / lh) * zoom
+        local artW, artH = lw * scale, lh * scale
+        local left = MAP_W / 2 - panX * artW
+        local topPx = MAP_H / 2 - panY * artH
+        art = { left = left, top = topPx, w = artW, h = artH }
+        for row = 1, rows do
+            for col = 1, cols do
+                local i = (row - 1) * cols + col
+                local x = (col - 1) * tw
+                local y = (row - 1) * th
+                local w = math.min(tw, lw - x)
+                local h = math.min(th, lh - y)
+                local tileLeft, tileTop = left + x * scale, topPx + y * scale
+                local cl = math.max(0, tileLeft)
+                local ct = math.max(0, tileTop)
+                local cr = math.min(MAP_W, tileLeft + w * scale)
+                local cb = math.min(MAP_H, tileTop + h * scale)
+                if cr > cl and cb > ct then
+                    used = used + 1
+                    local tex = mapTilePool[used]
+                    if not tex then
+                        tex = mapArea:CreateTexture(nil, "ARTWORK")
+                        mapTilePool[used] = tex
+                    end
+                    pcall(tex.ClearAllPoints, tex)
+                    pcall(tex.SetPoint, tex, "TOPLEFT", mapArea, "TOPLEFT", cl, -ct)
+                    pcall(tex.SetSize, tex, cr - cl, cb - ct)
+                    if tex.SetTexCoord then
+                        pcall(tex.SetTexCoord, tex, (cl - tileLeft) / (scale * tw), (cr - tileLeft) / (scale * tw),
+                            (ct - tileTop) / (scale * th), (cb - tileTop) / (scale * th))
+                    end
+                    local okSet, res = pcall(tex.SetTexture, tex, textures[i])
+                    if not okSet or res == false then tex:Hide() else tex:Show() end
+                end
+            end
+        end
+    end
+    for i = used + 1, #mapTilePool do
+        local tex = mapTilePool[i]
+        if tex and tex.Hide then tex:Hide() end
+    end
+    return art
+end
+
+local function placeDot(outer, inner, fx, fy, r, g, b)
+    if not (outer and inner) then return end
+    if not fx or not fy then
+        outer:Hide()
+        inner:Hide()
+        return
+    end
+    local ax, ay
+    if mapView.art then
+        ax = mapView.art.left + fx * mapView.art.w
+        ay = mapView.art.top + fy * mapView.art.h
+    else
+        ax, ay = fx * MAP_W, fy * MAP_H
+    end
+    if ax < -10 or ax > MAP_W + 10 or ay < -10 or ay > MAP_H + 10 then
+        outer:Hide()
+        inner:Hide()
+        return
+    end
+    outer:SetPoint("CENTER", mapArea, "TOPLEFT", ax, -ay)
+    outer:Show()
+    inner:SetPoint("CENTER", mapArea, "TOPLEFT", ax, -ay)
+    inner:SetColorTexture(r, g, b, 1)
+    inner:Show()
+end
+
+-- Fit the view to the player and the goal (same top-level map), then place
+-- both dots. The view is recomputed only when the goal changes or the player
+-- leaves the inner view, so the map does not pan every tick.
+local function drawHudMap(model, accR, accG, accB)
+    ensureMapArea()
+    local goalMap, gxPct, gyPct = model.map, model.x, model.y
+    local spot = ns.PlayerSpot and ns.PlayerSpot() or nil
+    if type(spot) == "table" and type(issecretvalue) == "function"
+        and (issecretvalue(spot.x) or issecretvalue(spot.y) or issecretvalue(spot.z)) then
+        spot = nil
+    end
+    local top = goalMap and topOf(goalMap) or nil
+    if not top and spot then top = topOf(spot.z) end
+    local gx, gy = projectOnTop(goalMap, gxPct, gyPct, top)
+    local px, py
+    if spot then px, py = projectOnTop(spot.z, spot.x, spot.y, top) end
+
+    local key = tostring(top) .. ":" .. tostring(goalMap) .. ":" .. string.format("%.4f:%.4f",
+        type(gxPct) == "number" and gxPct or 0, type(gyPct) == "number" and gyPct or 0)
+    if mapView.key ~= key then
+        mapView.key = key
+        mapView.stale = true
+    end
+    if not mapView.stale and mapView.art and px and py then
+        local mx = mapView.art.left + px * mapView.art.w
+        local my = mapView.art.top + py * mapView.art.h
+        if mx < 14 or mx > MAP_W - 14 or my < 14 or my > MAP_H - 14 then
+            mapView.stale = true
+        end
+    end
+    if mapView.stale then
+        mapView.top = top
+        mapView.layer, mapView.textures, mapView.cols, mapView.rows = artLayer(top)
+        mapView.cols, mapView.rows = mapView.cols or 0, mapView.rows or 0
+        local lw = mapView.layer and mapView.layer.layerWidth or MAP_W
+        local lh = mapView.layer and mapView.layer.layerHeight or MAP_H
+        local scale0 = mapView.layer and math.min(MAP_W / lw, MAP_H / lh) or 1
+        local baseW, baseH = lw * scale0, lh * scale0
+        local zoom, panX, panY = 1, 0.5, 0.5
+        if gx and gy and px and py then
+            local spanX = math.max(math.abs(gx - px), MAP_MIN_SPAN)
+            local spanY = math.max(math.abs(gy - py), MAP_MIN_SPAN)
+            zoom = math.min((MAP_W * MAP_MARGIN) / (baseW * spanX), (MAP_H * MAP_MARGIN) / (baseH * spanY))
+            if zoom < 1 then zoom = 1 elseif zoom > MAP_MAX_ZOOM then zoom = MAP_MAX_ZOOM end
+            panX, panY = (gx + px) / 2, (gy + py) / 2
+        elseif gx and gy then
+            zoom, panX, panY = MAP_DEFAULT_ZOOM, gx, gy
+        else
+            zoom, panX, panY = 1, 0.5, 0.5
+        end
+        local aw, ah = baseW * zoom, baseH * zoom
+        if aw > MAP_W then
+            local hx = (MAP_W / 2) / aw
+            if panX < hx then panX = hx elseif panX > 1 - hx then panX = 1 - hx end
+        else
+            panX = 0.5
+        end
+        if ah > MAP_H then
+            local hy = (MAP_H / 2) / ah
+            if panY < hy then panY = hy elseif panY > 1 - hy then panY = 1 - hy end
+        else
+            panY = 0.5
+        end
+        mapView.zoom, mapView.panX, mapView.panY = zoom, panX, panY
+        mapView.art = renderTiles(top, zoom, panX, panY)
+        mapView.stale = false
+    end
+    placeDot(goalOuter, goalInner, gx, gy, accR, accG, accB)
+    placeDot(playerOuter, playerInner, px, py, 1, 1, 1)
+end
+
+-- ---------------------------------------------------------------------------
 -- Frame
 -- ---------------------------------------------------------------------------
+
+local function showHudTip(btn, text)
+    if not GameTooltip then return end
+    pcall(function()
+        GameTooltip:SetOwner(btn, "ANCHOR_TOP")
+        GameTooltip:SetText(text, 1, 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+end
+
+-- Small icon button in EUI Quickdraw's style: 20px plate (idle 0.05/0.65,
+-- hover/active accent-lit plate + 1px accent border) with a white EUI
+-- micromenu icon at 14px.
+local function createIconButton(parent, qr, texPath, tip, onClick)
+    local btn = CreateFrame("Button", nil, parent, "BackdropTemplate")
+    btn:SetSize(20, 20)
+    btn.qrText = qr
+    pcall(btn.SetBackdrop, btn, { bgFile = "Interface\\Buttons\\WHITE8X8",
+        edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
+    local icon = btn:CreateTexture(nil, "ARTWORK")
+    icon:SetSize(14, 14)
+    icon:SetPoint("CENTER", btn, "CENTER", 0, 0)
+    local ok, res
+    if icon.SetTexture then ok, res = pcall(icon.SetTexture, icon, texPath) end
+    if ok and res ~= false then
+        btn.icon = icon
+    else
+        -- EUI icon files absent: short text fallback instead of a blank box.
+        icon:Hide()
+        local fs = btn:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        fs:SetPoint("CENTER", btn, "CENTER", 0, 0)
+        fs:SetText(qr)
+        btn.fallbackText = fs
+    end
+    pcall(btn.SetScript, btn, "OnEnter", function()
+        hoverBtn = btn
+        showHudTip(btn, tip)
+        if refresh then pcall(refresh) end
+    end)
+    pcall(btn.SetScript, btn, "OnLeave", function()
+        if hoverBtn == btn then hoverBtn = nil end
+        if GameTooltip and type(GameTooltip.IsOwned) == "function" then
+            local owned = false
+            pcall(function() owned = GameTooltip:IsOwned(btn) end)
+            if owned then pcall(GameTooltip.Hide, GameTooltip) end
+        end
+        if refresh then pcall(refresh) end
+    end)
+    pcall(btn.SetScript, btn, "OnClick", onClick)
+    return btn
+end
+
+local function paintIconButton(btn, active, r, g, b)
+    if not btn then return end
+    if active or hoverBtn == btn then
+        pcall(btn.SetBackdropColor, btn, r * 0.22, g * 0.22, b * 0.22, 0.9)
+        pcall(btn.SetBackdropBorderColor, btn, r, g, b, 1)
+    else
+        pcall(btn.SetBackdropColor, btn, 0.05, 0.05, 0.06, 0.65)
+        pcall(btn.SetBackdropBorderColor, btn, 0, 0, 0, 0.9)
+    end
+    if btn.icon then
+        pcall(btn.icon.SetVertexColor, btn.icon, 1, 1, 1, 1)
+    elseif btn.fallbackText then
+        pcall(btn.fallbackText.SetTextColor, btn.fallbackText, r, g, b, 1)
+    end
+end
 
 local function ensureFrame()
     if frame then return frame end
@@ -335,27 +736,16 @@ local function ensureFrame()
     applyFont(detailFs, OBJ_FONT)
     if detailFs.SetNonSpaceWrap then pcall(detailFs.SetNonSpaceWrap, detailFs, true) end
 
-    -- Header toggle, drawn like the tracker's accent +/- sign: bare accent
-    -- text, no box; hover brightens it to white.
-    local btn = CreateFrame("Button", nil, f)
-    btn:SetSize(38, 20)
-    btn.qrText = "Map"
-    mapLabel = btn:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    mapLabel:SetPoint("RIGHT", btn, "RIGHT", 0, 0)
-    mapLabel:SetText("Map")
-    applyFont(mapLabel, HEADER_FONT)
-    pcall(btn.SetScript, btn, "OnEnter", function()
-        if mapLabel then pcall(mapLabel.SetTextColor, mapLabel, 1, 1, 1, 1) end
+    -- Header buttons (EUI micromenu icons): the map toggle expands the HUD
+    -- with the zoomed route map; the second button opens the main panel.
+    panelBtn = createIconButton(f, "Panel", ICON_PANEL, "Open the QuestRoute panel", function()
+        local st = ns.SunkenTemple
+        if st and type(st.Open) == "function" then pcall(st.Open) end
     end)
-    pcall(btn.SetScript, btn, "OnLeave", function()
+    mapBtn = createIconButton(f, "Map", ICON_MAP, "Toggle the route map", function()
+        mapExpanded = not mapExpanded
         if refresh then pcall(refresh) end
     end)
-    pcall(btn.SetScript, btn, "OnClick", function()
-        local ui = ns.SunkenUI
-        if ui and type(ui.ToggleMapOnly) == "function" then pcall(ui.ToggleMapOnly) end
-        if refresh then pcall(refresh) end
-    end)
-    mapBtn = btn
 
     -- Blue wash shown only while the HUD can be dragged (Edit Mode or EUI
     -- Unlock Mode), drawn under the OVERLAY text.
@@ -389,6 +779,8 @@ local function ensureFrame()
     end)
     pcall(f.SetScript, f, "OnHide", function()
         dragging = false
+        mapView.key = nil
+        mapView.stale = true
         if ticker then
             pcall(ticker.Cancel, ticker)
             ticker = nil
@@ -446,7 +838,7 @@ local function buildDetail(actions, width, maxLines)
     return table.concat(out, "\n"), used
 end
 
-local function layout(header, etaText, etaLive, titleText, actions)
+local function layout(header, etaText, etaLive, titleText, actions, model)
     local accR, accG, accB = accent()
     if bgTex then bgTex:SetColorTexture(TRACKER_BG[1], TRACKER_BG[2], TRACKER_BG[3], TRACKER_BG[4]) end
     if headerLine then headerLine:SetColorTexture(accR, accG, accB, 1) end
@@ -460,22 +852,27 @@ local function layout(header, etaText, etaLive, titleText, actions)
     headFs:SetPoint("TOPLEFT", frame, "TOPLEFT", HUD_PAD, -6)
     paintFs(headFs, header, accR, accG, accB)
 
+    if panelBtn then
+        pcall(panelBtn.ClearAllPoints, panelBtn)
+        panelBtn:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -HUD_PAD + 2, -4)
+    end
     if mapBtn then
         pcall(mapBtn.ClearAllPoints, mapBtn)
-        mapBtn:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -HUD_PAD + 2, -4)
-    end
-    if mapLabel then
-        local ui = ns.SunkenUI
-        local mapOpen = ui and type(ui.MapOnlyOpen) == "function" and ui.MapOnlyOpen()
-        if mapOpen then
-            pcall(mapLabel.SetTextColor, mapLabel, 1, 1, 1, 1)
+        if panelBtn then
+            mapBtn:SetPoint("RIGHT", panelBtn, "LEFT", -4, 0)
         else
-            pcall(mapLabel.SetTextColor, mapLabel, accR, accG, accB, 1)
+            mapBtn:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -HUD_PAD + 2, -4)
         end
     end
+    paintIconButton(mapBtn, mapExpanded, accR, accG, accB)
+    paintIconButton(panelBtn, false, accR, accG, accB)
 
     pcall(etaFs.ClearAllPoints, etaFs)
-    etaFs:SetPoint("RIGHT", mapBtn, "LEFT", -4, -1)
+    if mapBtn then
+        etaFs:SetPoint("RIGHT", mapBtn, "LEFT", -6, -1)
+    else
+        etaFs:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -HUD_PAD - 6, -9)
+    end
     paintFs(etaFs, etaText, 1, 1, 1, etaLive and ETA_LIVE_ALPHA or ETA_DIM_ALPHA)
 
     local y = CONTENT_TOP
@@ -494,6 +891,21 @@ local function layout(header, etaText, etaLive, titleText, actions)
         y = y + detailLines * 15
     else
         detailFs:Hide()
+    end
+
+    -- Expanded map: the HUD itself grows with the zoomed world map (player
+    -- dot + accent goal dot both in view).
+    local showMap = mapExpanded and model and not model.planning and model.map ~= nil
+        and type(model.x) == "number" and type(model.y) == "number"
+    if showMap then
+        local area = ensureMapArea()
+        pcall(area.ClearAllPoints, area)
+        area:SetPoint("TOPLEFT", frame, "TOPLEFT", HUD_PAD, -(y + 4))
+        area:Show()
+        drawHudMap(model, accR, accG, accB)
+        y = y + 4 + MAP_H
+    elseif mapArea then
+        mapArea:Hide()
     end
 
     frame:SetSize(HUD_W, math.max(HUD_MIN_H, y + HUD_PAD))
@@ -533,9 +945,9 @@ refresh = function()
         actions = { "drag to place" }
         etaText, etaLive = "", false
     end
-    layout(header, etaText, etaLive, titleText, actions)
+    layout(header, etaText, etaLive, titleText, actions, model)
     if not frame:IsShown() then frame:Show() end
-    if model and not model.planning and model.active then
+    if model and not model.planning and (model.active or mapExpanded) then
         startTicker()
     else
         stopTicker()
