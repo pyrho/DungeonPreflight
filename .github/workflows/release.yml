@@ -83,3 +83,78 @@ jobs:
             --title "Dungeon Preflight $ver" \
             --notes-file release-notes.md \
             --verify-tag
+
+      - name: Upload to CurseForge
+        env:
+          CF_TOKEN: ${{ secrets.CURSEFORGE_TOKEN }}
+          CF_RELEASE_TYPE: ${{ vars.CF_RELEASE_TYPE }}
+        run: |
+          set -euo pipefail
+          ver="${{ steps.build.outputs.version }}"
+          zip="${{ steps.build.outputs.zip }}"
+          toc="DungeonPreflight/DungeonPreflight.toc"
+          project=$(sed -n 's/^## X-Curse-Project-ID:[[:space:]]*//p' "$toc" | tr -d '\r[:space:]' | head -1)
+          if [ -z "$project" ]; then
+            echo "CurseForge upload skipped: ## X-Curse-Project-ID is missing in the toc"
+            exit 0
+          fi
+          if [ -z "${CF_TOKEN:-}" ]; then
+            echo "CurseForge upload skipped: add the CURSEFORGE_TOKEN repository secret to enable it"
+            echo "CurseForge upload skipped: CURSEFORGE_TOKEN secret not set" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          python3 - "$ver" <<'PY'
+          import json, os, sys, urllib.request
+          ver = sys.argv[1]
+          token = os.environ["CF_TOKEN"]
+          req = urllib.request.Request(
+              "https://wow.curseforge.com/api/game/versions",
+              headers={"X-Api-Token": token})
+          with urllib.request.urlopen(req, timeout=60) as r:
+              versions = json.load(r)
+          # WoW Forever is game version type 88568; the Forever client is 1.60.1.
+          matches = [v for v in versions
+                     if str(v.get("name")) == "1.60.1"
+                     and str(v.get("gameVersionTypeID")) == "88568"]
+          if len(matches) != 1:
+              matches = [v for v in versions if str(v.get("name")) == "1.60.1"]
+          if len(matches) != 1:
+              sys.exit("could not resolve the CurseForge 1.60.1 (WoW Forever) game version id: %r" % (matches,))
+          release_type = (os.environ.get("CF_RELEASE_TYPE") or "").strip()
+          if release_type not in ("alpha", "beta", "release"):
+              if "-alpha" in ver:
+                  release_type = "alpha"
+              elif "-dev" in ver or "-beta" in ver:
+                  release_type = "beta"
+              else:
+                  release_type = "release"
+          notes = open("release-notes.md", encoding="utf-8").read()
+          meta = {
+              "displayName": "Dungeon Preflight " + ver,
+              "releaseType": release_type,
+              "changelogType": "markdown",
+              "changelog": notes,
+              "gameVersions": [matches[0]["id"]],
+              "relations": {"projects": [{
+                  "slug": "dungeonjournal",
+                  "projectID": "1707971",
+                  "type": "requiredDependency",
+              }]},
+          }
+          with open("cf-metadata.json", "w", encoding="utf-8") as fh:
+              json.dump(meta, fh)
+          print("CurseForge metadata: releaseType=%s gameVersion=%s (id %s)"
+                % (release_type, matches[0].get("name"), matches[0]["id"]))
+          PY
+          response=$(curl -sS --fail-with-body --retry 3 --retry-delay 15 \
+            -H "X-Api-Token: $CF_TOKEN" \
+            -F "metadata=<cf-metadata.json" \
+            -F "file=@$zip" \
+            "https://wow.curseforge.com/api/projects/$project/upload-file")
+          echo "CurseForge response: $response"
+          file_id=$(python3 -c 'import json,sys; r=json.loads(sys.argv[1]); print(r.get("id") or "")' "$response")
+          if [ -z "$file_id" ]; then
+            echo "CurseForge upload did not return a file id"
+            exit 1
+          fi
+          echo "CurseForge: $zip uploaded to project $project as file $file_id" | tee -a "$GITHUB_STEP_SUMMARY"

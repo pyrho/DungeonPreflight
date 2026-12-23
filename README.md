@@ -174,7 +174,11 @@ bash dev/tools/release.sh           # run the checks and build DungeonPreflight-
 ```
 
 Pushing a `v*` tag (for example `v0.8.64-dev`) runs `.github/workflows/release.yml`, which re-runs
-the suites and publishes a GitHub Release with the installable zip attached.
+the suites, publishes a GitHub Release with the installable zip attached, and — when the repository
+secret `CURSEFORGE_TOKEN` is set — uploads the same zip to CurseForge as a file for the project named
+by `## X-Curse-Project-ID:` in the toc (WoW Forever 1.60.1, required dependency DungeonJournal;
+`-dev` builds upload as Beta, override with the `CF_RELEASE_TYPE` repository variable set to
+`alpha`, `beta` or `release`).
 
 Offline tests do not replace checking a change in the game client. `HANDOFF.md` tracks release
 notes and pending in-game verification steps.

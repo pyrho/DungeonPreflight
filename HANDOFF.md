@@ -1,5 +1,24 @@
 # Dungeon Preflight — handoff (was Quest Route until 0.8.61-dev)
 
+> **Latest update, 2026-12-24 00:10 CET (0.8.73-dev: GitHub release workflow can upload to CurseForge automatically):**
+> Player: asked whether the GitHub workflow can publish to CurseForge too.
+> - `.github/workflows/release.yml`: new step `Upload to CurseForge` after `Publish GitHub release`.
+>   Reads the project id from the toc (`## X-Curse-Project-ID:` = 1898590), resolves the WoW Forever
+>   1.60.1 game-version id from `GET https://wow.curseforge.com/api/game/versions` (type 88568, name
+>   1.60.1), builds `cf-metadata.json` (display name `Dungeon Preflight <ver>`, markdown changelog =
+>   the GitHub release notes, `relations` → DungeonJournal 1707971 requiredDependency) and POSTs
+>   multipart `metadata` + `file` to `https://wow.curseforge.com/api/projects/<id>/upload-file` with
+>   `X-Api-Token`. Release type: `-dev`/`-beta` → beta, `-alpha` → alpha, otherwise release; override
+>   with repository variable `CF_RELEASE_TYPE`. Fails the job if the API returns no file id.
+> - No secret in the repo yet: the step logs "skipped" and exits 0 unless the Actions secret
+>   `CURSEFORGE_TOKEN` exists (generate at authors.curseforge.com/#/settings/api-tokens). Actions on
+>   this repo are currently blocked anyway ("job was not started because your account is locked due
+>   to a billing issue" on the v0.8.64-dev run) — fix GitHub billing before relying on any workflow run.
+> - README Development section documents the CurseForge upload step and both settings.
+> - Tests: unchanged (workflow only); 18 suites + foreverrules OK; zip rebuilt 25 files.
+> - Zip `DungeonPreflight-0.8.73-dev.zip` 277,838 bytes, SHA-256
+>   `83c504ed16fb0bfa0d0565d1a6ae8b63555724136e2d9e124fdf89a2602a86e7`.
+
 > **Latest update, 2026-12-23 23:50 CET (0.8.72-dev: addon logo in the panel header + minimap icon; CurseForge project ID in the toc):**
 > Player: reuse the CurseForge avatar artwork inside the addon too, including the minimap icon; and add
 > `## X-Curse-Project-ID: 1898590` for the next release (the project was created 2026-12-23 as Unlisted,
