@@ -1,4 +1,4 @@
-# QuestRoute 0.8.54-dev — DungeonJournal companion for every journal dungeon
+# QuestRoute 0.8.55-dev — DungeonJournal companion for every journal dungeon
 
 **Experimental.** This build reads the installed Exehn DungeonJournal, evaluates your live quest
 state for the selected dungeon, and prices the currently actionable steps with its own travel-cost
@@ -84,7 +84,11 @@ route, arrived, or the live countdown). No PathLab goal means a dash, never an i
 Its **Map** button toggles the panel's map-only world map with the numbered steps. Place it in
 **EllesmereUI Unlock Mode** (element `QuestRoute HUD`, group `QuestRoute`); without the EUI
 unlock API, open Blizzard's Edit Mode and drag the HUD. Position is saved in
-`QuestRouteDB.hudPos`.
+`QuestRouteDB.hudPos`. Styled like EllesmereUI's own quest tracker: flat near-black
+translucent fill (0.035 at 0.60) with no border, a 1px accent line under the header row, accent
+header text and bare-text `Map` toggle (13px), dim-white ETA (11px, `ETA 0.5/0.85` alpha), golden
+step title (#FFE878, 13px), white `- ` objective lines (11px, indented 10px), EUI `questTracker`
+font + outline/shadow.
 
 ## Verification
 

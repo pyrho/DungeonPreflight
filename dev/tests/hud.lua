@@ -116,8 +116,9 @@ local function newObject(kind, template)
         self.children[#self.children + 1] = fs
         return fs
     end
-    f.CreateTexture = function(self)
+    f.CreateTexture = function(self, name, layer, template, sublevel)
         local tex = newObject("Texture")
+        tex._layer, tex._sublevel = layer, sublevel or 0
         self.children[#self.children + 1] = tex
         return tex
     end
@@ -184,8 +185,36 @@ assert(hud and hud.shown, "HUD shows for a preview plan")
 local text = hudText()
 assert(text:find("NEXT 1/3", 1, true), "preview header NEXT i/n: " .. text)
 assert(text:find("Giver - Stormwind City 45.2,71.1", 1, true), "step title with zone and coords")
-assert(text:find("Take The Test; Turn in Other", 1, true), "step actions listed")
+assert(text:find("- Take The Test", 1, true) and text:find("- Turn in Other", 1, true),
+    "step actions listed as objective lines: " .. text)
 assert(text:find("ETA -", 1, true), "no PathLab goal -> dash ETA")
+
+-- Tracker styling: flat translucent fill (no backdrop), accent header + 1px
+-- header line, golden title, objective lines prefixed "- ".
+assert(hud.template == nil and hud._bdColor == nil, "no themed backdrop on the HUD")
+local headChild, titleChild, lineTex
+for _, c in ipairs(hud.children) do
+    if c.kind == "FontString" and c.text == "NEXT 1/3" then headChild = c end
+    if c.kind == "FontString" and type(c.text) == "string" and c.text:find("Giver - Stormwind", 1, true) then
+        titleChild = c
+    end
+    if c.kind == "Texture" and c._layer == "BORDER" then lineTex = c end
+end
+assert(headChild and headChild._color and math.abs(headChild._color[1] - 0.22) < 0.001
+    and math.abs(headChild._color[2] - 0.85) < 0.001, "header text uses the live EUI accent")
+assert(titleChild and titleChild._color and math.abs(titleChild._color[1] - 1.0) < 0.001
+    and math.abs(titleChild._color[2] - 0.910) < 0.001 and math.abs(titleChild._color[3] - 0.471) < 0.001,
+    "step title uses the EUI tracker title gold (#FFE878)")
+assert(lineTex and lineTex._rgba and math.abs(lineTex._rgba[1] - 0.22) < 0.001
+    and lineTex._rgba[4] == 1, "1px accent header line under the header row")
+local bgFound = false
+for _, c in ipairs(hud.children) do
+    if c.kind == "Texture" and c._layer == "BACKGROUND" and c._rgba then
+        local r, g, b, a = c._rgba[1], c._rgba[2], c._rgba[3], c._rgba[4]
+        if math.abs(r - 0.035) < 0.001 and math.abs(a - 0.60) < 0.001 then bgFound = true end
+    end
+end
+assert(bgFound, "flat translucent tracker background fill")
 print("ok   preview plan: NEXT step, title, actions, dash ETA")
 
 -- 3. Active journey: STEP i/n from the facade, ETA from PathLab's goal.
@@ -197,7 +226,7 @@ ns.Hud.Refresh()
 text = hudText()
 assert(text:find("STEP 2/3", 1, true), "active header STEP i/n: " .. text)
 assert(text:find("Second - Stormwind City 10.0,20.0", 1, true), "active stop matches the plan stop")
-assert(text:find("Take Second", 1, true), "active stop actions")
+assert(text:find("- Take Second", 1, true), "active stop actions")
 assert(text:find("ETA 1m 36s", 1, true), "PathLab ETA rounded up: " .. text)
 assert(#tickers >= 1 and not tickers[#tickers].canceled, "1s ticker armed while the journey is live")
 
@@ -273,7 +302,7 @@ print("ok   Map button toggles the map-only route overview")
 local elem = registered.QuestRouteHud
 assert(elem.getFrame() == hud, "getFrame returns the HUD frame")
 local w, h = elem.getSize()
-assert(type(w) == "number" and w == 300 and type(h) == "number" and h > 40, "getSize reports the HUD size")
+assert(type(w) == "number" and w == 290 and type(h) == "number" and h > 40, "getSize reports the HUD size")
 elem.savePos("QuestRouteHud", "CENTER", "CENTER", 120, -40)
 assert(QuestRouteDB.hudPos[1] == "CENTER" and QuestRouteDB.hudPos[2] == "CENTER"
     and QuestRouteDB.hudPos[3] == 120 and QuestRouteDB.hudPos[4] == -40, "savePos stored in QuestRouteDB")

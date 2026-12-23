@@ -26,17 +26,34 @@ local Hud = {}
 ns.Hud = Hud
 
 local FALLBACK_ACCENT = { 220 / 255, 167 / 255, 127 / 255 } -- EUI default on Forever: #DCA77F
-local FALLBACK_PANEL = { 0.09, 0.095, 0.11, 0.90 }
-local DIM_HEX = "a49db3"
-local DIM_RGB = { 164 / 255, 157 / 255, 179 / 255 }
-local HUD_W = 300
+
+-- Styled after EllesmereUI's own quest tracker (EUI_CustomQuestTracker in
+-- EllesmereUIQuestTracker_Custom.lua / _Skin.lua): flat near-black translucent
+-- fill (bgR/G/B .035 at ~.6), no border, a 1px accent line under the header
+-- row, accent header text + toggle sign (13px), dim white count (11px), golden
+-- step title (titleR/G/B #FFE878, 13px) and white "- " objective lines
+-- (OBJECTIVE_TRACKER_COLOR.Normal, 11px, indented 10px). Fonts come from EUI's
+-- "questTracker" font key (outline flag + shadow) when available.
+local TRACKER_BG = { 0.035, 0.035, 0.035, 0.60 }
+local TITLE_RGB = { 1.0, 0.910, 0.471 } -- EUI tracker titleR/G/B (#FFE878)
+local OBJ_RGB = { 0.8, 0.8, 0.8 }       -- OBJECTIVE_TRACKER_COLOR.Normal
+local ETA_DIM_ALPHA = 0.5               -- tracker header.count alpha
+local ETA_LIVE_ALPHA = 0.85
+local HEADER_FONT = 13
+local ETA_FONT = 11
+local TITLE_FONT = 13
+local OBJ_FONT = 11
+local HEADER_H = 28      -- EUI tracker HEADER_H 24 + 4 (Below Header line)
+local CONTENT_TOP = 30   -- HEADER_H + 2 list gap under the line
+local OBJECTIVE_INDENT = 10
+local HUD_W = 290
 local HUD_PAD = 8
-local HUD_MIN_H = 52
+local HUD_MIN_H = 56
 local EDIT_MODE_TEXT = "QuestRoute HUD"
 local DEFAULT_ANCHOR = { "TOP", "TOP", 0, -100 }
 local UNLOCK_KEY = "QuestRouteHud"
 
-local frame, headFs, etaFs, titleFs, detailFs, mapBtn, mapBg, mapLabel, editEdge
+local frame, bgTex, headerLine, headFs, etaFs, titleFs, detailFs, mapBtn, mapLabel, editEdge
 local dragging = false
 local editModeOpen = false
 local registered = false
@@ -79,24 +96,32 @@ local function accent()
     return FALLBACK_ACCENT[1], FALLBACK_ACCENT[2], FALLBACK_ACCENT[3]
 end
 
-local function panelColor()
-    local skin = skinTable()
-    if skin and type(skin.GetPanelColor) == "function" then
-        local ok, r, g, b, a = pcall(skin.GetPanelColor)
-        if ok and type(r) == "number" and type(g) == "number" and type(b) == "number" then
-            return r, g, b, a or 0.90
-        end
-    end
-    return FALLBACK_PANEL[1], FALLBACK_PANEL[2], FALLBACK_PANEL[3], FALLBACK_PANEL[4]
-end
-
 local function applyFont(fs, size)
     if not fs then return end
-    if EllesmereUI and type(EllesmereUI.GetFontPath) == "function" then
-        local ok, path = pcall(EllesmereUI.GetFontPath)
-        if ok and type(path) == "string" and path ~= "" then
-            pcall(fs.SetFont, fs, path, size, "")
+    local eui = EllesmereUI
+    if type(eui) ~= "table" then return end
+    if type(eui.GetFontPath) == "function" then
+        -- EUI's quest-tracker font key first, then the global font.
+        local ok, path = pcall(eui.GetFontPath, "questTracker")
+        if not ok or type(path) ~= "string" or path == "" then
+            ok, path = pcall(eui.GetFontPath)
         end
+        if ok and type(path) == "string" and path ~= "" then
+            local outline = ""
+            if type(eui.GetFontOutlineFlag) == "function" then
+                local okf, flag = pcall(eui.GetFontOutlineFlag, "questTracker")
+                if okf and type(flag) == "string" then outline = flag end
+            end
+            pcall(fs.SetFont, fs, path, size, outline)
+        end
+    end
+    if type(eui.PrimeFontShadow) == "function" then
+        local useShadow = false
+        if type(eui.GetFontUseShadow) == "function" then
+            local okS, s = pcall(eui.GetFontUseShadow, "questTracker")
+            if okS then useShadow = s and true or false end
+        end
+        pcall(eui.PrimeFontShadow, fs, useShadow)
     end
 end
 
@@ -234,15 +259,6 @@ local function stepTitle(model)
     return text
 end
 
-local function stepDetail(model)
-    if not model or type(model.actions) ~= "table" or #model.actions == 0 then return "" end
-    local text = table.concat(model.actions, "; ")
-    if text == "" then return "" end
-    text = text:gsub("^%l", string.upper)
-        :gsub("; %l", function(s) return "; " .. string.upper(s:sub(3, 3)) end)
-    return text
-end
-
 -- ---------------------------------------------------------------------------
 -- Layout helpers
 -- ---------------------------------------------------------------------------
@@ -284,49 +300,55 @@ end
 
 local function ensureFrame()
     if frame then return frame end
-    local f = CreateFrame("Frame", "QuestRouteHudFrame", UIParent, "BackdropTemplate")
+    local f = CreateFrame("Frame", "QuestRouteHudFrame", UIParent)
     f:SetSize(HUD_W, 70)
     pcall(f.SetFrameStrata, f, "MEDIUM")
     pcall(f.SetClampedToScreen, f, true)
     pcall(f.SetMovable, f, true)
     pcall(f.EnableMouse, f, true)
-    pcall(f.SetBackdrop, f, { bgFile = "Interface\\Buttons\\WHITE8X8",
-        edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
 
-    headFs = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    -- Flat translucent tracker fill (no border); the 1px accent line under
+    -- the header row is the tracker's "Below Header" header line.
+    bgTex = f:CreateTexture(nil, "BACKGROUND")
+    bgTex:SetAllPoints(f)
+    bgTex:SetColorTexture(TRACKER_BG[1], TRACKER_BG[2], TRACKER_BG[3], TRACKER_BG[4])
+    headerLine = f:CreateTexture(nil, "BORDER")
+    headerLine:SetPoint("TOPLEFT", f, "TOPLEFT", 0, -(HEADER_H - 1))
+    headerLine:SetPoint("TOPRIGHT", f, "TOPRIGHT", 0, -(HEADER_H - 1))
+    headerLine:SetHeight(1)
+
+    headFs = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     headFs:SetJustifyH("LEFT")
-    applyFont(headFs, 11)
+    applyFont(headFs, HEADER_FONT)
 
-    etaFs = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    etaFs = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     etaFs:SetJustifyH("RIGHT")
-    applyFont(etaFs, 12)
+    applyFont(etaFs, ETA_FONT)
 
     titleFs = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     titleFs:SetJustifyH("LEFT")
-    applyFont(titleFs, 12)
+    applyFont(titleFs, TITLE_FONT)
     if titleFs.SetNonSpaceWrap then pcall(titleFs.SetNonSpaceWrap, titleFs, true) end
 
     detailFs = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     detailFs:SetJustifyH("LEFT")
-    applyFont(detailFs, 11)
+    applyFont(detailFs, OBJ_FONT)
     if detailFs.SetNonSpaceWrap then pcall(detailFs.SetNonSpaceWrap, detailFs, true) end
 
+    -- Header toggle, drawn like the tracker's accent +/- sign: bare accent
+    -- text, no box; hover brightens it to white.
     local btn = CreateFrame("Button", nil, f)
-    btn:SetSize(40, 18)
+    btn:SetSize(38, 20)
     btn.qrText = "Map"
-    mapBg = btn:CreateTexture(nil, "BACKGROUND")
-    mapBg:SetAllPoints(btn)
-    mapBg:SetColorTexture(0.13, 0.13, 0.16, 0.96)
-    mapLabel = btn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    mapLabel:SetPoint("CENTER", btn, "CENTER", 0, 0)
+    mapLabel = btn:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    mapLabel:SetPoint("RIGHT", btn, "RIGHT", 0, 0)
     mapLabel:SetText("Map")
-    applyFont(mapLabel, 11)
+    applyFont(mapLabel, HEADER_FONT)
     pcall(btn.SetScript, btn, "OnEnter", function()
-        local r, g, b = accent()
-        if mapBg then mapBg:SetColorTexture(0.10 + r * 0.22, 0.10 + g * 0.22, 0.12 + b * 0.22, 0.98) end
+        if mapLabel then pcall(mapLabel.SetTextColor, mapLabel, 1, 1, 1, 1) end
     end)
     pcall(btn.SetScript, btn, "OnLeave", function()
-        if mapBg then mapBg:SetColorTexture(0.13, 0.13, 0.16, 0.96) end
+        if refresh then pcall(refresh) end
     end)
     pcall(btn.SetScript, btn, "OnClick", function()
         local ui = ns.SunkenUI
@@ -399,17 +421,35 @@ local function startTicker()
     if ok and t then ticker = t end
 end
 
-local function paintFs(fs, text, r, g, b)
+local function paintFs(fs, text, r, g, b, a)
     if not fs then return end
     pcall(fs.SetText, fs, text)
-    pcall(fs.SetTextColor, fs, r, g, b, 1)
+    pcall(fs.SetTextColor, fs, r, g, b, a or 1)
 end
 
-local function layout(header, etaText, etaLive, titleText, detailText)
+-- Objective lines in the tracker's idiom: each action on its own "- " line,
+-- indented OBJECTIVE_INDENT, white, capped at maxLines display lines.
+local function buildDetail(actions, width, maxLines)
+    if type(actions) ~= "table" or #actions == 0 then return "", 0 end
+    local out, used = {}, 0
+    for _, raw in ipairs(actions) do
+        if type(raw) == "string" and raw ~= "" then
+            local room = maxLines - used
+            if room <= 0 then break end
+            local text = "- " .. raw:gsub("^%l", string.upper)
+            local lines, cut = clampText(detailFs, esc(text), width, OBJ_FONT, room)
+            out[#out + 1] = cut
+            used = used + lines
+        end
+    end
+    if #out == 0 then return "", 0 end
+    return table.concat(out, "\n"), used
+end
+
+local function layout(header, etaText, etaLive, titleText, actions)
     local accR, accG, accB = accent()
-    local pr, pg, pb = panelColor()
-    pcall(frame.SetBackdropColor, frame, pr, pg, pb, 0.90)
-    pcall(frame.SetBackdropBorderColor, frame, accR, accG, accB, 0.90)
+    if bgTex then bgTex:SetColorTexture(TRACKER_BG[1], TRACKER_BG[2], TRACKER_BG[3], TRACKER_BG[4]) end
+    if headerLine then headerLine:SetColorTexture(accR, accG, accB, 1) end
 
     local edit = interactive()
     if editEdge then
@@ -417,45 +457,41 @@ local function layout(header, etaText, etaLive, titleText, detailText)
     end
 
     pcall(headFs.ClearAllPoints, headFs)
-    headFs:SetPoint("TOPLEFT", frame, "TOPLEFT", HUD_PAD, -HUD_PAD)
+    headFs:SetPoint("TOPLEFT", frame, "TOPLEFT", HUD_PAD, -6)
     paintFs(headFs, header, accR, accG, accB)
 
     if mapBtn then
         pcall(mapBtn.ClearAllPoints, mapBtn)
-        mapBtn:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -HUD_PAD, -HUD_PAD + 1)
+        mapBtn:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -HUD_PAD + 2, -4)
+    end
+    if mapLabel then
         local ui = ns.SunkenUI
         local mapOpen = ui and type(ui.MapOnlyOpen) == "function" and ui.MapOnlyOpen()
-        if mapBg then
-            if mapOpen then
-                mapBg:SetColorTexture(0.10 + accR * 0.22, 0.10 + accG * 0.22, 0.12 + accB * 0.22, 0.98)
-            else
-                mapBg:SetColorTexture(0.13, 0.13, 0.16, 0.96)
-            end
+        if mapOpen then
+            pcall(mapLabel.SetTextColor, mapLabel, 1, 1, 1, 1)
+        else
+            pcall(mapLabel.SetTextColor, mapLabel, accR, accG, accB, 1)
         end
     end
 
     pcall(etaFs.ClearAllPoints, etaFs)
-    etaFs:SetPoint("RIGHT", mapBtn, "LEFT", -6, 0)
-    if etaLive then
-        paintFs(etaFs, etaText, accR, accG, accB)
-    else
-        paintFs(etaFs, etaText, DIM_RGB[1], DIM_RGB[2], DIM_RGB[3])
-    end
+    etaFs:SetPoint("RIGHT", mapBtn, "LEFT", -4, -1)
+    paintFs(etaFs, etaText, 1, 1, 1, etaLive and ETA_LIVE_ALPHA or ETA_DIM_ALPHA)
 
-    local y = HUD_PAD + 20
+    local y = CONTENT_TOP
     pcall(titleFs.ClearAllPoints, titleFs)
     titleFs:SetPoint("TOPLEFT", frame, "TOPLEFT", HUD_PAD, -y)
-    local titleLines, titleOut = clampText(titleFs, esc(titleText), HUD_W - 2 * HUD_PAD, 12, 2)
-    paintFs(titleFs, titleOut, 1, 1, 1)
-    y = y + titleLines * 16
+    local titleLines, titleOut = clampText(titleFs, esc(titleText), HUD_W - 2 * HUD_PAD, TITLE_FONT, 2)
+    paintFs(titleFs, titleOut, TITLE_RGB[1], TITLE_RGB[2], TITLE_RGB[3])
+    y = y + titleLines * 17 + 1
 
-    if detailText ~= "" then
+    local detailText, detailLines = buildDetail(actions, HUD_W - 2 * HUD_PAD - OBJECTIVE_INDENT, 2)
+    if detailLines > 0 then
         pcall(detailFs.ClearAllPoints, detailFs)
-        detailFs:SetPoint("TOPLEFT", frame, "TOPLEFT", HUD_PAD, -(y + 1))
+        detailFs:SetPoint("TOPLEFT", frame, "TOPLEFT", HUD_PAD + OBJECTIVE_INDENT, -y)
         detailFs:Show()
-        local detailLines, detailOut = clampText(detailFs, esc(detailText), HUD_W - 2 * HUD_PAD, 11, 2)
-        paintFs(detailFs, detailOut, DIM_RGB[1], DIM_RGB[2], DIM_RGB[3])
-        y = y + 1 + detailLines * 15
+        paintFs(detailFs, detailText, OBJ_RGB[1], OBJ_RGB[2], OBJ_RGB[3], 1)
+        y = y + detailLines * 15
     else
         detailFs:Hide()
     end
@@ -475,12 +511,12 @@ refresh = function()
         local ok = pcall(ensureFrame)
         if not ok or not frame then return end
     end
-    local header, titleText, detailText, etaText, etaLive
+    local header, titleText, actions, etaText, etaLive
     if model then
         if model.planning then
             header = "QUESTROUTE"
             titleText = "Planning route..."
-            detailText = ""
+            actions = nil
         else
             if model.active then
                 header = string.format("STEP %d/%d", model.index, model.total)
@@ -488,16 +524,16 @@ refresh = function()
                 header = string.format("NEXT %d/%d", model.index, model.total)
             end
             titleText = stepTitle(model)
-            detailText = stepDetail(model)
+            actions = model.actions
         end
         etaText, etaLive = pathlabEta(model)
     else
         header = "QUESTROUTE"
         titleText = EDIT_MODE_TEXT
-        detailText = "Drag to place"
+        actions = { "drag to place" }
         etaText, etaLive = "", false
     end
-    layout(header, etaText, etaLive, titleText, detailText)
+    layout(header, etaText, etaLive, titleText, actions)
     if not frame:IsShown() then frame:Show() end
     if model and not model.planning and model.active then
         startTicker()

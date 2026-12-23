@@ -1,5 +1,35 @@
 # Quest Route — handoff
 
+> **Latest update, 2026-12-23 01:15 CET (0.8.55-dev: HUD restyled after EUI's quest tracker):**
+> Player asked to style the HUD like his EllesmereUI quest tracker (screenshot of `EUI_CustomQuestTracker`
+> with "Quests / 20/40 -", accent zone headers, gold quest titles, white "- " objective lines).
+> - `QuestRoute/Hud.lua` visual pass only (same data/states/placement/Map button):
+>   - Fill: flat near-black translucent texture (0.035, 0.035, 0.035 at 0.60, sampled from the screenshot
+>     and EUI tracker `bgR/G/B .035` + `bgAlpha` without gradient), no BackdropTemplate / no border.
+>   - 1px accent line under the header row (tracker's "Below Header" header line; header band 28px =
+>     HEADER_H 24 + 4, content starts 2px under the line).
+>   - Header text `STEP i/n` / `NEXT 1/n` in live EUI accent 13px; ETA right-aligned 11px white at
+>     0.5 alpha (dim, tracker `header.count`) / 0.85 while live; `Map` toggle is bare accent text 13px
+>     right-aligned like the tracker's `+/-` sign (no box; hover turns white; white while map-only open).
+>   - Step title gold `#FFE878` (tracker `titleR/G/B = 1.0, 0.910, 0.471`) 13px; actions rendered as
+>     objective lines: each action its own line `- <Action>` in `OBJECTIVE_TRACKER_COLOR.Normal`
+>     (0.8, 0.8, 0.8) 11px, indented 10px, capped at 2 display lines; detail text no longer anchored to
+>     the gold title style. Placeholder in Edit/Unlock mode: gold `QuestRoute HUD` + `- Drag to place`.
+>   - Fonts use EUI's `questTracker` key: `EllesmereUI.GetFontPath("questTracker")`,
+>     `GetFontOutlineFlag("questTracker")`, `PrimeFontShadow` with `GetFontUseShadow("questTracker")`
+>     (global `GetFontPath()` fallback); width 290px.
+> - Tests: `dev/tests/hud.lua` updated (objective lines, 290px) and adds style assertions: no backdrop
+>   template/backdrop colour, accent header colour, gold title #FFE878, 1px accent header line on BORDER,
+>   flat 0.035/0.60 background fill. 18 suites + foreverrules OK.
+> - Zip `QuestRoute-0.8.55-dev.zip` 249,061 bytes, SHA-256
+>   `9b82f0338971b0f9c25994527d2a6e4dd1f9940ec3838b336ac17e65fd704910`. Branch `feat/hud-style`,
+>   fast-forward merged to master.
+> **Probe owed**: install, `/reload`, Plan pickups: HUD reads as a small tracker block — flat dark
+> translucent fill, no border, 1px accent line under a `STEP/NEXT` header with a dim ETA and a bare
+> accent `Map` toggle, gold step title, white indented `- <action>` lines. Check it over bright world
+> background (opacity 0.60) and that the accent matches the tracker's cyan/bronze after a theme change;
+> hover `Map` turns it white; Unlock Mode / Edit Mode placement unchanged.
+
 > **Latest update, 2026-12-23 00:59 CET (0.8.54-dev: HUD with current step, PathLab ETA and a map button — `feat/hud` merged):**
 > Player asked for a QuestRoute HUD placeable via EUI's unlock mode (fallback: Blizzard Edit mode) showing the
 > current step and the ETA from PathLab to the current goal, with a button toggling the world map with the steps.
