@@ -1,7 +1,7 @@
--- Offline harness for the Quest Route panel: a fake frame API and a fake client.
+-- Offline harness for the Dungeon Preflight panel: a fake frame API and a fake client.
 -- Run: lua5.1 dev/tests/ui.lua
 
-local SRC = arg[1] or "QuestRoute"
+local SRC = arg[1] or "DungeonPreflight"
 local out = {}
 
 local out = {}
@@ -101,7 +101,7 @@ SlashCmdList = {}
 local ns = {}
 local function loadf(name)
     local chunk = assert(loadfile(SRC .. "/" .. name))
-    chunk("QuestRoute", ns)
+    chunk("DungeonPreflight", ns)
 end
 loadf("Core.lua"); loadf("Nav.lua"); loadf("Planner.lua"); loadf("Data.lua"); loadf("UI.lua")
 ns.API = function() return ShortestPathForever and ShortestPathForever.API or nil end

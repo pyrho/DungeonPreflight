@@ -1,6 +1,6 @@
 local addonName, ns = ...
 
--- QuestRoute / QuestieSupplement.lua
+-- DungeonPreflight / QuestieSupplement.lua
 --
 -- Optional, independent QuestieDB (contract 6) gap-filler for a detached
 -- JournalData snapshot. It never reads or writes DungeonJournal, never sends a

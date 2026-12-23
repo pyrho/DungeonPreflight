@@ -1,7 +1,7 @@
 local _, ns = ...
 
--- Travel: QuestRoute's own travel-cost engine over the vendored Shortest Path
--- Forever data (QuestRoute/Travel/{Routes,Transports,Taxi,Portals,Teleports,
+-- Travel: DungeonPreflight's own travel-cost engine over the vendored Shortest Path
+-- Forever data (DungeonPreflight/Travel/{Routes,Transports,Taxi,Portals,Teleports,
 -- Zones,Walks,TravelSpeeds}.lua, GPL-3.0-or-later; see THIRD_PARTY.md).
 --
 -- Model (same arithmetic as SPF's Transport/Model.lua):
@@ -20,7 +20,7 @@ local _, ns = ...
 --
 -- Travel.Context() reads the character state once per invalidation: faction,
 -- class, race, known flight nodes (learned from the flight master window
--- while TAXIMAP_OPENED and stored in QuestRouteDB.flightNodes), known ready
+-- while TAXIMAP_OPENED and stored in DungeonPreflightDB.flightNodes), known ready
 -- teleports (C_SpellBook / C_Item), the hearthstone bind point
 -- (GetBindLocation name -> ns.Inns) and whether the stone is ready.
 --
@@ -238,7 +238,7 @@ local function importTaxiNodes(saved)
 end
 
 local function learnTaxiNodes()
-    local saved = rawget(_G, "QuestRouteDB")
+    local saved = rawget(_G, "DungeonPreflightDB")
     if type(saved) ~= "table" then return end
     if type(C_TaxiMap) ~= "table" or type(C_TaxiMap.GetAllTaxiNodes) ~= "function"
             or type(GetTaxiMapID) ~= "function" then
@@ -340,7 +340,7 @@ function Travel.Context()
     end
 
     -- Known flight nodes learned from the flight master window.
-    local saved = rawget(_G, "QuestRouteDB")
+    local saved = rawget(_G, "DungeonPreflightDB")
     if type(saved) == "table" then
         saved.flightNodes = saved.flightNodes or {}
         if next(saved.flightNodes) == nil then importTaxiNodes(saved) end

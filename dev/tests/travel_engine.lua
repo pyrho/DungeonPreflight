@@ -7,7 +7,7 @@ local ORDER = {
     "Travel/Engine.lua",
 }
 for _, name in ipairs(ORDER) do
-    assert(loadfile("QuestRoute/" .. name))("QuestRoute", ns)
+    assert(loadfile("DungeonPreflight/" .. name))("DungeonPreflight", ns)
 end
 local T = ns.Travel
 assert(T and T.EstimateWorld and T.Estimate and T.WorldPoint, "Travel engine loaded")
@@ -104,7 +104,7 @@ assert(type(ui) == "number" and math.abs(ui - alliance) < 15, "ui estimate " .. 
 
 ns.API = function() return nil end
 ns.PlayerSpot = function() return { z = 1429, x = 61.42, y = 30.47 } end
-assert(loadfile("QuestRoute/Nav.lua"))("QuestRoute", ns)
+assert(loadfile("DungeonPreflight/Nav.lua"))("DungeonPreflight", ns)
 local facade = ns.Nav.Facade()
 local navSec = facade.Estimate(1429, 0.6142, 0.3047, 1439, 0.5437, 0.3640)
 assert(type(navSec) == "number" and navSec > 240 and navSec < 600, "Nav own oracle " .. tostring(navSec))
@@ -120,12 +120,12 @@ assert(type(ownAgain) == "number" and math.abs(ownAgain - alliance) < 15, "SPF i
 local ironNode = ns.TaxiNodes[6]
 ZONES[1426] = { map = ironNode.map, minX = ironNode.x - 500, minY = ironNode.y - 500,
     maxX = ironNode.x + 500, maxY = ironNode.y + 500 }
-QuestRouteDB = { flightNodes = {} }
+DungeonPreflightDB = { flightNodes = {} }
 T.InvalidateContext()
 local tramLegs
-facade.PlanRoute("QuestRoute", { map = 1426, x = 0.5, y = 0.5 }, { map = 1429, x = 0.6142, y = 0.3047 },
+facade.PlanRoute("DungeonPreflight", { map = 1426, x = 0.5, y = 0.5 }, { map = 1429, x = 0.6142, y = 0.3047 },
     function(route) tramLegs = route end)
-QuestRouteDB = nil
+DungeonPreflightDB = nil
 T.InvalidateContext()
 assert(tramLegs and type(tramLegs.legs) == "table", "tram route legs returned")
 local sawTram, sawInterior = false, false
@@ -139,7 +139,7 @@ for _, leg in ipairs(tramLegs.legs) do
 end
 assert(sawTram and sawInterior, "Deeprun Tram leg carries interior map markers")
 local planLegs
-facade.PlanRoute("QuestRoute", { map = 1429, x = 0.6142, y = 0.3047 }, { map = 1439, x = 0.5437, y = 0.3640 },
+facade.PlanRoute("DungeonPreflight", { map = 1429, x = 0.6142, y = 0.3047 }, { map = 1439, x = 0.5437, y = 0.3640 },
     function(route) planLegs = route end)
 assert(planLegs and type(planLegs.legs) == "table" and #planLegs.legs >= 2, "preview path is multi-leg")
 local total, sawBoat, sawWalk = 0, false, false

@@ -2,8 +2,8 @@
 -- Run from the project root: lua5.1 dev/tests/chain_planner.lua
 
 local ns = {}
-local chunk = assert(loadfile("QuestRoute/ChainPlanner.lua"))
-chunk("QuestRoute", ns)
+local chunk = assert(loadfile("DungeonPreflight/ChainPlanner.lua"))
+chunk("DungeonPreflight", ns)
 local CP = assert(ns.ChainPlanner, "ChainPlanner was not exported")
 
 local checks, fails = 0, 0

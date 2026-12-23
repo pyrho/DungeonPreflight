@@ -27,38 +27,38 @@ local db={contractVersion=6,Quest=q,Npc=npc,Object={name=function() end,spawns=f
 GetLibQuestieDB=function() return db end
 ShortestPathForever={API={version=2,minor=18,Estimate=function() return 60 end,
     NavigateRoute=function(owner,stops) sent={owner=owner,stops=stops}; return true end,Cancel=function() return true end}}
-for _,f in ipairs({"Core.lua","Planner.lua","Data.lua","LiveRoute.lua","SunkenTemple.lua","SunkenUI.lua"}) do assert(loadfile("QuestRoute/"..f))("QuestRoute",ns) end
+for _,f in ipairs({"Core.lua","Planner.lua","Data.lua","LiveRoute.lua","SunkenTemple.lua","SunkenUI.lua"}) do assert(loadfile("DungeonPreflight/"..f))("DungeonPreflight",ns) end
 ns.API=function() return ShortestPathForever and ShortestPathForever.API or nil end
 ns.SunkenTemple.candidates={1446}
-SlashCmdList.QUESTROUTE("st")
+SlashCmdList.DUNGEONPREFLIGHT("st")
 pump()
-assert(ns.SunkenTemple.lastPlan and ns.SunkenTemple.lastPlan.phase=="before", "/qr st must calculate a live pickup plan")
+assert(ns.SunkenTemple.lastPlan and ns.SunkenTemple.lastPlan.phase=="before", "/dp st must calculate a live pickup plan")
 assert(ns.SunkenTemple.lastPlan.stops[1].npc=="Atal'ai Exile", "pickup must come from QuestieDB")
-SlashCmdList.QUESTROUTE("go")
-assert(sent and sent.owner=="QuestRoute" and #sent.stops==2, "Go must send pickup and entrance in one SPF journey")
+SlashCmdList.DUNGEONPREFLIGHT("go")
+assert(sent and sent.owner=="DungeonPreflight" and #sent.stops==2, "Go must send pickup and entrance in one SPF journey")
 assert(sent.stops[1].x==.3375 and sent.stops[1].map==1425, "journey coordinates must be normalized")
 assert(sent.stops[2].title:find("entrance"), "entrance must be last")
-print("ok   /qr st and /qr go build and send the QuestieDB-backed journey")
+print("ok   /dp st and /dp go build and send the QuestieDB-backed journey")
 ready=true; sent=nil
-SlashCmdList.QUESTROUTE("back"); pump()
+SlashCmdList.DUNGEONPREFLIGHT("back"); pump()
 assert(sent and #sent.stops==1 and sent.stops[1].map==1425, "back must replan live and send completed hand-in")
-print("ok   /qr back recomputes and sends completed hand-ins")
+print("ok   /dp back recomputes and sends completed hand-ins")
 
 sent=nil
 ready=false
-SlashCmdList.QUESTROUTE("st"); pump()
-SlashCmdList.QUESTROUTE("deadmines")
-SlashCmdList.QUESTROUTE("go"); pump()
+SlashCmdList.DUNGEONPREFLIGHT("st"); pump()
+SlashCmdList.DUNGEONPREFLIGHT("deadmines")
+SlashCmdList.DUNGEONPREFLIGHT("go"); pump()
 assert(sent == nil, "choosing an unsupported dungeon must not send an older Sunken Temple plan")
 print("ok   unsupported dungeons cannot dispatch a stale prototype journey")
 
-SlashCmdList.QUESTROUTE("st"); pump()
+SlashCmdList.DUNGEONPREFLIGHT("st"); pump()
 local available = true
 UnitAffectingCombat = function() return false end
 C_Map.GetPlayerMapPosition = function() if not available then return nil end return {GetXY=function() return .1,.2 end} end
 available = false
 sent=nil
-SlashCmdList.QUESTROUTE("go")
+SlashCmdList.DUNGEONPREFLIGHT("go")
 assert(sent == nil, "missing current position must refuse a stale journey")
 print("ok   stale or unreadable player location cannot start a journey")
 
@@ -70,7 +70,7 @@ ShortestPathForever.API.Estimate = function(...)
     if not moved then moved=true; available=false end
     return v
 end
-SlashCmdList.QUESTROUTE("st"); pump()
+SlashCmdList.DUNGEONPREFLIGHT("st"); pump()
 assert(ns.SunkenTemple.lastPlan == nil, "moving while pricing must discard the mixed-origin plan")
 ShortestPathForever.API.Estimate = oldEstimate
 print("ok   movement while estimating discards the plan")
@@ -80,32 +80,32 @@ print("ok   prototype exposes a player-facing window")
 
 available=true
 ready=false
-SlashCmdList.QUESTROUTE("st"); pump()
+SlashCmdList.DUNGEONPREFLIGHT("st"); pump()
 ready=true
 sent=nil
-SlashCmdList.QUESTROUTE("go"); pump()
+SlashCmdList.DUNGEONPREFLIGHT("go"); pump()
 assert(sent == nil, "changed quest log must not start a stale pickup route")
 print("ok   quest-log changes invalidate the preview")
 
 ready=false
-SlashCmdList.QUESTROUTE("st"); pump()
+SlashCmdList.DUNGEONPREFLIGHT("st"); pump()
 local different = true
 C_Map.GetPlayerMapPosition=function() return {GetXY=function() return different and .9 or .1,.2 end} end
 sent=nil
-SlashCmdList.QUESTROUTE("go"); pump()
+SlashCmdList.DUNGEONPREFLIGHT("go"); pump()
 assert(sent == nil, "moving before starting must not send an old route")
 print("ok   moving after preview invalidates the plan")
 
 different=false
-SlashCmdList.QUESTROUTE("st"); pump()
+SlashCmdList.DUNGEONPREFLIGHT("st"); pump()
 modelTime=60
 sent=nil
-SlashCmdList.QUESTROUTE("go"); pump()
+SlashCmdList.DUNGEONPREFLIGHT("go"); pump()
 assert(sent == nil, "old transport and cooldown estimates must expire")
 print("ok   stale transport snapshots expire")
 
 modelTime=0
-SlashCmdList.QUESTROUTE("st")
+SlashCmdList.DUNGEONPREFLIGHT("st")
 local tick = table.remove(queue, 1)
 if tick then tick() end
 ns.SunkenTemple.Cancel()
@@ -114,7 +114,7 @@ assert(ns.SunkenTemple.lastPlan == nil, "cancelling must discard pending work ev
 print("ok   cancel discards pending plans")
 
 messages={}
-SlashCmdList.QUESTROUTE("probe")
+SlashCmdList.DUNGEONPREFLIGHT("probe")
 local probeText=table.concat(messages,"\n")
 assert(probeText:find("QR PROBE",1,true) and probeText:find("2.18",1,true), "diagnostic must show SPF API and build context")
 assert(probeText:find("QuestieDB=contract6 provider=6",1,true), "diagnostic must identify the accepted contract and provider")
@@ -137,7 +137,7 @@ ns.SunkenTemple.Read, ns.SunkenTemple.Actions = savedRead, savedActions
 print("ok   same-stop action changes invalidate the plan")
 
 messages={}
-SlashCmdList.QUESTROUTE("st"); pump()
+SlashCmdList.DUNGEONPREFLIGHT("st"); pump()
 assert(table.concat(messages,"\n"):find("incomplete",1,true), "prototype must warn that candidate coverage is incomplete")
 print("ok   incomplete prototype coverage is surfaced")
 
@@ -154,14 +154,14 @@ local supported = {version=2,minor=12,Estimate=function() error("unsupported pla
 local old = ShortestPathForever.API
 ShortestPathForever.API=supported
 messages={}
-SlashCmdList.QUESTROUTE("probe")
+SlashCmdList.DUNGEONPREFLIGHT("probe")
 assert(table.concat(messages,"\n"):find("unsupported",1,true), "diagnostic must not call unsupported live-player origin")
 ShortestPathForever.API=old
 print("ok   probe handles older SPF versions safely")
 
 ShortestPathForever.API.Cancel = function() return false end
 messages={}
-SlashCmdList.QUESTROUTE("clear")
+SlashCmdList.DUNGEONPREFLIGHT("clear")
 assert(not table.concat(messages,"\n"):find("Journey cancelled",1,true), "false cancel must not be reported as success")
 print("ok   failed cancellation is reported accurately")
 
@@ -172,7 +172,7 @@ C_Timer.After=function(_,fn) queue[#queue+1]=function() fn(); contextGeneration=
 ShortestPathForever.API.Cancel = function() return true end
 ShortestPathForever.API.Estimate=function() snapshots[#snapshots+1]=contextGeneration; return 60 end
 messages={}
-SlashCmdList.QUESTROUTE("st"); pump()
+SlashCmdList.DUNGEONPREFLIGHT("st"); pump()
 assert(table.concat(messages,"\n"):find("estimate",1,true), "planning should visibly label the travel costs as estimates")
 C_Timer.After=savedAfter
 print("ok   time-varying SPF calculations are labelled estimates")

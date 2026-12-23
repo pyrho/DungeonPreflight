@@ -1,4 +1,4 @@
--- Offline tests for QuestRoute/QuestieSupplement.lua.
+-- Offline tests for DungeonPreflight/QuestieSupplement.lua.
 -- Run from the repo root:  lua5.1 dev/tests/questie_supplement.lua
 --
 -- The fixture is a hand-written QuestieDB contract-6 facade shaped exactly like
@@ -285,14 +285,14 @@ local function freshSnapshot()
 end
 
 local ns = {}
-assert(loadfile("QuestRoute/QuestieSupplement.lua"))("QuestRoute", ns)
+assert(loadfile("DungeonPreflight/QuestieSupplement.lua"))("DungeonPreflight", ns)
 check(type(ns.QuestieSupplement) == "table" and type(ns.QuestieSupplement.Apply) == "function",
-    "QuestieSupplement.Apply must be exposed on the QuestRoute namespace")
+    "QuestieSupplement.Apply must be exposed on the DungeonPreflight namespace")
 
 local function applyWith(db)
     _G.GetLibQuestieDB = function(contract, addonNameValue)
         check(contract == 6, "the module must request QuestieDB contract 6")
-        check(addonNameValue == "QuestRoute", "the module must pass its addon name")
+        check(addonNameValue == "DungeonPreflight", "the module must pass its addon name")
         return db
     end
     local snap = freshSnapshot()

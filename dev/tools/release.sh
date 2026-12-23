@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 ROOT=$(pwd)
-ver=$(grep -m1 '^## Version:' QuestRoute/QuestRoute.toc | sed 's/.*: *//')
+ver=$(grep -m1 '^## Version:' DungeonPreflight/DungeonPreflight.toc | sed 's/.*: *//')
 echo "== checks"
 lua5.1 dev/tests/run.lua | tail -1
 lua5.1 dev/tests/ui.lua | tail -1
@@ -23,22 +23,22 @@ lua5.1 dev/tests/pathlab_nav.lua | tail -1
 lua5.1 dev/tests/travel_data.lua | tail -1
 lua5.1 dev/tests/travel_engine.lua | tail -1
 lua5.1 dev/tests/travel_context.lua | tail -1
-for f in QuestRoute/*.lua QuestRoute/Travel/*.lua dev/tests/*.lua; do luac5.1 -p "$f"; done
-bash /home/pyrho/projects/facteur/tools/harness/foreverrules.sh QuestRoute | tail -1
+for f in DungeonPreflight/*.lua DungeonPreflight/Travel/*.lua dev/tests/*.lua; do luac5.1 -p "$f"; done
+bash /home/pyrho/projects/facteur/tools/harness/foreverrules.sh DungeonPreflight | tail -1
 echo "== zip $ver"
-rm -f "QuestRoute-$ver.zip"
+rm -f "DungeonPreflight-$ver.zip"
 python3 - "$ver" <<'EOF'
 import os, sys, zipfile
 ver = sys.argv[1]
-with zipfile.ZipFile("QuestRoute-%s.zip" % ver, "w", zipfile.ZIP_DEFLATED) as z:
-    with open("QuestRoute/QuestRoute.toc", encoding="utf-8") as toc:
+with zipfile.ZipFile("DungeonPreflight-%s.zip" % ver, "w", zipfile.ZIP_DEFLATED) as z:
+    with open("DungeonPreflight/DungeonPreflight.toc", encoding="utf-8") as toc:
         files = [line.strip() for line in toc if line.strip() and not line.startswith("#")]
-    files = ["QuestRoute.toc"] + files
+    files = ["DungeonPreflight.toc"] + files
     for f in files:
-        p = os.path.join("QuestRoute", f.replace("\\", "/"))
+        p = os.path.join("DungeonPreflight", f.replace("\\", "/"))
         info = zipfile.ZipInfo(p.replace(os.sep, "/"), (2026, 1, 1, 0, 0, 0))
         info.compress_type = zipfile.ZIP_DEFLATED
         with open(p, "rb") as source:
             z.writestr(info, source.read())
-print("wrote", "QuestRoute-%s.zip" % ver, os.path.getsize("QuestRoute-%s.zip" % ver), "bytes")
+print("wrote", "DungeonPreflight-%s.zip" % ver, os.path.getsize("DungeonPreflight-%s.zip" % ver), "bytes")
 EOF

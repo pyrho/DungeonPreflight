@@ -8,7 +8,7 @@ if not Sunken then return end
 -- commands. When EllesmereUI is present the panel registers with its
 -- documented Skinning API (Shell/Panel/Button/Font primitives, live accent
 -- and font), so it follows the player's own EUI theme. Without EUI (or with
--- third-party skinning off for QuestRoute) it falls back to a flat dark
+-- third-party skinning off for DungeonPreflight) it falls back to a flat dark
 -- style in the EUI accent colour, re-read on every render.
 
 local skin -- captured EllesmereUI skinning table S, or nil
@@ -264,7 +264,7 @@ U.openJournal = function()
         isOpen = false
         if frame then frame:Hide() end
     elseif ns.Print then
-        ns.Print("QuestRoute: Dungeon Journal is not available; open it with /dj.")
+        ns.Print("Dungeon Preflight: Dungeon Journal is not available; open it with /dj.")
     end
 end
 
@@ -908,12 +908,12 @@ local function render()
         return tex
     end
 
-    if U.brand then U.paintText(U.brand, "QuestRoute", accHex, 10) end
+    if U.brand then U.paintText(U.brand, "Dungeon Preflight", accHex, 10) end
     title:SetText(dn or "No dungeon selected")
     skinFont(title, 15, accR, accG, accB)
     if hairline then hairline:SetColorTexture(accR, accG, accB, 0.9) end
     if U.minLabel then
-        U.paintText(U.minLabel, "QuestRoute - " .. (dn or U.EMPTY_TITLE), accHex, 11)
+        U.paintText(U.minLabel, "Dungeon Preflight - " .. (dn or U.EMPTY_TITLE), accHex, 11)
     end
     if U.actionButtons then
         local mini = U.state.minimized == true
@@ -1376,7 +1376,7 @@ local function render()
         line("Steps appear here as soon as pricing finishes.", C.muted)
     elseif not hasDun then
         line("No dungeon selected.", accHex, 0, 13)
-        line("Pick a dungeon in the Dungeon Journal, then press the gold QuestRoute button in its header. That dungeon's route appears here.", C.muted)
+        line("Pick a dungeon in the Dungeon Journal, then press the gold Dungeon Preflight button in its header. That dungeon's route appears here.", C.muted)
         do
             local cta = U.flatButton(listHolder, "Open Dungeon Journal", "TOPLEFT", "TOPLEFT",
                 80, -(y + 12), 190, 28, U.openJournal, nil, "primary", true)
@@ -1386,7 +1386,7 @@ local function render()
         end
     elseif not act and not plan then
         line("No plan yet.", accHex)
-        line("Press Plan pickups. The route, locked steps, in-progress quests and completed quests appear here; full notes still print in chat. Tip: open any dungeon in DungeonJournal and use its QuestRoute header button to plan it here.", C.muted)
+        line("Press Plan pickups. The route, locked steps, in-progress quests and completed quests appear here; full notes still print in chat. Tip: open any dungeon in DungeonJournal and use its DungeonPreflight header button to plan it here.", C.muted)
     else
         if Sunken.lastHearth and ns.HearthHint and ns.HearthHint.Lines then
             local hintLines = ns.HearthHint.Lines(Sunken.lastHearth)
@@ -1404,7 +1404,7 @@ local function render()
             local collapsed = U.state.doneCollapsed ~= false
             heading((collapsed and "+ DONE" or "- DONE"), #completedList, function()
                 U.state.doneCollapsed = not (U.state.doneCollapsed ~= false)
-                local db = QuestRouteDB
+                local db = DungeonPreflightDB
                 if type(db) == "table" then
                     db.ui = db.ui or {}
                     db.ui.doneCollapsed = U.state.doneCollapsed
@@ -1934,11 +1934,11 @@ U.state = { minimized = false, minW = 538, doneCollapsed = true }
 local MIN_W_MIN, MIN_W_MAX = 320, 820
 
 local function saveFramePos()
-    if QuestRouteDB and frame and frame.GetPoint then
+    if DungeonPreflightDB and frame and frame.GetPoint then
         local _, _, _, px, py = frame:GetPoint()
         if type(px) == "number" and type(py) == "number" then
-            QuestRouteDB.ui = QuestRouteDB.ui or {}
-            QuestRouteDB.ui.x, QuestRouteDB.ui.y = px, py
+            DungeonPreflightDB.ui = DungeonPreflightDB.ui or {}
+            DungeonPreflightDB.ui.x, DungeonPreflightDB.ui.y = px, py
         end
     end
 end
@@ -1997,7 +1997,7 @@ Sunken.MapView = function() return mapZoom, mapPanX, mapPanY end
 
 function Sunken.Open()
     if not frame then
-        frame = CreateFrame("Frame", "QuestRouteSunkenFrame", UIParent, "BackdropTemplate")
+        frame = CreateFrame("Frame", "DungeonPreflightSunkenFrame", UIParent, "BackdropTemplate")
         frame:SetSize(960, 560)
         frame:SetFrameStrata("DIALOG")
         if frame.SetClampedToScreen then frame:SetClampedToScreen(true) end
@@ -2018,26 +2018,26 @@ function Sunken.Open()
         frame:SetScript("OnDragStart", function(self) self:StartMoving() end)
         frame:SetScript("OnDragStop", function(self)
             self:StopMovingOrSizing()
-            if QuestRouteDB and frame.GetPoint then
+            if DungeonPreflightDB and frame.GetPoint then
                 local _, _, _, px, py = frame:GetPoint()
                 if type(px) == "number" and type(py) == "number" then
-                    QuestRouteDB.ui = QuestRouteDB.ui or {}
-                    QuestRouteDB.ui.x, QuestRouteDB.ui.y = px, py
+                    DungeonPreflightDB.ui = DungeonPreflightDB.ui or {}
+                    DungeonPreflightDB.ui.x, DungeonPreflightDB.ui.y = px, py
                 end
             end
         end)
         local savedX, savedY
-        if type(QuestRouteDB) == "table" and type(QuestRouteDB.ui) == "table" then
-            savedX, savedY = QuestRouteDB.ui.x, QuestRouteDB.ui.y
+        if type(DungeonPreflightDB) == "table" and type(DungeonPreflightDB.ui) == "table" then
+            savedX, savedY = DungeonPreflightDB.ui.x, DungeonPreflightDB.ui.y
         end
         if type(savedX) == "number" and type(savedY) == "number" then
             frame:SetPoint("CENTER", UIParent, "CENTER", savedX, savedY)
         else
             frame:SetPoint("CENTER", UIParent, "CENTER", 0, 40)
         end
-        if type(QuestRouteDB) == "table" and type(QuestRouteDB.ui) == "table"
-            and type(QuestRouteDB.ui.minW) == "number" then
-            local mw = math.floor(QuestRouteDB.ui.minW)
+        if type(DungeonPreflightDB) == "table" and type(DungeonPreflightDB.ui) == "table"
+            and type(DungeonPreflightDB.ui.minW) == "number" then
+            local mw = math.floor(DungeonPreflightDB.ui.minW)
             if mw < MIN_W_MIN then mw = MIN_W_MIN elseif mw > MIN_W_MAX then mw = MIN_W_MAX end
             U.state.minW = mw
         end
@@ -2107,7 +2107,7 @@ function Sunken.Open()
         -- render() can repaint it in the live accent without a new upvalue.
         U.brand = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
         U.brand:SetPoint("TOPLEFT", frame, "TOPLEFT", 12, -7)
-        U.paintText(U.brand, "QuestRoute", accentHex(), 10)
+        U.paintText(U.brand, "Dungeon Preflight", accentHex(), 10)
 
         title = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
         title:SetPoint("TOPLEFT", frame, "TOPLEFT", 12, -19)
@@ -2145,9 +2145,9 @@ function Sunken.Open()
                 if nw < MIN_W_MIN then nw = MIN_W_MIN elseif nw > MIN_W_MAX then nw = MIN_W_MAX end
                 if nw ~= U.state.minW then
                     U.state.minW = nw
-                    if type(QuestRouteDB) == "table" then
-                        QuestRouteDB.ui = QuestRouteDB.ui or {}
-                        QuestRouteDB.ui.minW = nw
+                    if type(DungeonPreflightDB) == "table" then
+                        DungeonPreflightDB.ui = DungeonPreflightDB.ui or {}
+                        DungeonPreflightDB.ui.minW = nw
                     end
                     refreshAfterMapMove()
                 end
@@ -2234,7 +2234,7 @@ function Sunken.Open()
         pcall(mapCanvas.SetScript, mapCanvas, "OnEnter", function(self)
             if not GameTooltip then return end
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            GameTooltip:SetText("QuestRoute map")
+            GameTooltip:SetText("Dungeon Preflight map")
             GameTooltip:AddLine("Wheel: zoom   Drag: pan   Double-click: reset", 0.8, 0.8, 0.8)
             if U.state and U.state.minimized then
                 GameTooltip:AddLine("Ctrl + wheel: resize this window", 0.8, 0.8, 0.8)
@@ -2283,7 +2283,7 @@ function Sunken.Open()
         end)
         local minLabel = minBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
         minLabel:SetPoint("LEFT", minBar, "LEFT", 4, 0)
-        U.paintText(minLabel, "QuestRoute - " .. (dungeonName() or U.EMPTY_TITLE), accentHex(), 11)
+        U.paintText(minLabel, "Dungeon Preflight - " .. (dungeonName() or U.EMPTY_TITLE), accentHex(), 11)
         U.minLabel = minLabel
         minBar:Hide()
         maximizeBtn = iconButton(frame, "maximize", "TOPRIGHT", "TOPRIGHT", -8, -4,
@@ -2308,12 +2308,12 @@ function Sunken.Open()
         pcall(frame.SetScript, frame, "OnHide", function()
             isOpen = false
         end)
-        if UISpecialFrames then UISpecialFrames[#UISpecialFrames + 1] = "QuestRouteSunkenFrame" end
+        if UISpecialFrames then UISpecialFrames[#UISpecialFrames + 1] = "DungeonPreflightSunkenFrame" end
         applySkinToFrame()
     end
-    if type(QuestRouteDB) == "table" and type(QuestRouteDB.ui) == "table"
-        and QuestRouteDB.ui.doneCollapsed ~= nil then
-        U.state.doneCollapsed = QuestRouteDB.ui.doneCollapsed and true or false
+    if type(DungeonPreflightDB) == "table" and type(DungeonPreflightDB.ui) == "table"
+        and DungeonPreflightDB.ui.doneCollapsed ~= nil then
+        U.state.doneCollapsed = DungeonPreflightDB.ui.doneCollapsed and true or false
     end
     isOpen = true
     frame:Show()
@@ -2377,9 +2377,9 @@ ns.SunkenUI = {
     end,
 }
 
--- DungeonJournal entry point: a QuestRoute button in the journal's own
+-- DungeonJournal entry point: a Dungeon Preflight button in the journal's own
 -- dungeon header, right of its route button. DJ builds its named main
--- frame at PLAYER_LOGIN; QuestRoute loads after DJ (hard dependency), so
+-- frame at PLAYER_LOGIN; DungeonPreflight loads after DJ (hard dependency), so
 -- injection runs on PLAYER_LOGIN/PLAYER_ENTERING_WORLD with bounded
 -- retries, and again whenever our panel opens. The header lives inside
 -- DJ's content panel, so the button hides with the journal home view.
@@ -2394,7 +2394,7 @@ tryInjectDJButton = function()
     if type(djFrame) ~= "table" then return false end
     local header = djFrame.headerPanel
     if type(header) ~= "table" then return false end
-    -- The player wants QuestRoute beside DungeonJournal's own Tracking
+    -- The player wants DungeonPreflight beside DungeonJournal's own Tracking
     -- button (quests panel, under "Quests | x/y"). That button is built with
     -- the quests panel, after the header already exists, so re-anchor ours
     -- whenever it turns up.
@@ -2415,8 +2415,8 @@ tryInjectDJButton = function()
     local anchor = djFrame.dungeonRouteButton or djFrame.lfgButton or djFrame.dungeonLocationButton
     local parent = trackParent or header
     local b = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
-    b.qrText = "QuestRoute"
-    b:SetSize(118, 30)
+    b.qrText = "Dungeon Preflight"
+    b:SetSize(140, 30)
     if track then
         b:SetPoint("LEFT", track, "RIGHT", 6, 0)
     elseif anchor then
@@ -2429,7 +2429,7 @@ tryInjectDJButton = function()
         local ok, lvl = pcall(lvlSrc.GetFrameLevel, lvlSrc)
         if ok and type(lvl) == "number" then pcall(b.SetFrameLevel, b, lvl + 4) end
     end
-    if b.SetText then b:SetText("QuestRoute") end
+    if b.SetText then b:SetText("Dungeon Preflight") end
     if fdj and fdj.OwnFonts then pcall(fdj.OwnFonts, b) end
     local fs
     if b.GetFontString then
@@ -2442,7 +2442,7 @@ tryInjectDJButton = function()
         b:SetScript("OnEnter", function(self)
             if GameTooltip then
                 GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-                GameTooltip:SetText("QuestRoute - plan this dungeon's quests")
+                GameTooltip:SetText("Dungeon Preflight - plan this dungeon's quests")
                 GameTooltip:Show()
             end
         end)
@@ -2469,7 +2469,7 @@ tryInjectDJButton = function()
             if Sunken.SetDungeon(name) then
                 Sunken.Open()
             else
-                ns.Print("QuestRoute: could not select dungeon " .. name)
+                ns.Print("Dungeon Preflight: could not select dungeon " .. name)
             end
         end
     end)
@@ -2487,9 +2487,9 @@ local function scheduleDJRetry()
 end
 
 -- Minimap button: opens/closes the panel, draggable around the minimap rim
--- with its angle persisted in QuestRouteDB. No LibDBIcon dependency.
+-- with its angle persisted in DungeonPreflightDB. No LibDBIcon dependency.
 local function minimapAngle()
-    local db = _G.QuestRouteDB
+    local db = _G.DungeonPreflightDB
     local a = type(db) == "table" and tonumber(db.minimapAngle)
     return a or -2.3562
 end
@@ -2510,7 +2510,7 @@ local function placeMinimapButton()
 end
 local function createMinimapButton()
     if minimapButton or not Minimap then return end
-    local b = CreateFrame("Button", "QuestRouteMinimapButton", Minimap)
+    local b = CreateFrame("Button", "DungeonPreflightMinimapButton", Minimap)
     b:SetSize(31, 31)
     local tex = b:CreateTexture(nil, "ARTWORK")
     tex:SetAllPoints(b)
@@ -2526,7 +2526,7 @@ local function createMinimapButton()
     b:SetScript("OnEnter", function(self)
         if GameTooltip then
             GameTooltip:SetOwner(self, "ANCHOR_LEFT")
-            GameTooltip:SetText("QuestRoute")
+            GameTooltip:SetText("Dungeon Preflight")
             GameTooltip:AddLine("Click to open or close the panel", 0.8, 0.8, 0.8)
             GameTooltip:Show()
         end
@@ -2548,7 +2548,7 @@ local function createMinimapButton()
         if type(cx) ~= "number" or type(cy) ~= "number"
             or type(px) ~= "number" or type(py) ~= "number" then return end
         local a = atan2(py - cy, px - cx)
-        local db = _G.QuestRouteDB
+        local db = _G.DungeonPreflightDB
         if type(db) == "table" then db.minimapAngle = a end
         local r = minimapRadius()
         if b.ClearAllPoints then b:ClearAllPoints() end
@@ -2581,7 +2581,7 @@ end
 -- at PLAYER_LOGIN (or immediately for late registration); primitives are
 -- idempotent, and creation code above also applies them when skin is set.
 if EllesmereUI and EllesmereUI.RegisterSkin then
-    EllesmereUI.RegisterSkin("QuestRoute", function(S)
+    EllesmereUI.RegisterSkin("DungeonPreflight", function(S)
         skin = S
         if skin.OnLooksChanged then
             skin.OnLooksChanged(function()

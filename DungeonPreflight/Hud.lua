@@ -3,7 +3,7 @@ local addonName, ns = ...
 local Sunken = ns.SunkenTemple
 if not Sunken then return end
 
--- QuestRoute HUD: a small movable readout of the current route step and
+-- Dungeon Preflight HUD: a small movable readout of the current route step and
 -- PathLab's ETA to its goal, with one button that toggles the route map
 -- overview (the panel's world map with the numbered steps, map-only mode).
 --
@@ -11,7 +11,7 @@ if not Sunken then return end
 --   * active journey   -> STEP i/n (from the routing facade's CurrentStop),
 --                         step title from the priced plan when it matches,
 --                         ETA from PathlabAPI.GetGoal().seconds while the
---                         goal is QuestRoute's (state planning/route/arrived);
+--                         goal is DungeonPreflight's (state planning/route/arrived);
 --   * preview plan     -> NEXT 1/n from SunkenTemple.lastPlan.stops[1],
 --                         ETA shown only when PathLab already has our goal;
 --   * pricing/empty    -> "Planning route..." while pricing, hidden otherwise
@@ -49,9 +49,9 @@ local OBJECTIVE_INDENT = 10
 local HUD_W = 290
 local HUD_PAD = 8
 local HUD_MIN_H = 56
-local EDIT_MODE_TEXT = "QuestRoute HUD"
+local EDIT_MODE_TEXT = "Dungeon Preflight HUD"
 local DEFAULT_ANCHOR = { "TOP", "TOP", 0, -100 }
-local UNLOCK_KEY = "QuestRouteHud"
+local UNLOCK_KEY = "DungeonPreflightHud"
 
 -- Expanded map view (the HUD itself grows): world map art zoomed so the
 -- player's current position and the next goal are both in view.
@@ -173,7 +173,7 @@ local function interactive()
 end
 
 local function savedAnchor()
-    local db = QuestRouteDB
+    local db = DungeonPreflightDB
     local a = type(db) == "table" and db.hudPos or nil
     if type(a) == "table" and type(a[1]) == "string" and type(a[2]) == "string"
         and type(a[3]) == "number" and type(a[4]) == "number" then
@@ -218,7 +218,7 @@ local function place()
     -- TOP anchor (and persist it) so the HUD grows downwards from there.
     if stored and stored[1] == "CENTER" and stored[2] == "CENTER" then
         anchor = topAnchorFromCenter(stored[3], stored[4])
-        local db = QuestRouteDB
+        local db = DungeonPreflightDB
         if type(db) == "table" then db.hudPos = anchor end
     end
     pcall(frame.ClearAllPoints, frame)
@@ -239,7 +239,7 @@ local function pathlabEta(model)
     if not (P and type(P.GetGoal) == "function") then return "ETA -", false end
     local ok, goal = pcall(P.GetGoal)
     if not ok or type(goal) ~= "table" then return "ETA -", false end
-    if goal.owner ~= "QuestRoute" then return "ETA -", false end
+    if goal.owner ~= "DungeonPreflight" then return "ETA -", false end
     local state = goal.state
     if state == "planning" then return "ETA ...", true end
     if state == "noway" then return "no route", true end
@@ -259,7 +259,7 @@ local function currentModel()
     local api = ns.API and ns.API() or nil
     local active, index, total, cur
     if api and type(api.CurrentStop) == "function" then
-        local ok, stop = pcall(api.CurrentStop, "QuestRoute")
+        local ok, stop = pcall(api.CurrentStop, "DungeonPreflight")
         if ok and type(stop) == "table" then
             active = true
             cur = stop
@@ -737,7 +737,7 @@ end
 
 local function ensureFrame()
     if frame then return frame end
-    local f = CreateFrame("Frame", "QuestRouteHudFrame", UIParent)
+    local f = CreateFrame("Frame", "DungeonPreflightHudFrame", UIParent)
     f:SetSize(HUD_W, 70)
     pcall(f.SetFrameStrata, f, "MEDIUM")
     pcall(f.SetClampedToScreen, f, true)
@@ -774,7 +774,7 @@ local function ensureFrame()
 
     -- Header buttons (EUI micromenu icons): the map toggle expands the HUD
     -- with the zoomed route map; the second button opens the main panel.
-    panelBtn = createIconButton(f, "Panel", ICON_PANEL, "Open the QuestRoute panel", function()
+    panelBtn = createIconButton(f, "Panel", ICON_PANEL, "Open the Dungeon Preflight panel", function()
         local st = ns.SunkenTemple
         if st and type(st.Open) == "function" then pcall(st.Open) end
     end)
@@ -805,7 +805,7 @@ local function ensureFrame()
             local px, py = UIParent:GetCenter()
             if type(cx) == "number" and type(cy) == "number"
                 and type(px) == "number" and type(py) == "number" then
-                local db = QuestRouteDB
+                local db = DungeonPreflightDB
                 if type(db) == "table" then
                     local _, h = frameSize()
                     db.hudPos = { "TOP", "TOP", cx - px, (cy - py) + h / 2 }
@@ -963,7 +963,7 @@ refresh = function()
     local header, titleText, actions, etaText, etaLive
     if model then
         if model.planning then
-            header = "QUESTROUTE"
+            header = "DUNGEONPREFLIGHT"
             titleText = "Planning route..."
             actions = nil
         else
@@ -977,7 +977,7 @@ refresh = function()
         end
         etaText, etaLive = pathlabEta(model)
     else
-        header = "QUESTROUTE"
+        header = "DUNGEONPREFLIGHT"
         titleText = EDIT_MODE_TEXT
         actions = { "drag to place" }
         etaText, etaLive = "", false
@@ -1029,8 +1029,8 @@ registerEUI = function()
     local ok = pcall(function()
         eui:RegisterUnlockElements({ eui.MakeUnlockElement({
             key = UNLOCK_KEY,
-            label = "QuestRoute HUD",
-            group = "QuestRoute",
+            label = "Dungeon Preflight HUD",
+            group = "DungeonPreflight",
             order = 902,
             ownsPosition = true,
             noSpecLayout = true,
@@ -1049,7 +1049,7 @@ registerEUI = function()
             isHidden = function() return false end,
             savePos = function(_, point, relPoint, x, y)
                 if type(point) ~= "string" or type(x) ~= "number" or type(y) ~= "number" then return end
-                local db = QuestRouteDB
+                local db = DungeonPreflightDB
                 if type(db) ~= "table" then return end
                 -- EUI passes CENTER/CENTER; store a TOP anchor so the HUD
                 -- grows downwards when the map expands.
@@ -1067,19 +1067,19 @@ registerEUI = function()
                 return nil
             end,
             clearPos = function()
-                local db = QuestRouteDB
+                local db = DungeonPreflightDB
                 if type(db) == "table" then db.hudPos = nil end
                 if not unlockActive() then place() end
             end,
             applyPos = function() place() end,
         }) })
         if type(eui.RegisterUnlockModeListener) == "function" then
-            eui:RegisterUnlockModeListener("QuestRouteHud", function(active, closeAction)
+            eui:RegisterUnlockModeListener("DungeonPreflightHud", function(active, closeAction)
                 if active then
                     local a = savedAnchor()
                     keptAtStart = a and { a[1], a[2], a[3], a[4] } or nil
                 elseif closeAction == "discard" then
-                    local db = QuestRouteDB
+                    local db = DungeonPreflightDB
                     if type(db) == "table" then db.hudPos = keptAtStart end
                 end
                 if not active then keptAtStart = nil end

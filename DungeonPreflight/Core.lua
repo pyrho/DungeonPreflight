@@ -1,9 +1,9 @@
 local addonName, ns = ...
 
--- Quest Route: plans the order to take and hand in a dungeon's quests.
+-- Dungeon Preflight: plans the order to take and hand in a dungeon's quests.
 -- No secure calls, no automation: it prints a plan and asks Shortest Path Forever to guide it.
 
-local PREFIX = "|cff9482c9Quest Route|r "
+local PREFIX = "|cff9482c9Dungeon Preflight|r "
 
 function ns.Print(fmt, ...)
     local msg = fmt
@@ -102,19 +102,21 @@ end
 
 function ns.Help()
     if ns.SunkenTemple then
-        ns.Print("/qr st     plan Sunken Temple pickups")
-        ns.Print("/qr go     start the calculated pickup journey")
-        ns.Print("/qr back   replan and start completed hand-ins")
-        ns.Print("/qr probe  report client and addon capabilities")
-        ns.Print("/qr clear  cancel the Quest Route journey")
+        ns.Print("/dp st     plan Sunken Temple pickups")
+        ns.Print("/dp go     start the calculated pickup journey")
+        ns.Print("/dp back   replan and start completed hand-ins")
+        ns.Print("/dp probe  report client and addon capabilities")
+        ns.Print("/dp clear  cancel the Dungeon Preflight journey")
+        ns.Print("/qr works as a legacy alias for /dp.")
         return
     end
-    ns.Print("/qr <dungeon>   plan a dungeon (e.g. /qr bfd)")
-    ns.Print("/qr go          start the calculated pickup journey")
-    ns.Print("/qr list        dungeons with data")
-    ns.Print("/qr probe       what the planner can see (paste this back if something looks wrong)")
-    ns.Print("/qr clear       cancel the Quest Route journey")
-    ns.Print("/qr            show the plan in the panel")
+    ns.Print("/dp <dungeon>   plan a dungeon (e.g. /dp bfd)")
+    ns.Print("/dp go          start the calculated pickup journey")
+    ns.Print("/dp list        dungeons with data")
+    ns.Print("/dp probe       what the planner can see (paste this back if something looks wrong)")
+    ns.Print("/dp clear       cancel the Dungeon Preflight journey")
+    ns.Print("/dp            show the plan in the panel")
+    ns.Print("/qr works as a legacy alias for /dp.")
 end
 
 local function onSlash(input)
@@ -152,12 +154,12 @@ local function onSlash(input)
     else
         if ns.SunkenTemple then
             ns.SunkenTemple.Cancel()
-            ns.Print("This prototype supports Sunken Temple only. Use /qr st.")
+            ns.Print("This prototype supports Sunken Temple only. Use /dp st.")
             return
         end
         local d = ns.FindDungeon(cmd)
         if not d then
-            ns.Print("No quest data for '%s'. /qr list shows what is loaded.", cmd)
+            ns.Print("No quest data for '%s'. /dp list shows what is loaded.", cmd)
             return
         end
         ns.Plan(d)
@@ -165,9 +167,26 @@ local function onSlash(input)
     end
 end
 
-SLASH_QUESTROUTE1 = "/qr"
-SLASH_QUESTROUTE2 = "/questroute"
-SlashCmdList["QUESTROUTE"] = onSlash
+SLASH_DUNGEONPREFLIGHT1 = "/dp"
+SLASH_DUNGEONPREFLIGHT2 = "/dungeonpreflight"
+SLASH_DUNGEONPREFLIGHT3 = "/qr"            -- legacy alias (dev builds up to 0.8.60)
+SLASH_DUNGEONPREFLIGHT4 = "/questroute"
+SlashCmdList["DUNGEONPREFLIGHT"] = onSlash
+
+-- Old name: until 0.8.61 the addon was QuestRoute. If the player kept the old
+-- saved variables file (copied to DungeonPreflight.lua under WTF), the client
+-- still assigns its global; copy every missing key once and drop the old
+-- global so nothing reads or writes it again.
+function ns.BindDB()
+    if type(DungeonPreflightDB) ~= "table" then DungeonPreflightDB = {} end
+    local old = rawget(_G, "QuestRouteDB")
+    if type(old) == "table" and old ~= DungeonPreflightDB then
+        for k, v in pairs(old) do
+            if DungeonPreflightDB[k] == nil then DungeonPreflightDB[k] = v end
+        end
+        QuestRouteDB = nil
+    end
+end
 
 local f = CreateFrame("Frame")
 f:RegisterEvent("ADDON_LOADED")
@@ -175,7 +194,7 @@ f:RegisterEvent("PLAYER_LOGIN")
 f:RegisterEvent("PLAYER_ENTERING_WORLD")
 f:SetScript("OnEvent", function(_, event, arg1)
     if event == "ADDON_LOADED" and arg1 ~= addonName then return end
-    QuestRouteDB = QuestRouteDB or {}
+    ns.BindDB()
     if ns.SunkenTemple and ns.SunkenTemple.RestoreSaved then ns.SunkenTemple.RestoreSaved() end
     ns.RefreshIdentity()
 end)

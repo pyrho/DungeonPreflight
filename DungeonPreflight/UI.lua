@@ -1,6 +1,6 @@
 local addonName, ns = ...
 
--- Quest Route panel: the same plan the chat prints, laid out once, with two buttons.
+-- Dungeon Preflight panel: the same plan the chat prints, laid out once, with two buttons.
 -- Self-contained: it does not read or write any other addon's settings. If EllesmereUI is
 -- installed and exposes its frame colour, the panel borrows it; otherwise it uses its own.
 
@@ -102,7 +102,7 @@ local function render()
 
     holder:SetHeight(y + 20)
     if scroll then scroll:SetVerticalScroll(math.max(0, y + 20 - 240)) end
-    status:SetText("|cff" .. C.muted .. "/qr go   /qr back   Esc closes|r")
+    status:SetText("|cff" .. C.muted .. "/dp go   /dp back   Esc closes|r")
     ns.UI.rowCount = rowCount
 end
 
@@ -126,7 +126,7 @@ end
 local function ensureFrame()
     if frame then return end
     local bg, border = theme()
-    frame = CreateFrame("Frame", "QuestRouteFrame", UIParent)
+    frame = CreateFrame("Frame", "DungeonPreflightFrame", UIParent)
     frame:SetSize(440, 330)
     frame:SetPoint("CENTER", UIParent, "CENTER", 0, 60)
     frame:SetFrameStrata("MEDIUM")
@@ -137,8 +137,8 @@ local function ensureFrame()
     frame:SetScript("OnDragStop", function()
         frame:StopMovingOrSizing()
         local _, _, _, x, y = frame:GetPoint()
-        QuestRouteDB.ui = QuestRouteDB.ui or {}
-        QuestRouteDB.ui.x, QuestRouteDB.ui.y = x, y
+        DungeonPreflightDB.ui = DungeonPreflightDB.ui or {}
+        DungeonPreflightDB.ui.x, DungeonPreflightDB.ui.y = x, y
     end)
     frame:SetBackdrop({})
     frame:SetBackdropColor(bg[1], bg[2], bg[3], bg[4])

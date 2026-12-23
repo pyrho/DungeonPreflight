@@ -8,7 +8,7 @@ local ORDER = {
     "Inns.lua", "Travel/Engine.lua",
 }
 for _, name in ipairs(ORDER) do
-    assert(loadfile("QuestRoute/" .. name))("QuestRoute", ns)
+    assert(loadfile("DungeonPreflight/" .. name))("DungeonPreflight", ns)
 end
 local T = ns.Travel
 
@@ -72,7 +72,7 @@ C_TaxiMap = {
     end,
 }
 
-QuestRouteDB = {}
+DungeonPreflightDB = {}
 T.Reset()
 
 -- 1. Context reads class, race, spells, bind and hearthstone readiness.
@@ -87,39 +87,39 @@ assert(math.abs(ctx.bind.x - bx) < 2 and math.abs(ctx.bind.y - by) < 2,
 assert(ctx.hearthstoneReady == true, "hearthstone ready")
 
 -- 2. Flight master window scan learns known nodes; closed window learns nothing.
-assert(QuestRouteDB.flightNodes and next(QuestRouteDB.flightNodes) == nil, "no nodes before opening")
+assert(DungeonPreflightDB.flightNodes and next(DungeonPreflightDB.flightNodes) == nil, "no nodes before opening")
 fire("TAXIMAP_OPENED")
-assert(QuestRouteDB.flightNodes[2] and QuestRouteDB.flightNodes[4], "CURRENT and REACHABLE learned")
-assert(not QuestRouteDB.flightNodes[5], "DISTANT not learned")
+assert(DungeonPreflightDB.flightNodes[2] and DungeonPreflightDB.flightNodes[4], "CURRENT and REACHABLE learned")
+assert(not DungeonPreflightDB.flightNodes[5], "DISTANT not learned")
 fire("TAXIMAP_CLOSED")
 slotKinds = { "REACHABLE", "REACHABLE", "REACHABLE" }
 fire("TAXI_NODE_STATUS_CHANGED")
-assert(not QuestRouteDB.flightNodes[5], "status change outside the taxi map learns nothing")
+assert(not DungeonPreflightDB.flightNodes[5], "status change outside the taxi map learns nothing")
 fire("TAXIMAP_OPENED")
-assert(QuestRouteDB.flightNodes[5], "reopened taxi map learns the new node")
+assert(DungeonPreflightDB.flightNodes[5], "reopened taxi map learns the new node")
 local ctx2 = T.Context()
 assert(ctx2.knownTaxis[5] == true, "context exposes the learned nodes")
 
 -- 3. Learned nodes gate flights in the engine (Stormwind -> Lakeshire = node 5).
 local sw, lake = ns.TaxiNodes[2], ns.TaxiNodes[5]
 local withKnown = T.EstimateWorld(sw.map, sw.x, sw.y, lake.map, lake.x, lake.y, ctx2)
-QuestRouteDB.flightNodes[5] = nil
+DungeonPreflightDB.flightNodes[5] = nil
 T.InvalidateContext()
 local withoutKnown = T.EstimateWorld(sw.map, sw.x, sw.y, lake.map, lake.x, lake.y, T.Context())
 assert(withKnown and withoutKnown and withKnown < withoutKnown - 30,
     "learned flight node changes the price: " .. tostring(withKnown) .. " vs " .. tostring(withoutKnown))
-QuestRouteDB.flightNodes[5] = true
+DungeonPreflightDB.flightNodes[5] = true
 T.InvalidateContext()
 
--- 3b. Import from PathLab's saved flight nodes when QuestRouteDB has none.
-QuestRouteDB = {}
+-- 3b. Import from PathLab's saved flight nodes when DungeonPreflightDB has none.
+DungeonPreflightDB = {}
 PathlabSaved = { nodes = { [1] = { [26] = true, [32] = true }, [0] = { [2] = true } } }
 T.Reset()
 local importedCtx = T.Context()
 assert(importedCtx.knownTaxis[26] and importedCtx.knownTaxis[32] and importedCtx.knownTaxis[2],
     "PathLab known flight nodes imported")
 -- 3c. New node.state scan (Enum.FlightPathState) when TaxiNodeGetType is absent.
-QuestRouteDB = {}
+DungeonPreflightDB = {}
 PathlabSaved = nil
 T.Reset()
 TaxiNodeGetType = nil
@@ -131,7 +131,7 @@ C_TaxiMap.GetAllTaxiNodes = function()
     return list
 end
 fire("TAXIMAP_OPENED")
-assert(QuestRouteDB.flightNodes[2] and QuestRouteDB.flightNodes[4] and not QuestRouteDB.flightNodes[5],
+assert(DungeonPreflightDB.flightNodes[2] and DungeonPreflightDB.flightNodes[4] and not DungeonPreflightDB.flightNodes[5],
     "node.state CURRENT/REACHABLE learned, DISTANT skipped")
 -- restore the TaxiNodeGetType path for the remaining checks
 Enum = nil
@@ -141,13 +141,13 @@ C_TaxiMap.GetAllTaxiNodes = function()
     for slot, id in pairs(slotNodes) do list[#list + 1] = { slotIndex = slot, nodeID = id } end
     return list
 end
-QuestRouteDB = {}
+DungeonPreflightDB = {}
 T.Reset()
 fire("TAXIMAP_OPENED")
-QuestRouteDB = {}
+DungeonPreflightDB = {}
 T.Reset()
 fire("TAXIMAP_OPENED")
-assert(QuestRouteDB.flightNodes[2] and QuestRouteDB.flightNodes[5], "taxi scan restored")
+assert(DungeonPreflightDB.flightNodes[2] and DungeonPreflightDB.flightNodes[5], "taxi scan restored")
 
 -- 4. Cooldowns: the hearthstone on cooldown drops out of the context.
 stoneStart, stoneDuration = NOW - 10, 1800

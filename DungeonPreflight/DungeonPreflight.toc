@@ -1,9 +1,9 @@
 ## Interface: 16001
-## Title: Quest Route
+## Title: Dungeon Preflight
 ## Notes: DungeonJournal quest routing companion — route any journal dungeon's quests with PathLab.
 ## Author: Dinesh
-## Version: 0.8.60-dev
-## SavedVariables: QuestRouteDB
+## Version: 0.8.61-dev
+## SavedVariables: DungeonPreflightDB
 ## Dependencies: ForeverDungeonJournal
 ## OptionalDeps: PathLab, QuestieDB, EllesmereUI
 ## X-Category: Quests

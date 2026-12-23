@@ -1,6 +1,6 @@
 -- Vendored travel data loads in toc order and carries the expected tables.
 -- Run: lua5.1 dev/tests/travel_data.lua (from the repo root)
-local SRC = "QuestRoute"
+local SRC = "DungeonPreflight"
 local ORDER = {
     "Travel/Routes.lua", "Travel/Transports.lua", "Travel/Taxi.lua", "Travel/Portals.lua",
     "Travel/Teleports.lua", "Travel/Zones.lua", "Travel/Walks.lua", "Travel/TravelSpeeds.lua",
@@ -8,7 +8,7 @@ local ORDER = {
 local ns = {}
 for _, name in ipairs(ORDER) do
     local chunk = assert(loadfile(SRC .. "/" .. name))
-    chunk("QuestRoute", ns)
+    chunk("DungeonPreflight", ns)
 end
 
 local function count(t)

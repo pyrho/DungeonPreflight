@@ -23,7 +23,7 @@ ns.API = function() return { version = 2, minor = 18, Estimate = function(map, x
     if failReason then return nil, failReason end
     return assert(costs[from][to], "unexpected edge " .. from .. ">" .. to)
 end } end
-assert(loadfile("QuestRoute/LiveRoute.lua"))("QuestRoute", ns)
+assert(loadfile("DungeonPreflight/LiveRoute.lua"))("DungeonPreflight", ns)
 local stops = { { z = 1, x = 10, y = 50, npc = "A" }, { z = 1, x = 20, y = 50, npc = "B" } }
 local entrance = { z = 1, x = 30, y = 50, entrance = true }
 local cancel = ns.LiveRoute.Start(stops, entrance, function(result, reason) answer = {result, reason} end)

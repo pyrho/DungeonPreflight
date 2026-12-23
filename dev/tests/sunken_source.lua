@@ -32,7 +32,7 @@ local db = { Quest = getters(records), Npc = getters(npcs), Object = getters({ [
     Support = { Get = function() return {private={areaIdToUiMapId="return {[440]=1446,[357]=1444,[16]=1447}"}} end } }
 -- Stable QuestieDB 1.1.15 supports contracts 1..6; a request for 7 is refused.
 GetLibQuestieDB = function(contract, addon)
-    assert(addon == "QuestRoute")
+    assert(addon == "DungeonPreflight")
     if contract > 6 then return nil, "unsupported contract" end
     return db
 end
@@ -40,7 +40,7 @@ UnitRace = function() return "Human", "Human", 1 end
 UnitClass = function() return "Hunter", "HUNTER", 3 end
 UnitLevel = function() return 55 end
 C_QuestLog = { IsQuestFlaggedCompleted = function() return false end, GetNumQuestLogEntries = function() return 0 end }
-assert(loadfile("QuestRoute/SunkenTemple.lua"))("QuestRoute", ns)
+assert(loadfile("DungeonPreflight/SunkenTemple.lua"))("DungeonPreflight", ns)
 -- Historical QuestieDB model, not the current journal-backed player entry points.
 ns.SunkenTemple.Read = ns.SunkenTemple.LegacyRead
 ns.SunkenTemple.Actions = ns.SunkenTemple.LegacyActions

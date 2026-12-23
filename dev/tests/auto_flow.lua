@@ -54,10 +54,10 @@ _G.ForeverDungeonJournal_NS={DB={['Sunken Temple']={quests={
  QUEST_PREREQ_DETAILS={[1000]={name='First',requires=40,pickup='Starter',turnin='Starter',
  routeGoals={{301,3,spot={mapID=103,x=.4,y=.5,label='Item A'}},{302,4,spot={mapID=104,x=.6,y=.7,label='Item B'}}}}},
  QUEST_START_MAPS={[1000]={mapID=102,x=.3,y=.4,targetName='Starter'},[1001]={mapID=105,x=.8,y=.9,targetName='Giver'}},MAP_QUEST_PINS={}}
-local toc=assert(io.open('QuestRoute/QuestRoute.toc'))
+local toc=assert(io.open('DungeonPreflight/DungeonPreflight.toc'))
 for line in toc:lines() do
  line=line:match('^%s*(.-)%s*$')
- if line~='' and line:sub(1,1)~='#' then assert(loadfile('QuestRoute/'..line:gsub('\\','/')))('QuestRoute',ns) end
+ if line~='' and line:sub(1,1)~='#' then assert(loadfile('DungeonPreflight/'..line:gsub('\\','/')))('DungeonPreflight',ns) end
 end
 toc:close()
 assert(ns.SunkenTemple.DungeonName()==nil,'no dungeon is selected by default')
@@ -107,7 +107,7 @@ active={};bag={};done={[1001]=true};owner=nil;lastEnd=nil
 active={{questID=1000,isComplete=true}}
 ns.SunkenTemple.ReplanAndGo();advance(.5)
 assert(ns.SunkenTemple.lastPlan and ns.SunkenTemple.lastPlan.stops
-    and #ns.SunkenTemple.lastPlan.stops==1 and owner=='QuestRoute',
+    and #ns.SunkenTemple.lastPlan.stops==1 and owner=='DungeonPreflight',
     'ready hand-in is planned and sent')
 local function completedHas(id)
     for _, q in ipairs((ns.SunkenTemple.lastActions or {}).completed or {}) do
@@ -279,7 +279,7 @@ estimate=API.Estimate
 API.Estimate=function(...) playerXY=playerXY+.001;return estimate(...) end
 active={{questID=1000,isComplete=false}};event('QUEST_ACCEPTED');advance(6)
 API.Estimate=estimate
-assert(owner=='QuestRoute' and ns.AutoReplan.IsWatching(),
+assert(owner=='DungeonPreflight' and ns.AutoReplan.IsWatching(),
     'movement during pricing does not suspend or cancel the journey')
 assert(#submissions==beforeWalk+1, 'the updated route is sent once while moving')
 print('ok   persistent movement during pricing still updates the journey')
@@ -332,7 +332,7 @@ assert(#submissions==beforeCancel and not ns.AutoReplan.IsWatching(),
     'cancelling while pricing prevents the queued send')
 print('ok   cancel during pricing prevents a later send')
 
--- A paused SPF route belongs to the player even though QuestRoute owns it.
+-- A paused SPF route belongs to the player even though DungeonPreflight owns it.
 active={};done[1000]=nil;done[1001]=nil;owner=nil;lastEnd=nil
 ns.SunkenTemple.ReplanAndGo();advance(.2)
 local beforePause=#submissions
@@ -456,7 +456,7 @@ print('ok   full chain forecast includes locked future steps')
 -- Preview should actually expose the forecast, not bury it in a pure helper.
 ns.SunkenTemple.Cancel()
 active={};done[1000]=nil;done[1001]=nil;owner=nil;lastEnd=nil
-messages={};SlashCmdList.QUESTROUTE('st');advance(1)
+messages={};SlashCmdList.DUNGEONPREFLIGHT('st');advance(1)
 local preview=table.concat(messages,'\n')
 assert(preview:find('Future',1,true) and preview:find('Destination',1,true),
  'preview must show future chain steps and mark them as not yet available')
@@ -464,7 +464,7 @@ print('ok   preview exposes future chain steps')
 
 local protected=_G.ForeverDungeonJournal_NS.DB['Sunken Temple'].quests[1]
 protected.classOnly='MAGE'
-messages={};SlashCmdList.QUESTROUTE('st');advance(1)
+messages={};SlashCmdList.DUNGEONPREFLIGHT('st');advance(1)
 assert(not table.concat(messages,'\n'):find('Future (locked): take First',1,true),
  'preview must not advertise prerequisites for a quest unavailable to the character')
 protected.classOnly=nil
@@ -478,7 +478,7 @@ active={{questID=1000,isComplete=false}};bag[301]=0;bag[302]=0
 event('QUEST_ACCEPTED');advance(1)
 local beforeHeld=#submissions
 API.Guidance=function() return nil,'paused' end
-API.Journey=function() return {owner='QuestRoute',guided=true} end
+API.Journey=function() return {owner='DungeonPreflight',guided=true} end
 bag[301]=3;event('BAG_UPDATE_DELAYED');advance(1)
 assert(#submissions==beforeHeld+1 and submissions[#submissions][1].map==104,
  'automatic updates continue while an objective area is held')
@@ -488,7 +488,7 @@ print('ok   held objective guidance pause still permits progress updates')
 active={};done[1000]=nil;done[1001]=nil;owner=nil;lastEnd=nil
 ns.SunkenTemple.ReplanAndGo();advance(.2)
 API.Guidance=function() return nil,'paused' end
-API.Journey=function() return {owner='QuestRoute',guided=false} end
+API.Journey=function() return {owner='DungeonPreflight',guided=false} end
 local beforeUserPause=#submissions
 active={{questID=1000,isComplete=false}};bag[301]=0;bag[302]=0
 event('QUEST_ACCEPTED');advance(1)
@@ -563,7 +563,7 @@ assert(not table.concat(messages,'\n'):find('No routeable quest steps',1,true),
  'unchanged empty frontier is not recalculated repeatedly')
 print('ok   unchanged empty frontier is deduplicated')
 
--- Empty frontier cancellation is owned by QuestRoute, but if the player
+-- Empty frontier cancellation is owned by DungeonPreflight, but if the player
 -- starts and later cancels a different journey we must relinquish control.
 active={};done[1000]=nil;done[1001]=nil;owner=nil;lastEnd=nil
 ns.SunkenTemple.ReplanAndGo();advance(.2)
@@ -593,14 +593,14 @@ assert(#submissions==beforeForeign and not ns.AutoReplan.IsWatching(),
  'coalesced foreign start and clear disables an empty watch')
 print('ok   coalesced foreign journey cannot be overwritten')
 
--- After QuestRoute replaces an empty frontier, SPF can coalesce its own start
+-- After DungeonPreflight replaces an empty frontier, SPF can coalesce its own start
 -- and the following arrival. It must not be mistaken for another addon.
 active={};done[1000]=nil;done[1001]=nil;owner=nil;lastEnd=nil
 ns.SunkenTemple.ReplanAndGo();advance(.2)
 active={{questID=1000,isComplete=false}};bag[301]=3;bag[302]=4
 event('QUEST_ACCEPTED');advance(1)
 active[1].isComplete=true;event('QUEST_LOG_UPDATE');advance(1)
-assert(owner=='QuestRoute' and ns.AutoReplan.IsWatching(),'journey resumed')
+assert(owner=='DungeonPreflight' and ns.AutoReplan.IsWatching(),'journey resumed')
 owner=nil;lastEnd='arrived'
 callbacks={};for i,v in ipairs(subscribers) do callbacks[i]=v end
 for _,f in ipairs(callbacks) do f({started=true,ended=true}) end
@@ -659,7 +659,7 @@ estimate=API.Estimate;API.Estimate=function() return nil,'invalid' end
 active={{questID=1000,isComplete=false}};bag[301]=0;bag[302]=0
 event('QUEST_ACCEPTED');advance(1);API.Estimate=estimate
 assert(owner==nil and not ns.AutoReplan.IsWatching(),
- 'stale QuestRoute guidance must be cleared on a permanent planning failure')
+ 'stale DungeonPreflight guidance must be cleared on a permanent planning failure')
 print('ok   permanent failure clears obsolete own guidance')
 
 active={};done[1000]=nil;done[1001]=nil;owner=nil;lastEnd=nil
@@ -669,7 +669,7 @@ local beforeMovingGuidance=#submissions
 API.Estimate=function(...) playerXY=playerXY+.001;return estimate(...) end
 active={{questID=1000,isComplete=false}};bag[301]=0;bag[302]=0
 event('QUEST_ACCEPTED');advance(6);API.Estimate=estimate
-assert(owner=='QuestRoute' and ns.AutoReplan.IsWatching()
+assert(owner=='DungeonPreflight' and ns.AutoReplan.IsWatching()
     and #submissions==beforeMovingGuidance+1,
  'movement during pricing keeps the updated own guidance instead of cancelling it')
 print('ok   movement during pricing keeps updated guidance')
@@ -678,7 +678,7 @@ print('ok   movement during pricing keeps updated guidance')
 active={};done[1000]=nil;done[1001]=nil;owner=nil;lastEnd=nil
 ns.SunkenTemple.ReplanAndGo();advance(.2)
 assert(ns.AutoReplan.IsWatching(),'manual journey is watched')
-SlashCmdList.QUESTROUTE('st');advance(.2)
+SlashCmdList.DUNGEONPREFLIGHT('st');advance(.2)
 assert(ns.AutoReplan.IsWatching(),'a read-only preview does not stop automatic replanning')
 local beforePreview=#submissions
 active={{questID=1000,isComplete=false}};bag[301]=0;bag[302]=0
@@ -689,7 +689,7 @@ print('ok   preview does not disable an active auto journey')
 -- "Go" through the slash path during an active watch should not be able to
 -- submit a stale saved preview that SPF has already advanced past.
 local beforeGo=#submissions
-SlashCmdList.QUESTROUTE('go');advance(.2)
+SlashCmdList.DUNGEONPREFLIGHT('go');advance(.2)
 assert(#submissions==beforeGo and ns.AutoReplan.IsWatching(),
  'repeated go must not restart an active journey from an old preview')
 print('ok   repeated go does not rewind the active journey')
@@ -719,7 +719,7 @@ _G.ForeverDungeonJournal_NS.QUEST_START_MAPS=oldMaps
 active={{questID=1000,isComplete=false}};bag[301]=0;bag[302]=0
 local beforeResume=#submissions
 event('QUEST_ACCEPTED');advance(1)
-assert(#submissions==beforeResume+1 and owner=='QuestRoute',
+assert(#submissions==beforeResume+1 and owner=='DungeonPreflight',
  'after manually advancing an initially empty frontier, resume guidance')
 print('ok   empty initial frontier starts an event-driven watch')
 
@@ -761,14 +761,14 @@ API.CurrentStop=apiCurrent
 _G.ForeverDungeonJournal_NS.QUEST_START_MAPS=oldMaps
 active={{questID=1000,isComplete=false}};bag[301]=0;bag[302]=0
 beforeResume=#submissions;event('QUEST_ACCEPTED');advance(1)
-assert(#submissions==beforeResume+1 and owner=='QuestRoute',
+assert(#submissions==beforeResume+1 and owner=='DungeonPreflight',
  'repeated Go during loading must preserve ability to resume after progress')
 print('ok   repeated Go during loading still resumes progress')
 
-ns.SunkenTemple.Cancel();owner='QuestRoute';lastEnd=nil;active={};done={}
+ns.SunkenTemple.Cancel();owner='DungeonPreflight';lastEnd=nil;active={};done={}
 _G.ForeverDungeonJournal_NS.QUEST_START_MAPS={}
 ns.SunkenTemple.ReplanAndGo();advance(.2)
-assert(not ns.AutoReplan.IsWatching() and owner=='QuestRoute',
+assert(not ns.AutoReplan.IsWatching() and owner=='DungeonPreflight',
  'initial empty start cannot adopt an existing own route it did not clear')
 _G.ForeverDungeonJournal_NS.QUEST_START_MAPS=oldMaps
 print('ok   empty start does not adopt an old own route')
@@ -792,7 +792,7 @@ event('QUEST_LOG_UPDATE');advance(1)
 _G.ForeverDungeonJournal_NS.QUEST_START_MAPS=oldMaps
 active={{questID=1000,isComplete=false}};bag[301]=0;bag[302]=0
 beforeResume=#submissions;event('QUEST_ACCEPTED');advance(1)
-assert(#submissions==beforeResume+1 and owner=='QuestRoute',
+assert(#submissions==beforeResume+1 and owner=='DungeonPreflight',
  'new empty watch after historical cancellation must resume on progress')
 print('ok   historical cancellation does not block resuming guidance')
 
@@ -802,7 +802,7 @@ ns.SunkenTemple.ReplanAndGo();advance(.2)
 event('QUEST_LOG_UPDATE');advance(1)
 active={{questID=1000,isComplete=false}};bag[301]=0;bag[302]=0
 beforeResume=#submissions;event('QUEST_ACCEPTED');advance(1)
-assert(#submissions==beforeResume+1 and owner=='QuestRoute',
+assert(#submissions==beforeResume+1 and owner=='DungeonPreflight',
  'empty watch stays resumable even when the unresolved pickup remains unresolved')
 _G.ForeverDungeonJournal_NS.QUEST_START_MAPS=oldMaps
 print('ok   repeated empty frontier remains resumable')
@@ -877,12 +877,12 @@ print('ok   Go pickups reuses a nearby priced plan and recomputes only after mov
 
 -- Priced state persists in SavedVariables: after a reload the panel can
 -- restore the plan (SPF resumes its own journey independently).
-_G.QuestRouteDB={}
+_G.DungeonPreflightDB={}
 ns.SunkenTemple.Cancel();owner=nil;lastEnd=nil;done={};active={};bag={}
 px,py=.1,.2
 ns.SunkenTemple.Begin('before', false);advance(.5)
-assert(ns.SunkenTemple.lastPlan and _G.QuestRouteDB.savedState
-  and _G.QuestRouteDB.savedState.plan==ns.SunkenTemple.lastPlan,
+assert(ns.SunkenTemple.lastPlan and _G.DungeonPreflightDB.savedState
+  and _G.DungeonPreflightDB.savedState.plan==ns.SunkenTemple.lastPlan,
   'priced plan is persisted to SavedVariables')
 local savedPlan=ns.SunkenTemple.lastPlan
 ns.SunkenTemple.lastPlan=nil;ns.SunkenTemple.lastActions=nil;ns.SunkenTemple.lastForecast=nil

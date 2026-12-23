@@ -92,7 +92,7 @@ C_Map = {
     end,
     GetMapArtLayerTextures = function() return { 11, 12, 13, 14, 15, 16, 17, 18 } end,
 }
-QuestRouteDB = {}
+DungeonPreflightDB = {}
 UIParent = {}
 UISpecialFrames = {}
 
@@ -236,7 +236,7 @@ end
 
 local function panelFrame()
     for _, f in ipairs(frames) do
-        if f.name == "QuestRouteSunkenFrame" then return f end
+        if f.name == "DungeonPreflightSunkenFrame" then return f end
     end
 end
 
@@ -277,11 +277,11 @@ Minimap = newObject("Frame")
 Minimap.GetWidth = function() return 160 end
 Minimap.GetCenter = function() return 400, 400 end
 Minimap.GetFrameLevel = function() return 5 end
-assert(loadfile("QuestRoute/HearthHint.lua"))("QuestRoute", ns)
-assert(loadfile("QuestRoute/SunkenUI.lua"))("QuestRoute", ns)
+assert(loadfile("DungeonPreflight/HearthHint.lua"))("DungeonPreflight", ns)
+assert(loadfile("DungeonPreflight/SunkenUI.lua"))("DungeonPreflight", ns)
 ns.SunkenTemple.Open()
 assert(panelFrame() and panelFrame().shown and panelFrame().template == "BackdropTemplate", "window must open with backdrop mixin")
-assert(UISpecialFrames[1] == "QuestRouteSunkenFrame", "escape close registration")
+assert(UISpecialFrames[1] == "DungeonPreflightSunkenFrame", "escape close registration")
 
 local buttons = buttonsByText()
 assert(buttons["Plan pickups"] and buttons["Go pickups"] and buttons["Go hand-ins"]
@@ -333,7 +333,7 @@ local function skinCallCount(name)
     for _, c in ipairs(skinCalls) do if c == name then n = n + 1 end end
     return n
 end
-assert(skinCallCount("RegisterSkin:QuestRoute") == 1, "panel registers with the EUI skinning API")
+assert(skinCallCount("RegisterSkin:DungeonPreflight") == 1, "panel registers with the EUI skinning API")
 assert(skinCallCount("Shell") == 0, "main frame uses the explicit 90% backdrop, not the themed Shell")
 assert(skinCallCount("Button") >= 4, "action buttons are skinned through EUI, not Blizzard templates")
 assert(skinCallCount("CloseButton") == 0, "window chrome draws its own icon glyphs; skin glyph unused")
@@ -359,7 +359,7 @@ for _, fs in ipairs(fontStrings) do
 end
 local brandPadded, titlePadded = false, false
 for _, fs in ipairs(fontStrings) do
-    if type(fs.text) == "string" and fs.text == "QuestRoute"
+    if type(fs.text) == "string" and fs.text == "Dungeon Preflight"
         and fs._point and fs._point[5] == -7 then
         brandPadded = true
     end
@@ -368,14 +368,14 @@ for _, fs in ipairs(fontStrings) do
         titlePadded = true
     end
 end
-assert(brandPadded, "small QuestRoute brand caption sits above the title")
-assert(titlePadded, "title shows the dungeon name (no QuestRoute - prefix) below the brand")
+assert(brandPadded, "small DungeonPreflight brand caption sits above the title")
+assert(titlePadded, "title shows the dungeon name (no DungeonPreflight - prefix) below the brand")
 print("ok   solid 90% background, 1px border and header padding")
 
 -- Drag position persists to the saved ui slot.
 assert(panelFrame().scripts.OnDragStop, "drag stop handler exists")
 panelFrame().scripts.OnDragStop(panelFrame())
-assert(QuestRouteDB.ui and QuestRouteDB.ui.x == 3 and QuestRouteDB.ui.y == 44, "drag position saved")
+assert(DungeonPreflightDB.ui and DungeonPreflightDB.ui.x == 3 and DungeonPreflightDB.ui.y == 44, "drag position saved")
 print("ok   drag position is saved")
 
 -- DungeonJournal header button: injected into the journal's header panel
@@ -401,38 +401,38 @@ local djEvents
 for _, f in ipairs(frames) do
     if f.scripts and f.scripts.OnEvent then djEvents = f break end
 end
-assert(djEvents, "QuestRoute registers a DungeonJournal injection event frame")
+assert(djEvents, "DungeonPreflight registers a DungeonJournal injection event frame")
 djEvents.scripts.OnEvent(djEvents, "PLAYER_LOGIN")
-local djBtn = findButton("QuestRoute")
-assert(djBtn, "QuestRoute button injected into DungeonJournal header")
+local djBtn = findButton("Dungeon Preflight")
+assert(djBtn, "DungeonPreflight button injected into DungeonJournal header")
 assert(djBtn.parent == djHeader, "button parented to the journal header panel")
 assert(ownFontsCalls >= 1, "journal OwnFonts applied to the injected button")
 djBtn.scripts.OnClick()
 assert(calls[#calls][1] == "SetDungeon" and calls[#calls][2] == "Deadmines",
     "button selects the journal's current dungeon")
 assert(ns.SunkenTemple.currentDungeon == "Deadmines", "panel dungeon follows the journal")
-assert(panelFrame().shown, "button opens the QuestRoute panel")
+assert(panelFrame().shown, "button opens the DungeonPreflight panel")
 djEvents.scripts.OnEvent(djEvents, "PLAYER_LOGIN")
 local djCount = 0
 for _, f in ipairs(frames) do
-    if f.kind == "Button" and buttonLabel(f) == "QuestRoute" then djCount = djCount + 1 end
+    if f.kind == "Button" and buttonLabel(f) == "Dungeon Preflight" then djCount = djCount + 1 end
 end
 assert(djCount == 1, "header injection is idempotent")
--- DJ's Tracking button appears with the quests panel: QuestRoute moves next
+-- DJ's Tracking button appears with the quests panel: DungeonPreflight moves next
 -- to it (same parent, anchored right of the Tracking button).
 local djQuestLeft = CreateFrame("Frame", nil, djHeader)
 local djTrackBtn = CreateFrame("Button", nil, djQuestLeft, "UIPanelButtonTemplate")
 djTrackBtn.qrText = "Track"
 ForeverDungeonJournalFrame.questTrackButton = djTrackBtn
 djEvents.scripts.OnEvent(djEvents, "PLAYER_LOGIN")
-assert(djBtn.parent == djQuestLeft, "QuestRoute button reparented beside DJ's Tracking button")
+assert(djBtn.parent == djQuestLeft, "DungeonPreflight button reparented beside DJ's Tracking button")
 assert(djBtn._point and djBtn._point[1] == "LEFT" and djBtn._point[2] == djTrackBtn
     and djBtn._point[3] == "RIGHT" and djBtn._point[4] == 6 and djBtn._point[5] == 0,
-    "QuestRoute button anchored right of the Tracking button")
+    "DungeonPreflight button anchored right of the Tracking button")
 djEvents.scripts.OnEvent(djEvents, "PLAYER_LOGIN")
 local djCountAfter = 0
 for _, f in ipairs(frames) do
-    if f.kind == "Button" and buttonLabel(f) == "QuestRoute" then djCountAfter = djCountAfter + 1 end
+    if f.kind == "Button" and buttonLabel(f) == "Dungeon Preflight" then djCountAfter = djCountAfter + 1 end
 end
 assert(djCountAfter == 1, "moving beside Tracking keeps a single button")
 ForeverDungeonJournal_NS.GetSelectedDungeon = nil
@@ -450,7 +450,7 @@ ns.SunkenTemple.lastPlan, ns.SunkenTemple.lastActions, ns.SunkenTemple.lastForec
 fontStrings = {}
 ns.SunkenUI.Refresh()
 local emptyText = allFontText()
-assert(emptyText:find("QuestRoute - no dungeon selected", 1, true), "minimized strip says no dungeon selected")
+assert(emptyText:find("Dungeon Preflight - no dungeon selected", 1, true), "minimized strip says no dungeon selected")
 assert(hasExactFontText("No dungeon selected"), "title says no dungeon selected")
 assert(emptyText:find("No dungeon selected.", 1, true), "empty state says no dungeon selected")
 local emptyButtons = buttonsByText()
@@ -480,7 +480,7 @@ cursorX, cursorY = 500, 400
 mmb.scripts.OnDragStart(mmb)
 mmb.scripts.OnUpdate(mmb)
 mmb.scripts.OnDragStop(mmb)
-assert(math.abs((_G.QuestRouteDB or {}).minimapAngle or 99) < 0.001, "minimap drag persists the angle")
+assert(math.abs((_G.DungeonPreflightDB or {}).minimapAngle or 99) < 0.001, "minimap drag persists the angle")
 print("ok   minimap button toggles the panel and drags with persisted angle")
 
 -- Render a priced plan: priced order wins over planner order, and every
@@ -915,8 +915,8 @@ doneToggle.scripts.OnClick()
 local expandedText = allFontText()
 assert(hasExactFontText("- DONE") and hasExactFontText(" \194\183 2"),
     "expanded DONE header flips its marker")
-assert(QuestRouteDB.ui and QuestRouteDB.ui.doneCollapsed == false,
-    "expanding DONE persists the state in QuestRouteDB.ui")
+assert(DungeonPreflightDB.ui and DungeonPreflightDB.ui.doneCollapsed == false,
+    "expanding DONE persists the state in DungeonPreflightDB.ui")
 assert(expandedText:find("Muigin and Larion", 1, true)
     and expandedText:find("A Finished Task", 1, true),
     "expanded DONE lists the completed quests")
@@ -938,14 +938,14 @@ ns.SunkenUI.Open()
 fontStrings = {}
 ns.SunkenUI.Refresh()
 assert(hasExactFontText("- DONE") and allFontText():find("Muigin and Larion", 1, true),
-    "expanded DONE survives reopening (state persisted in QuestRouteDB.ui)")
+    "expanded DONE survives reopening (state persisted in DungeonPreflightDB.ui)")
 fontStrings = {}
 buttonsByText()["DONE"].scripts.OnClick()
 local recollapsedText = allFontText()
 assert(hasExactFontText("+ DONE") and hasExactFontText(" \194\183 2")
     and not recollapsedText:find("Muigin and Larion", 1, true),
     "second click collapses DONE again")
-assert(QuestRouteDB.ui and QuestRouteDB.ui.doneCollapsed == true,
+assert(DungeonPreflightDB.ui and DungeonPreflightDB.ui.doneCollapsed == true,
     "collapsing DONE persists the state too")
 print("ok   DONE section toggles collapsed/expanded and persists in the saved ui slot")
 

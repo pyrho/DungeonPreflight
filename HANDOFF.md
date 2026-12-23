@@ -1,4 +1,33 @@
-# Quest Route — handoff
+# Dungeon Preflight — handoff (was Quest Route until 0.8.61-dev)
+
+> **Latest update, 2026-12-23 19:40 CET (0.8.61-dev: renamed QuestRoute -> Dungeon Preflight, branch `rename/dungeon-preflight`):**
+> Player: "QuestRoute" is already taken (CurseForge: QuestRouteForever, QuestRoute Atlas, orwick12/QuestRoute,
+> QuestieRoute, QuestRunner). Picked **Dungeon Preflight**; CurseForge slug `dungeon-preflight` returned 404
+> (free) on 2026-12-23. "Runbook" (Gchris) and "Dungeon Errands" (rexxa) were checked and are taken.
+> - Renamed everywhere: `QuestRoute/` -> `DungeonPreflight/`, `QuestRoute.toc` -> `DungeonPreflight.toc`
+>   (`## Title: Dungeon Preflight`, `## SavedVariables: DungeonPreflightDB`), addon name `DungeonPreflight`,
+>   frame globals (`DungeonPreflightHudFrame`, `DungeonPreflightSunkenFrame`, `DungeonPreflightMinimapButton`,
+>   `DungeonPreflightFrame`), EUI unlock key `DungeonPreflightHud` label "Dungeon Preflight HUD" group
+>   `DungeonPreflight`, PathLab owner `DungeonPreflight` (Nav/AutoReplan/Planner/Hud/SunkenTemple), skin key,
+>   QuestieDB addon name, chat prefix/brand caption/minimap tooltip "Dungeon Preflight", DJ header button text
+>   "Dungeon Preflight" (width 118 -> 140), README, THIRD_PARTY, dev/tests, dev/tools/release.sh.
+> - Slash (`DungeonPreflight/Core.lua`): `/dp` + `/dungeonpreflight` primary; `/qr` and `/questroute` stay as
+>   legacy aliases; help prints `/dp` commands and notes the alias.
+> - Legacy save: `ns.BindDB()` in Core.lua copies missing keys from a `QuestRouteDB` global (present only if the
+>   player copies `WTF\Account\<acct>\SavedVariables\QuestRoute.lua` to `DungeonPreflight.lua`) into
+>   `DungeonPreflightDB`, then clears it; called from the ADDON_LOADED / PLAYER_LOGIN event handler.
+> - Tests: `journal_flow.lua` adds legacy DB migration + slash alias assertions; `sunken_ui.lua` and
+>   `auto_replan.lua` strings updated for the spaced display name. 18 suites + foreverrules OK.
+> - Zip `DungeonPreflight-0.8.61-dev.zip` 259,601 bytes, SHA-256
+>   `dfc67bf052e58e9369adccbd00ed656a525771245e9df98c5cc8bf4ee1b28dae`.
+> - Branch `rename/dungeon-preflight` is based on `feat/ui-polish` (0.8.60-dev PoC included), NOT merged to
+>   master (still 0.8.59-dev).
+> **Probe owed**: move `...\AddOns\QuestRoute\` out of AddOns, unzip `DungeonPreflight-0.8.61-dev.zip` so the
+> folder is `AddOns\DungeonPreflight\`, restart the client. Optional: copy
+> `WTF\Account\112735769#1\SavedVariables\QuestRoute.lua` to `DungeonPreflight.lua` to keep selection + HUD pos.
+> Check: `/dp` opens the panel, `/qr` still works; DJ header button reads "Dungeon Preflight"; EUI Unlock Mode
+> lists "Dungeon Preflight HUD" (group DungeonPreflight); panel brand caption reads "Dungeon Preflight";
+> chat prefix "[Dungeon Preflight]".
 
 > **Latest update, 2026-12-23 02:58 CET (0.8.60-dev: UI polish PoC on branch `feat/ui-polish` - header, action bar, cards, map labels, empty state):**
 > Branch only (off master 0.8.59-dev), NOT merged: cherry-pick 0.8.60-dev or pick parts of it.

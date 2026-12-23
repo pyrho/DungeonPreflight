@@ -18,7 +18,7 @@ ns.API = function() return api end
 local bindName, bindLeft = nil, nil
 ns.BindInfo = function() return bindName, bindLeft end
 
--- Innkeeper data fixture (shape of QuestRoute/Inns.lua, QuestieDB Forever):
+-- Innkeeper data fixture (shape of DungeonPreflight/Inns.lua, QuestieDB Forever):
 -- one Alliance inn and one Horde inn in Stormwind, one Horde-only inn in the
 -- Hinterlands; Tanaris has no inn.
 ns.Inns = {
@@ -29,7 +29,7 @@ ns.Inns = {
 local faction = "Alliance"
 UnitFactionGroup = function() return faction end
 
-assert(loadfile("QuestRoute/HearthHint.lua"))("QuestRoute", ns)
+assert(loadfile("DungeonPreflight/HearthHint.lua"))("DungeonPreflight", ns)
 local H = ns.HearthHint
 assert(H and H.Compute and H.Lines, "HearthHint exports Compute/Lines")
 

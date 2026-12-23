@@ -1,6 +1,6 @@
 local addonName, ns = ...
 
--- QuestRoute / JournalData.lua
+-- DungeonPreflight / JournalData.lua
 --
 -- Read-only adapter for Exehn's DungeonJournal (ForeverDungeonJournal) 3.0.x.
 -- It builds detached snapshots from the installed journal's live tables. It never
@@ -46,7 +46,7 @@ local addonName, ns = ...
 --   sameAsTake = true when a hand-in reuses an identical pickup NPC string,
 -- }
 --
--- All coordinates leave this module in QuestRoute's internal 0..100 stop units.
+-- All coordinates leave this module in DungeonPreflight's internal 0..100 stop units.
 -- DungeonJournal stores fractions 0..1; out-of-range values become unknown stops
 -- with a warning rather than being clamped or treated as a different place.
 

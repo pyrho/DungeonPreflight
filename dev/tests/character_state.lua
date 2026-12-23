@@ -1,6 +1,6 @@
 -- Captures current quest and character state, not inferred defaults.
 local ns = {}
-assert(loadfile('QuestRoute/CharacterState.lua'))('QuestRoute', ns)
+assert(loadfile('DungeonPreflight/CharacterState.lua'))('DungeonPreflight', ns)
 UnitLevel = function() return 50 end
 UnitFactionGroup = function() return 'Alliance' end
 UnitClass = function() return 'Hunter', 'HUNTER', 3 end
@@ -113,7 +113,7 @@ print('ok   QUEST_DONE_BY_LOG skips without claiming completion')
 
 -- Exercise the actual CharacterState -> ChainPlanner boundary, not separate
 -- handcrafted live-state fixtures.
-assert(loadfile('QuestRoute/ChainPlanner.lua'))('QuestRoute', ns)
+assert(loadfile('DungeonPreflight/ChainPlanner.lua'))('DungeonPreflight', ns)
 snapshot.quests[9003].name = 'Breadcrumb'
 snapshot.quests[9003].faction = 'Both'
 snapshot.quests[9003].optional = true

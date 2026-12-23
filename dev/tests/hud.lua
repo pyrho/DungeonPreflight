@@ -47,7 +47,7 @@ EventRegistry = {
 }
 
 -- Fake client objects.
-QuestRouteDB = {}
+DungeonPreflightDB = {}
 UIParent = {
     _cx = 500, _cy = 400,
     GetCenter = function(self) return self._cx, self._cy end,
@@ -155,7 +155,7 @@ C_Timer = {
 
 local function hudFrame()
     for _, f in ipairs(frames) do
-        if f.name == "QuestRouteHudFrame" then return f end
+        if f.name == "DungeonPreflightHudFrame" then return f end
     end
 end
 local function hudText()
@@ -170,12 +170,12 @@ local function hudText()
     return table.concat(parts, "\n")
 end
 
-assert(loadfile("QuestRoute/Hud.lua"))("QuestRoute", ns)
+assert(loadfile("DungeonPreflight/Hud.lua"))("DungeonPreflight", ns)
 assert(ns.Hud and type(ns.Hud.Refresh) == "function", "Hud module exposed")
-assert(registered.QuestRouteHud, "HUD registers with EUI Unlock Mode at load")
-assert(registered.QuestRouteHud.group == "QuestRoute" and registered.QuestRouteHud.label == "QuestRoute HUD")
-assert(registered.QuestRouteHud.ownsPosition == true and registered.QuestRouteHud.noResize == true
-    and registered.QuestRouteHud.noSpecLayout == true, "unlock element owns its position")
+assert(registered.DungeonPreflightHud, "HUD registers with EUI Unlock Mode at load")
+assert(registered.DungeonPreflightHud.group == "DungeonPreflight" and registered.DungeonPreflightHud.label == "Dungeon Preflight HUD")
+assert(registered.DungeonPreflightHud.ownsPosition == true and registered.DungeonPreflightHud.noResize == true
+    and registered.DungeonPreflightHud.noSpecLayout == true, "unlock element owns its position")
 assert(type(editCallbacks["EditMode.Enter"]) == "function"
     and type(editCallbacks["EditMode.Exit"]) == "function", "Edit Mode fallback callbacks registered")
 
@@ -232,7 +232,7 @@ print("ok   preview plan: NEXT step, title, actions, dash ETA")
 api.CurrentStop = function()
     return { index = 2, total = 3, map = 1444, title = "Second", x = 0.10, y = 0.20 }
 end
-goal = { owner = "QuestRoute", state = "route", seconds = 95.4 }
+goal = { owner = "DungeonPreflight", state = "route", seconds = 95.4 }
 ns.Hud.Refresh()
 text = hudText()
 assert(text:find("STEP 2/3", 1, true), "active header STEP i/n: " .. text)
@@ -241,19 +241,19 @@ assert(text:find("- Take Second", 1, true), "active stop actions")
 assert(text:find("ETA 1m 36s", 1, true), "PathLab ETA rounded up: " .. text)
 assert(#tickers >= 1 and not tickers[#tickers].canceled, "1s ticker armed while the journey is live")
 
-goal = { owner = "QuestRoute", state = "route", seconds = 45 }
+goal = { owner = "DungeonPreflight", state = "route", seconds = 45 }
 ns.Hud.Refresh()
 assert(hudText():find("ETA 45s", 1, true), "sub-minute ETA")
-goal = { owner = "QuestRoute", state = "route", seconds = 3705 }
+goal = { owner = "DungeonPreflight", state = "route", seconds = 3705 }
 ns.Hud.Refresh()
 assert(hudText():find("ETA 1h 1m", 1, true), "hour ETA")
-goal = { owner = "QuestRoute", state = "planning" }
+goal = { owner = "DungeonPreflight", state = "planning" }
 ns.Hud.Refresh()
 assert(hudText():find("ETA ...", 1, true), "planning state")
-goal = { owner = "QuestRoute", state = "arrived", seconds = 0 }
+goal = { owner = "DungeonPreflight", state = "arrived", seconds = 0 }
 ns.Hud.Refresh()
 assert(hudText():find("arrived", 1, true), "arrived state")
-goal = { owner = "QuestRoute", state = "noway" }
+goal = { owner = "DungeonPreflight", state = "noway" }
 ns.Hud.Refresh()
 assert(hudText():find("no route", 1, true), "noway state")
 goal = { owner = "AnotherAddon", state = "route", seconds = 30 }
@@ -263,7 +263,7 @@ assert(hudText():find("ETA -", 1, true) and not hudText():find("ETA 30s", 1, tru
 print("ok   active journey: STEP i/n and PathLab ETA states")
 
 -- The ticker's callback refreshes a visible HUD (ETA ticks down each second).
-goal = { owner = "QuestRoute", state = "route", seconds = 60 }
+goal = { owner = "DungeonPreflight", state = "route", seconds = 60 }
 ns.Hud.Refresh()
 local liveTicker = tickers[#tickers]
 goal.seconds = 58.2
@@ -284,7 +284,7 @@ ns.SunkenTemple.pricing = { mode = "estimate", done = 0, total = 3 }
 api.CurrentStop = function() return nil, "none" end
 ns.Hud.Refresh()
 text = hudText()
-assert(hud.shown and text:find("Planning route...", 1, true) and text:find("QUESTROUTE", 1, true),
+assert(hud.shown and text:find("Planning route...", 1, true) and text:find("DUNGEONPREFLIGHT", 1, true),
     "pricing placeholder shown")
 ns.SunkenTemple.pricing = nil
 ns.Hud.Refresh()
@@ -297,7 +297,7 @@ print("ok   pricing placeholder, empty hide, ticker cancel")
 
 -- 6. Header icon buttons: EUI micromenu icons; Map expands the HUD with the
 -- zoomed world map (player + goal in view) instead of opening the panel;
--- Panel opens the main QuestRoute panel.
+-- Panel opens the main DungeonPreflight panel.
 Enum = { UIMapType = { World = 0, Continent = 1, Zone = 2 } }
 C_Map = {
     GetMapInfo = function(id)
@@ -331,7 +331,7 @@ assert(panelBtn.icon and panelBtn.icon._texturePath:find("micromenu\\menu%-quest
 assert(mapBtn._bdColor and math.abs(mapBtn._bdColor[1] - 0.05) < 0.001 and mapBtn._bdColor[4] == 0.65,
     "idle icon button plate matches EUI Quickdraw")
 -- Top edge pinned: expand/shrink changes only the height (grows downwards).
-QuestRouteDB.hudPos = { "TOP", "TOP", 12, -150 }
+DungeonPreflightDB.hudPos = { "TOP", "TOP", 12, -150 }
 ns.Hud.Refresh()
 local anchorBefore = { hud._point[1], hud._point[3], hud._point[4], hud._point[5] }
 local hCollapsed = hud._h
@@ -370,30 +370,30 @@ assert(hud._point[1] == "TOP" and hud._point[5] == anchorBefore[4],
     "collapsed map keeps the TOP anchor (shrinks upwards from the bottom)")
 assert(not area.shown, "inline map hidden when collapsed")
 panelBtn.scripts.OnClick(panelBtn)
-assert(panelOpens == 1, "Panel button opens the main QuestRoute panel")
+assert(panelOpens == 1, "Panel button opens the main DungeonPreflight panel")
 print("ok   Map icon expands the zoomed inline map; Panel icon opens the panel")
 
--- 7. EUI Unlock Mode: savePos/loadPos/clearPos round-trip through QuestRouteDB.
-local elem = registered.QuestRouteHud
+-- 7. EUI Unlock Mode: savePos/loadPos/clearPos round-trip through DungeonPreflightDB.
+local elem = registered.DungeonPreflightHud
 assert(elem.getFrame() == hud, "getFrame returns the HUD frame")
 local w, h = elem.getSize()
 assert(type(w) == "number" and w == 290 and type(h) == "number" and h > 40, "getSize reports the HUD size")
 local hNow = hud._h
 -- EUI hands CENTER/CENTER; the HUD stores a TOP anchor (top edge = center + h/2)
 -- so toggling the map grows downwards instead of pushing the top edge up.
-elem.savePos("QuestRouteHud", "CENTER", "CENTER", 120, -40)
+elem.savePos("DungeonPreflightHud", "CENTER", "CENTER", 120, -40)
 local topY = -40 + hNow / 2
-assert(QuestRouteDB.hudPos[1] == "TOP" and QuestRouteDB.hudPos[2] == "TOP"
-    and QuestRouteDB.hudPos[3] == 120 and QuestRouteDB.hudPos[4] == topY,
-    "savePos converts the center to a TOP anchor in QuestRouteDB")
+assert(DungeonPreflightDB.hudPos[1] == "TOP" and DungeonPreflightDB.hudPos[2] == "TOP"
+    and DungeonPreflightDB.hudPos[3] == 120 and DungeonPreflightDB.hudPos[4] == topY,
+    "savePos converts the center to a TOP anchor in DungeonPreflightDB")
 assert(hud._point and hud._point[1] == "TOP" and hud._point[2] == UIParent
     and hud._point[3] == "TOP" and hud._point[4] == 120 and hud._point[5] == topY,
     "savePos applied the TOP anchor to the HUD frame")
-local pos = elem.loadPos("QuestRouteHud")
+local pos = elem.loadPos("DungeonPreflightHud")
 assert(pos.point == "TOP" and pos.relPoint == "TOP" and pos.x == 120 and pos.y == topY,
     "loadPos round-trips the TOP anchor")
-elem.clearPos("QuestRouteHud")
-assert(QuestRouteDB.hudPos == nil, "clearPos removes the saved anchor")
+elem.clearPos("DungeonPreflightHud")
+assert(DungeonPreflightDB.hudPos == nil, "clearPos removes the saved anchor")
 assert(hud._point[1] == "TOP" and hud._point[2] == UIParent and hud._point[3] == "TOP",
     "clearPos returns the HUD to the default anchor")
 print("ok   EUI unlock element position persistence")
@@ -402,16 +402,16 @@ print("ok   EUI unlock element position persistence")
 -- and a discarded session restores the pre-session anchor.
 ns.SunkenTemple.lastPlan = nil
 ns.SunkenTemple.pricing = nil
-QuestRouteDB.hudPos = { "CENTER", "CENTER", 11, -22 }
+DungeonPreflightDB.hudPos = { "CENTER", "CENTER", 11, -22 }
 euiUnlock = true
 unlockListener(true)
 assert(hud.shown, "HUD visible during Unlock Mode even with no plan")
 text = hudText()
-assert(text:find("QuestRoute HUD", 1, true), "placeholder text in placement mode")
-elem.savePos("QuestRouteHud", "CENTER", "CENTER", 77, 88)
-assert(QuestRouteDB.hudPos[3] == 77, "drag during unlock saved")
+assert(text:find("Dungeon Preflight HUD", 1, true), "placeholder text in placement mode")
+elem.savePos("DungeonPreflightHud", "CENTER", "CENTER", 77, 88)
+assert(DungeonPreflightDB.hudPos[3] == 77, "drag during unlock saved")
 unlockListener(false, "discard")
-assert(QuestRouteDB.hudPos[3] == 11 and QuestRouteDB.hudPos[4] == -22, "discard restored the anchor")
+assert(DungeonPreflightDB.hudPos[3] == 11 and DungeonPreflightDB.hudPos[4] == -22, "discard restored the anchor")
 euiUnlock = false
 unlockListener(false, "save")
 ns.Hud.Refresh()
@@ -419,33 +419,33 @@ assert(not hud.shown, "HUD hides again after unlock with no plan")
 print("ok   EUI Unlock Mode session show/restore")
 
 -- 8. Default Edit Mode fallback: drag placement without EUI unlock.
-QuestRouteDB.hudPos = nil
+DungeonPreflightDB.hudPos = nil
 editCallbacks["EditMode.Enter"]()
-assert(hud.shown and hudText():find("QuestRoute HUD", 1, true), "Edit Mode shows the placeable HUD")
+assert(hud.shown and hudText():find("Dungeon Preflight HUD", 1, true), "Edit Mode shows the placeable HUD")
 hud.scripts.OnDragStart(hud)
 assert(hud.moving, "drag starts in Edit Mode")
 hud._cx, hud._cy = 620, 440
 hud.scripts.OnDragStop(hud)
 assert(not hud.moving, "drag stops")
-assert(QuestRouteDB.hudPos and QuestRouteDB.hudPos[1] == "TOP" and QuestRouteDB.hudPos[2] == "TOP",
+assert(DungeonPreflightDB.hudPos and DungeonPreflightDB.hudPos[1] == "TOP" and DungeonPreflightDB.hudPos[2] == "TOP",
     "Edit Mode drag saved a TOP anchor")
-assert(QuestRouteDB.hudPos[3] == 120 and QuestRouteDB.hudPos[4] == 40 + hud._h / 2,
+assert(DungeonPreflightDB.hudPos[3] == 120 and DungeonPreflightDB.hudPos[4] == 40 + hud._h / 2,
     "Edit Mode drag saved the top-edge offset (center + height/2)")
 editCallbacks["EditMode.Exit"]()
 assert(not hud.shown, "Edit Mode exit hides the empty HUD")
 print("ok   Edit Mode fallback drag placement")
 
 -- 8b. Legacy saved CENTER/CENTER anchor migrates to a TOP anchor (persisted).
-QuestRouteDB.hudPos = { "CENTER", "CENTER", 30, 60 }
+DungeonPreflightDB.hudPos = { "CENTER", "CENTER", 30, 60 }
 elem.applyPos()  -- EUI calls applyPosition at login
-assert(QuestRouteDB.hudPos[1] == "TOP" and QuestRouteDB.hudPos[2] == "TOP",
+assert(DungeonPreflightDB.hudPos[1] == "TOP" and DungeonPreflightDB.hudPos[2] == "TOP",
     "legacy CENTER anchor migrated to TOP in the DB")
-assert(QuestRouteDB.hudPos[3] == 30 and QuestRouteDB.hudPos[4] == 60 + hud._h / 2,
+assert(DungeonPreflightDB.hudPos[3] == 30 and DungeonPreflightDB.hudPos[4] == 60 + hud._h / 2,
     "migrated anchor keeps the top edge where the center was")
 print("ok   legacy CENTER anchor migrates to TOP (grows downwards)")
 
 -- 9. Nav events refresh the HUD (Subscribe callback wired).
-goal = { owner = "QuestRoute", state = "route", seconds = 30 }
+goal = { owner = "DungeonPreflight", state = "route", seconds = 30 }
 api.CurrentStop = function()
     return { index = 1, total = 1, map = 1444, title = "Giver", x = 0.45, y = 0.71 }
 end

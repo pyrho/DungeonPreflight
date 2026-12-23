@@ -136,9 +136,9 @@ local FDJ = fixture()
 _G.ForeverDungeonJournal_NS = FDJ
 
 local ns = {}
-assert(loadfile("QuestRoute/JournalData.lua"))("QuestRoute", ns)
+assert(loadfile("DungeonPreflight/JournalData.lua"))("DungeonPreflight", ns)
 check(type(ns.JournalData) == "table" and type(ns.JournalData.Read) == "function",
-    "JournalData.Read must be exposed on the QuestRoute namespace")
+    "JournalData.Read must be exposed on the DungeonPreflight namespace")
 
 local function read(name) return ns.JournalData.Read(name) end
 local function hasWarning(snap, needle)

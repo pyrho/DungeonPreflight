@@ -10,7 +10,7 @@ local clock = 100
 GetTime = function() return clock end
 C_Map = { GetMapInfo = function(id) return { name = "Map " .. tostring(id) } end }
 
-assert(loadfile("QuestRoute/Nav.lua"))("QuestRoute", ns)
+assert(loadfile("DungeonPreflight/Nav.lua"))("DungeonPreflight", ns)
 local Nav = ns.Nav
 local A = ns.API()
 assert(A and A.version == 2 and A.minor >= 13 and A.Estimate and A.PlanRoute, "facade exposes the 2.x contract")
@@ -36,14 +36,14 @@ print("ok   heuristic estimate: 0-1 contract, same-zone vs cross-zone, player or
 -- 2. No PathLab and no map pin support (no C_Map.SetUserWaypoint here):
 --    PlanRoute synthesises one leg; NavigateRoute refuses; guidance disabled.
 local legs
-A.PlanRoute("QuestRoute", "player", { map = 2, x = 0.5, y = 0.5 }, function(route) legs = route end)
+A.PlanRoute("DungeonPreflight", "player", { map = 2, x = 0.5, y = 0.5 }, function(route) legs = route end)
 assert(legs and #legs.legs == 1 and legs.legs[1].mode == "flight", "cross-zone fallback leg is a flight")
 assert(legs.legs[1].seconds == 300 and legs.legs[1].text:find("Zone Two", 1, true), "fallback leg carries time and zone")
 assert(legs.legs[1].to and legs.legs[1].to.x == 50 and legs.legs[1].to.map == 2, "leg endpoints are percent coords")
-local ok, reason = A.NavigateRoute("QuestRoute", { { map = 1, x = 0.5, y = 0.5 } })
+local ok, reason = A.NavigateRoute("DungeonPreflight", { { map = 1, x = 0.5, y = 0.5 } })
 assert(not ok and reason == "guidance_unavailable", "without PathLab or map pins a journey is refused")
 assert(A.Guidance() == nil and select(2, A.Guidance()) == "disabled", "guidance reports disabled without PathLab or pins")
-assert(A.Ended("QuestRoute") == nil and select(2, A.Ended("QuestRoute")) == "loading", "ended reports loading without PathLab or pins")
+assert(A.Ended("DungeonPreflight") == nil and select(2, A.Ended("DungeonPreflight")) == "loading", "ended reports loading without PathLab or pins")
 print("ok   no PathLab/no pins: fallback legs, refused journey, guidance/ended report it")
 
 
@@ -67,25 +67,25 @@ local pinStops = {
     { map = 1, x = 0.2, y = 0.2, title = "Pin One" },
     { map = 1, x = 0.6, y = 0.6, title = "Pin Two" },
 }
-local pinStarted = A.NavigateRoute("QuestRoute", pinStops)
+local pinStarted = A.NavigateRoute("DungeonPreflight", pinStops)
 assert(pinStarted and pin and pin.uiMapID == 1 and math.abs(pin.x - 0.2) < 0.0001, "first stop pinned")
-assert(A.CurrentStop("QuestRoute").index == 1 and A.Active() == true, "pin journey is active")
+assert(A.CurrentStop("DungeonPreflight").index == 1 and A.Active() == true, "pin journey is active")
 assert(A.Journey() and A.Journey().mode == "pin", "journey reports pin mode")
 -- far away: no advance
 spot = { z = 1, x = 90, y = 90 }
 tickerFn()
-assert(A.CurrentStop("QuestRoute").index == 1 and #pinWrites == 1, "far player does not advance")
+assert(A.CurrentStop("DungeonPreflight").index == 1 and #pinWrites == 1, "far player does not advance")
 -- near stop one: pin moves to stop two
 spot = { z = 1, x = 20.5, y = 20.2 }
 tickerFn()
-assert(A.CurrentStop("QuestRoute").index == 2, "near stop one advances")
+assert(A.CurrentStop("DungeonPreflight").index == 2, "near stop one advances")
 assert(math.abs(pin.x - 0.6) < 0.0001 and pin.uiMapID == 1, "second stop pinned")
 -- near stop two: journey ends arrived and the pin is cleared
 spot = { z = 1, x = 60.2, y = 60.2 }
 tickerFn()
 assert(A.Active() == false and tickerCancelled, "last stop ends the journey and stops the ticker")
 assert(pin == nil and pinCleared >= 1, "pin cleared at the end")
-local pinEnded, pinEndedAt = A.Ended("QuestRoute")
+local pinEnded, pinEndedAt = A.Ended("DungeonPreflight")
 assert(pinEnded == "arrived" and pinEndedAt == clock, "Ended reports arrived with its timestamp")
 -- cancel mid-journey clears the pin and stops the ticker
 tickerCancelled = false
@@ -93,10 +93,10 @@ C_Timer.NewTicker = function(seconds, fn)
     tickerFn = fn
     return { Cancel = function() tickerCancelled = true end }
 end
-assert(A.NavigateRoute("QuestRoute", pinStops) and pin ~= nil, "pin journey restarts")
+assert(A.NavigateRoute("DungeonPreflight", pinStops) and pin ~= nil, "pin journey restarts")
 tickerCancelled = false
-assert(A.Cancel("QuestRoute") == true and pin == nil and tickerCancelled, "cancel clears the pin and ticker")
-assert(A.Ended("QuestRoute") == "cancelled", "cancel is reported as cancelled")
+assert(A.Cancel("DungeonPreflight") == true and pin == nil and tickerCancelled, "cancel clears the pin and ticker")
+assert(A.Ended("DungeonPreflight") == "cancelled", "cancel is reported as cancelled")
 spot = savedSpot
 print("ok   no PathLab: native pin per stop, proximity advance, cancel clears pin")
 
@@ -115,7 +115,7 @@ assert(A.Estimate("player", nil, nil, 2, 0.9, 0.9) == 77, "player origin uses th
 local playerFrom = ownCalls[#ownCalls].from
 assert(playerFrom.z == 1 and math.abs(playerFrom.x - 0.5) < 0.011, "player origin converted from PlayerSpot percent")
 legs = nil
-A.PlanRoute("QuestRoute", { map = 1, x = 0.1, y = 0.1 }, { map = 2, x = 0.9, y = 0.9 },
+A.PlanRoute("DungeonPreflight", { map = 1, x = 0.1, y = 0.1 }, { map = 2, x = 0.9, y = 0.9 },
     function(route) legs = route end)
 assert(legs and #legs.legs == 1 and legs.legs[1].seconds == 77, "PlanRoute leg priced by the own engine")
 Nav.TravelSeconds = function() return nil end
@@ -155,28 +155,28 @@ local stops = {
 }
 local events = {}
 A.Subscribe(function(changes) events[#events + 1] = changes end)
-local started, goalID = A.NavigateRoute("QuestRoute", stops)
+local started, goalID = A.NavigateRoute("DungeonPreflight", stops)
 assert(started and #goals == 1, "starting the journey sets the first PathLab goal")
 assert(goals[1].map == 1 and goals[1].x == 0.2 and goals[1].title == "Stop One"
-    and goals[1].owner == "QuestRoute" and goals[1].hold == true, "goal carries stop, owner and hold")
-local cur = A.CurrentStop("QuestRoute")
+    and goals[1].owner == "DungeonPreflight" and goals[1].hold == true, "goal carries stop, owner and hold")
+local cur = A.CurrentStop("DungeonPreflight")
 assert(cur and cur.index == 1 and cur.title == "Stop One", "CurrentStop reports the active stop")
 assert(A.Active() == true, "Active while the journey runs")
-assert(select(2, A.CurrentStop("QuestRoute")) == nil, "no failure reason while active")
+assert(select(2, A.CurrentStop("DungeonPreflight")) == nil, "no failure reason while active")
 clock = 130
 emit("arrived", goalID)
 assert(#goals == 2 and goals[2].map == 2, "arrival sets the next stop's goal")
-assert(A.CurrentStop("QuestRoute").index == 2, "CurrentStop advances")
+assert(A.CurrentStop("DungeonPreflight").index == 2, "CurrentStop advances")
 -- the replaced echo of our own previous goal must not end the journey
 emit("replaced", goalID)
 assert(A.Active() == true, "stale replaced echo for the old goal is ignored")
 local secondID = goals[2].id
 emit("arrived", secondID)
-assert(#goals == 3 and goals[3].map == 3 and A.CurrentStop("QuestRoute").index == 3, "second arrival sets the third stop")
+assert(#goals == 3 and goals[3].map == 3 and A.CurrentStop("DungeonPreflight").index == 3, "second arrival sets the third stop")
 emit("arrived", goals[3].id)
-assert(A.CurrentStop("QuestRoute") == nil and select(2, A.CurrentStop("QuestRoute")) == "none",
+assert(A.CurrentStop("DungeonPreflight") == nil and select(2, A.CurrentStop("DungeonPreflight")) == "none",
     "after the last arrival no stop is current")
-local endedReason, endedAt = A.Ended("QuestRoute")
+local endedReason, endedAt = A.Ended("DungeonPreflight")
 assert(endedReason == "arrived" and endedAt == 130, "Ended reports arrived with its timestamp")
 assert(A.Active() == false, "no journey active after the last stop")
 assert(lastGoal == nil, "the final goal is cleared")
@@ -190,29 +190,29 @@ assert(sawStart and sawEnd and sawAdvance > 0, "subscribers hear start, advance 
 print("ok   PathLab journey chains goals on arrival and reports ownership")
 
 -- 5. Cancel clears the goal and ended says cancelled; foreign owner counts as active.
-started = A.NavigateRoute("QuestRoute", stops)
+started = A.NavigateRoute("DungeonPreflight", stops)
 assert(started, "journey restarts")
 local thirdGoalID = goals[#goals].id
-assert(A.Cancel("QuestRoute") == true, "Cancel succeeds")
+assert(A.Cancel("DungeonPreflight") == true, "Cancel succeeds")
 assert(cleared[#cleared] == thirdGoalID, "Cancel clears the current PathLab goal")
-local cancelled, at = A.Ended("QuestRoute")
+local cancelled, at = A.Ended("DungeonPreflight")
 assert(cancelled == "cancelled" and at == 130, "ended reports cancelled")
 emit("cleared", thirdGoalID)
-assert(A.Ended("QuestRoute") == "cancelled", "the cleared echo after our own Cancel is ignored")
+assert(A.Ended("DungeonPreflight") == "cancelled", "the cleared echo after our own Cancel is ignored")
 lastGoal = { id = 99, owner = "AnotherAddon" }
 assert(A.Active() == true, "another addon's PathLab goal counts as someone else's journey")
-assert(A.CurrentStop("QuestRoute") == nil, "a foreign goal is not our stop")
+assert(A.CurrentStop("DungeonPreflight") == nil, "a foreign goal is not our stop")
 lastGoal = { id = 100, owner = nil }
 assert(A.Active() == false, "a plain player goal is not a blocking journey")
 print("ok   cancel, foreign ownership and player goals")
 
 -- 6. External cleared/replaced of our live goal ends the journey honestly.
 lastGoal = nil
-assert(A.NavigateRoute("QuestRoute", stops), "journey restarts again")
+assert(A.NavigateRoute("DungeonPreflight", stops), "journey restarts again")
 local liveID = lastGoal.id
 lastGoal = nil   -- PathLab dropped our goal
 emit("cleared", liveID)
-local whyEnded = A.Ended("QuestRoute")
+local whyEnded = A.Ended("DungeonPreflight")
 assert(whyEnded == "cleared", "an external clear ends the journey as cleared")
 print("ok   external clear ends the journey")
 print("ok   Nav facade: heuristic fallback, own travel engine, PathLab goal chain")

@@ -27,10 +27,10 @@ _G.ForeverDungeonJournal_NS={DB={['Sunken Temple']={entrance={mapID=103,x=.4,y=.
 }}},QUEST_PREREQ_CHAINS={[1001]={{id=1000,name='First'}}},
  QUEST_PREREQ_DETAILS={[1000]={name='First',requires=40,pickup='Starter, Zone',turnin='Starter, Zone'}},
  QUEST_START_MAPS={[1000]={mapID=102,x=.3,y=.4,label='Starter',targetName='Starter'},[1001]={mapID=104,x=.6,y=.7,label='Giver',targetName='Giver'}},MAP_QUEST_PINS={}}
-local toc=assert(io.open('QuestRoute/QuestRoute.toc','r'))
+local toc=assert(io.open('DungeonPreflight/DungeonPreflight.toc','r'))
 for line in toc:lines() do
     line=line:match('^%s*(.-)%s*$')
-    if line~='' and line:sub(1,1)~='#' then assert(loadfile('QuestRoute/'..line:gsub('\\','/')))('QuestRoute',ns) end
+    if line~='' and line:sub(1,1)~='#' then assert(loadfile('DungeonPreflight/'..line:gsub('\\','/')))('DungeonPreflight',ns) end
 end
 toc:close()
 -- Fresh install: nothing is selected until the journal header picks a dungeon.
@@ -45,28 +45,28 @@ assert(not ns.SunkenTemple.lastPlan and not sent
     'Begin refuses without a dungeon and says so in chat')
 assert(ns.SunkenTemple.SetDungeon('Sunken Temple'), 'Sunken Temple can be selected')
 ns.API=function() return ShortestPathForever and ShortestPathForever.API or nil end
-SlashCmdList.QUESTROUTE('st'); pump()
+SlashCmdList.DUNGEONPREFLIGHT('st'); pump()
 assert(ns.SunkenTemple.lastPlan, 'journal-backed preview must produce a plan')
 local first=ns.SunkenTemple.lastPlan.stops[1]
 assert(first and first.npc=='Starter' and first.questIDs[1]==1000, 'route must use journal chain root rather than legacy candidates')
 assert(#ns.SunkenTemple.lastPlan.stops==1, 'do not append the entrance before prerequisites are completed')
-SlashCmdList.QUESTROUTE('go')
-assert(sent and sent.owner=='QuestRoute' and #sent.stops==1 and sent.stops[1].map==102, 'send journal action to SPF')
+SlashCmdList.DUNGEONPREFLIGHT('go')
+assert(sent and sent.owner=='DungeonPreflight' and #sent.stops==1 and sent.stops[1].map==102, 'send journal action to SPF')
 print('ok   live DJ chain frontier is sent to SPF from the player')
 
 done[1000] = true
 active = {}
 sent=nil
-SlashCmdList.QUESTROUTE('st'); pump()
+SlashCmdList.DUNGEONPREFLIGHT('st'); pump()
 assert(ns.SunkenTemple.lastPlan and ns.SunkenTemple.lastPlan.stops[1].questIDs[1] == 1001,
  'after a turn-in, the next quest in the chain becomes the pickup')
 active = {{questID=1001,isHeader=false,isComplete=true}}
-SlashCmdList.QUESTROUTE('go')
+SlashCmdList.DUNGEONPREFLIGHT('go')
 assert(sent == nil, 'changing quest state must invalidate a preview')
 print('ok   replanning advances chain; a changed quest log prevents stale journeys')
 
 sent=nil
-SlashCmdList.QUESTROUTE('back'); pump()
+SlashCmdList.DUNGEONPREFLIGHT('back'); pump()
 assert(sent and #sent.stops==1 and sent.stops[1].map==104 and sent.stops[1].handins[1]==1001,
  'after-run plan sends a completed same-location hand-in to SPF')
 print('ok   completed hand-in is recomputed from the actual current player position')
@@ -74,14 +74,14 @@ print('ok   completed hand-in is recomputed from the actual current player posit
 active={}
 done[1001] = true
 sent=nil
-SlashCmdList.QUESTROUTE('st'); pump()
-SlashCmdList.QUESTROUTE('go')
+SlashCmdList.DUNGEONPREFLIGHT('st'); pump()
+SlashCmdList.DUNGEONPREFLIGHT('go')
 assert(sent==nil, 'a completed chain must not silently send an entrance-only journey')
 print('ok   zero actionable steps do not send a guessed entrance')
 
 _G.ForeverDungeonJournal_NS=nil
 sent=nil
-SlashCmdList.QUESTROUTE('st'); pump()
+SlashCmdList.DUNGEONPREFLIGHT('st'); pump()
 assert(not ns.SunkenTemple.lastPlan and not sent, 'missing journal fails closed')
 print('ok   missing DungeonJournal fails closed')
 
@@ -94,59 +94,59 @@ _G.ForeverDungeonJournal_NS=availableJournal
 local validSpot = C_Map.GetPlayerMapPosition
 local calls=0
 ShortestPathForever.API.Estimate=function() calls=calls+1; if calls==1 then C_Map.GetPlayerMapPosition=function() return nil end end; return 10 end
-SlashCmdList.QUESTROUTE('st'); pump()
+SlashCmdList.DUNGEONPREFLIGHT('st'); pump()
 assert(not ns.SunkenTemple.lastPlan, 'moving or losing position during estimates must invalidate the plan')
 C_Map.GetPlayerMapPosition=validSpot
 print('ok   mixed or unavailable player origins are rejected')
 
 ShortestPathForever.API.Estimate=function() return nil,'loading' end
 messages={}
-SlashCmdList.QUESTROUTE('st'); pump()
+SlashCmdList.DUNGEONPREFLIGHT('st'); pump()
 assert(not ns.SunkenTemple.lastPlan and table.concat(messages,'\n'):find('loading',1,true), 'SPF refusal must propagate')
 print('ok   SPF estimate refusals are reported')
 
 ShortestPathForever.API.Estimate=function() return 10 end
-SlashCmdList.QUESTROUTE('st')
+SlashCmdList.DUNGEONPREFLIGHT('st')
 ns.SunkenTemple.Cancel(); pump()
 assert(not ns.SunkenTemple.lastPlan, 'cancelled jobs cannot overwrite state')
 print('ok   cancellation suppresses asynchronous result')
 
 local available = {[2001]=true,[2002]=true}
 C_QuestLog.IsQuestFlaggedCompleted=function(id) return not available[id] end
-SlashCmdList.QUESTROUTE('st'); pump()
+SlashCmdList.DUNGEONPREFLIGHT('st'); pump()
 assert(ns.SunkenTemple.lastPlan, 'two reachable independent steps are planned')
 available[2002]=false
 sent=nil
-SlashCmdList.QUESTROUTE('go')
+SlashCmdList.DUNGEONPREFLIGHT('go')
 assert(sent==nil, 'the completed quest must not survive the saved preview')
 print('ok   completing an independent quest invalidates the plan')
 
 available[2002]=true
-SlashCmdList.QUESTROUTE('st'); pump()
+SlashCmdList.DUNGEONPREFLIGHT('st'); pump()
 _G.ForeverDungeonJournal_NS.DB['Sunken Temple'].quests[1].faction='Horde'
 sent=nil
-SlashCmdList.QUESTROUTE('go')
+SlashCmdList.DUNGEONPREFLIGHT('go')
 assert(sent==nil, 'a changed journal eligibility must invalidate the plan')
 print('ok   changed journal eligibility invalidates the plan')
 
 _G.ForeverDungeonJournal_NS.DB['Sunken Temple'].quests[1].faction='Both'
-SlashCmdList.QUESTROUTE('st'); pump()
+SlashCmdList.DUNGEONPREFLIGHT('st'); pump()
 _G.ForeverDungeonJournal_NS.DB['Sunken Temple'].quests[1].requires=99
 sent=nil
-SlashCmdList.QUESTROUTE('go')
+SlashCmdList.DUNGEONPREFLIGHT('go')
 assert(sent==nil, 'a level change in the journal invalidates the old route')
 print('ok   changed minimum level invalidates the plan')
 
 _G.ForeverDungeonJournal_NS.DB['Sunken Temple'].quests[1].requires=1
 messages={}
-SlashCmdList.QUESTROUTE('st'); pump()
+SlashCmdList.DUNGEONPREFLIGHT('st'); pump()
 local text=table.concat(messages,'\n')
 assert(text:find('not a complete',1,true) or text:find('incomplete',1,true), 'current frontier must not masquerade as full journey')
 print('ok   the frontier is identified as a partial plan')
 
 _G.ForeverDungeonJournal_NS.DB['Sunken Temple'].quests[1].pickup='Another location'
 sent=nil
-SlashCmdList.QUESTROUTE('go')
+SlashCmdList.DUNGEONPREFLIGHT('go')
 assert(sent==nil, 'changing the journal pickup label must invalidate a preview')
 print('ok   a changed journal pickup invalidates the plan')
 
@@ -162,14 +162,14 @@ active = {}
 local dungeonList = ns.SunkenTemple.DungeonList()
 assert(#dungeonList == 2 and dungeonList[1] == 'Deadmines' and dungeonList[2] == 'Sunken Temple',
     'dungeon list must come from the journal DB, sorted')
-SlashCmdList.QUESTROUTE('st'); pump()
+SlashCmdList.DUNGEONPREFLIGHT('st'); pump()
 assert(ns.SunkenTemple.lastPlan, 'Sunken Temple plan exists before switching')
 assert(ns.SunkenTemple.SetDungeon('Deadmines'), 'switching dungeon succeeds')
 assert(ns.SunkenTemple.DungeonName() == 'Deadmines', 'selected dungeon is reported')
 assert(not ns.SunkenTemple.lastPlan and not ns.SunkenTemple.lastActions,
     'switching dungeon clears the previous plan')
 messages = {}
-SlashCmdList.QUESTROUTE('st'); pump()
+SlashCmdList.DUNGEONPREFLIGHT('st'); pump()
 assert(ns.SunkenTemple.lastPlan and ns.SunkenTemple.lastPlan.stops[1]
     and ns.SunkenTemple.lastPlan.stops[1].questIDs[1] == 3001,
     'plan must follow the selected dungeon, not Sunken Temple')
@@ -177,30 +177,56 @@ assert(table.concat(messages, '\n'):find('Deadmines before: planning', 1, true),
     'chat plan header must name the selected dungeon')
 assert(ns.SunkenTemple.SetDungeon('Sunken Temple'), 'switching back succeeds')
 assert(not ns.SunkenTemple.lastPlan, 'switching back clears the Deadmines plan')
-SlashCmdList.QUESTROUTE('st'); pump()
+SlashCmdList.DUNGEONPREFLIGHT('st'); pump()
 assert(ns.SunkenTemple.lastPlan and #ns.SunkenTemple.lastPlan.stops == 2,
     'Sunken Temple planning works again after switching back')
 print('ok   dungeon switching replans against the selected dungeon only')
 
 -- Reload: the chosen dungeon persists, and a saved plan restores only for
 -- the dungeon it was planned for (older saves with no dungeon are dropped).
-_G.QuestRouteDB = { dungeon = 'Deadmines', savedState = { dungeon = 'Deadmines', plan = { marker = true } } }
+_G.DungeonPreflightDB = { dungeon = 'Deadmines', savedState = { dungeon = 'Deadmines', plan = { marker = true } } }
 ns.SunkenTemple.currentDungeon = nil
 ns.SunkenTemple.lastPlan = nil
 ns.SunkenTemple.RestoreSaved()
 assert(ns.SunkenTemple.DungeonName() == 'Deadmines', 'selected dungeon restored after reload')
 assert(ns.SunkenTemple.lastPlan and ns.SunkenTemple.lastPlan.marker, 'matching saved plan restored')
-_G.QuestRouteDB = { dungeon = 'Deadmines', savedState = { dungeon = 'Sunken Temple', plan = { marker = true } } }
+_G.DungeonPreflightDB = { dungeon = 'Deadmines', savedState = { dungeon = 'Sunken Temple', plan = { marker = true } } }
 ns.SunkenTemple.currentDungeon = nil
 ns.SunkenTemple.lastPlan = nil
 ns.SunkenTemple.RestoreSaved()
 assert(ns.SunkenTemple.DungeonName() == 'Deadmines', 'selected dungeon restored')
-assert(ns.SunkenTemple.lastPlan == nil and _G.QuestRouteDB.savedState == nil,
+assert(ns.SunkenTemple.lastPlan == nil and _G.DungeonPreflightDB.savedState == nil,
     'a saved plan for another dungeon is discarded')
-_G.QuestRouteDB = { savedState = { plan = { marker = true } } }
+_G.DungeonPreflightDB = { savedState = { plan = { marker = true } } }
 ns.SunkenTemple.currentDungeon = nil
 ns.SunkenTemple.lastPlan = nil
 ns.SunkenTemple.RestoreSaved()
 assert(ns.SunkenTemple.DungeonName() == nil and ns.SunkenTemple.lastPlan == nil,
     'no saved dungeon stays on the empty state; legacy plan dropped')
 print('ok   selected dungeon and its own saved plan persist across reloads')
+
+-- 0.8.61 rename: /dp is the command, /qr and /questroute stay legacy aliases.
+assert(SLASH_DUNGEONPREFLIGHT1 == '/dp' and SLASH_DUNGEONPREFLIGHT2 == '/dungeonpreflight'
+    and SLASH_DUNGEONPREFLIGHT3 == '/qr' and SLASH_DUNGEONPREFLIGHT4 == '/questroute',
+    'slash commands: /dp primary, /qr and /questroute legacy aliases')
+assert(type(SlashCmdList.DUNGEONPREFLIGHT) == 'function', 'slash handler registered under the new name')
+
+-- The addon was QuestRoute up to 0.8.60-dev. A player who copied the old saved
+-- variables file to DungeonPreflight.lua still loads a QuestRouteDB global;
+-- BindDB migrates missing keys once and drops the old global.
+DungeonPreflightDB = nil
+_G.QuestRouteDB = { dungeon = 'Deadmines', hudPos = { 'TOP', 'TOP', 5, -9 },
+    savedState = { dungeon = 'Deadmines', plan = { marker = true } } }
+ns.BindDB()
+assert(type(DungeonPreflightDB) == 'table' and DungeonPreflightDB.dungeon == 'Deadmines'
+    and DungeonPreflightDB.hudPos[3] == 5
+    and DungeonPreflightDB.savedState and DungeonPreflightDB.savedState.plan.marker == true,
+    'legacy QuestRouteDB migrates into DungeonPreflightDB')
+assert(QuestRouteDB == nil, 'legacy global is dropped after migration')
+DungeonPreflightDB = { dungeon = 'Sunken Temple' }
+_G.QuestRouteDB = { dungeon = 'Deadmines', hudPos = { 'TOP', 'TOP', 1, 2 } }
+ns.BindDB()
+assert(DungeonPreflightDB.dungeon == 'Sunken Temple' and DungeonPreflightDB.hudPos[3] == 1,
+    'existing new keys win; missing keys are filled from the legacy table')
+assert(QuestRouteDB == nil, 'legacy global is dropped after merging')
+print('ok   legacy QuestRouteDB migrates once; /qr stays a slash alias')

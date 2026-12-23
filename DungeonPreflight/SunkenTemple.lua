@@ -214,7 +214,7 @@ function Sunken.Read()
     if not ns.JournalData then return nil, "DungeonJournal adapter unavailable" end
     local name = Sunken.currentDungeon
     if type(name) ~= "string" or name == "" then
-        return nil, "No dungeon selected - open Dungeon Journal and press QuestRoute in its header"
+        return nil, "No dungeon selected - open Dungeon Journal and press Dungeon Preflight in its header"
     end
     return ns.JournalData.Read(name)
 end
@@ -241,7 +241,7 @@ function Sunken.SetDungeon(name)
     -- A live watch or journey belongs to the previous dungeon; stopping it
     -- here also clears the stored plan so the panel cannot show stale stops.
     Sunken.Cancel()
-    local db = _G.QuestRouteDB
+    local db = _G.DungeonPreflightDB
     if type(db) == "table" then db.dungeon = name end
     return true
 end
@@ -254,7 +254,7 @@ function Sunken.Actions(snapshot, phase)
 end
 
 local function persistState()
-    local db = _G.QuestRouteDB
+    local db = _G.DungeonPreflightDB
     if type(db) ~= "table" then return end
     if Sunken.lastPlan or Sunken.lastActions or Sunken.lastForecast or Sunken.lastHearth then
         db.savedState = { dungeon = Sunken.currentDungeon, plan = Sunken.lastPlan,
@@ -265,7 +265,7 @@ local function persistState()
 end
 
 function Sunken.RestoreSaved()
-    local db = _G.QuestRouteDB
+    local db = _G.DungeonPreflightDB
     if type(db) ~= "table" then return end
     if not Sunken.currentDungeon and type(db.dungeon) == "string" and db.dungeon ~= "" then
         Sunken.currentDungeon = db.dungeon
@@ -321,7 +321,7 @@ local function actionKey(plan)
 end
 
 -- ---------------------------------------------------------------------------
--- Panel preview watch: while a plan is on screen and no QuestRoute journey
+-- Panel preview watch: while a plan is on screen and no Dungeon Preflight journey
 -- is running, quest progress must still move steps between NEXT, DONE and
 -- IN PROGRESS. It never navigates and never takes ownership of PathLab: it
 -- only recomputes the preview (re-pricing only when the stop set changed).
@@ -493,7 +493,7 @@ function Sunken.Begin(phase, sendOnReady, opts)
         ns.Print(fmt, ...)
     end
     if not sendOnReady and not opts.automatic and ns.AutoReplan and ns.AutoReplan.IsWatching() then
-        say("QuestRoute journey is active; its automatic updates remain on. Cancel it before a new preview.")
+        say("Dungeon Preflight journey is active; its automatic updates remain on. Cancel it before a new preview.")
         return
     end
     -- Cancel() clears lastPlan; keep the previous priced plan to recognise the
@@ -507,7 +507,7 @@ function Sunken.Begin(phase, sendOnReady, opts)
         if opts.done then opts.done(ok, reason) end
     end
     if type(Sunken.currentDungeon) ~= "string" or Sunken.currentDungeon == "" then
-        say("No dungeon selected. Open Dungeon Journal and press the QuestRoute button in its header.")
+        say("No dungeon selected. Open Dungeon Journal and press the Dungeon Preflight button in its header.")
         finish(false, "no_dungeon")
         return
     end
@@ -555,7 +555,7 @@ function Sunken.Begin(phase, sendOnReady, opts)
         if opts.automatic and ns.AutoReplan then
             local cleared, why = ns.AutoReplan.ClearEmpty()
             if not cleared then
-                say("Could not clear the outdated QuestRoute journey: %s", tostring(why))
+                say("Could not clear the outdated Dungeon Preflight journey: %s", tostring(why))
                 finish(false, why)
                 return
             end
@@ -640,7 +640,7 @@ function Sunken.Begin(phase, sendOnReady, opts)
             finish(sent, failure)
         else
             if ensurePreviewFrame then ensurePreviewFrame() end
-            say("Use the Go button or /qr go to start the journey."); finish(true)
+            say("Use the Go button or /dp go to start the journey."); finish(true)
         end
     end, onProgress)
 end
@@ -655,13 +655,13 @@ function Sunken.ReplanAndGo()
     if ns.AutoReplan and ns.AutoReplan.IsWatching() and ns.AutoReplan.Phase() == "before" then
         local api = ns.API()
         local readOK, stop, reason
-        if api and type(api.CurrentStop) == "function" then readOK, stop, reason = pcall(api.CurrentStop, "QuestRoute") end
+        if api and type(api.CurrentStop) == "function" then readOK, stop, reason = pcall(api.CurrentStop, "DungeonPreflight") end
         if not readOK or reason == "loading" then
             ns.Print("Routing ownership is unavailable; the current watch is unchanged.")
             return
         end
         if stop then
-            ns.Print("QuestRoute journey is already active; automatic updates remain on.")
+            ns.Print("Dungeon Preflight journey is already active; automatic updates remain on.")
             return
         end
     end
@@ -686,11 +686,11 @@ end
 
 function Sunken.Send(automatic, reuse)
     if not automatic and ns.AutoReplan and ns.AutoReplan.IsWatching() then
-        ns.Print("QuestRoute journey is already active; automatic updates remain on.")
+        ns.Print("Dungeon Preflight journey is already active; automatic updates remain on.")
         return false, "already_active"
     end
     if type(Sunken.currentDungeon) ~= "string" or Sunken.currentDungeon == "" then
-        ns.Print("No dungeon selected. Open Dungeon Journal and press the QuestRoute button in its header.")
+        ns.Print("No dungeon selected. Open Dungeon Journal and press the Dungeon Preflight button in its header.")
         return false, "no_dungeon"
     end
     local plan = Sunken.lastPlan
@@ -735,7 +735,7 @@ function Sunken.Send(automatic, reuse)
         if st.handins and #st.handins > 0 then target.handins = st.handins end
         stops[#stops + 1] = target
     end
-    local ok, reason = api.NavigateRoute("QuestRoute", stops)
+    local ok, reason = api.NavigateRoute("DungeonPreflight", stops)
     if ok then
         local nav = ns.Nav
         if nav and nav.PathLab and nav.PathLab() then

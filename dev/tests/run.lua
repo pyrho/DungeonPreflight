@@ -1,7 +1,7 @@
--- Offline harness for Quest Route: a fake client plus a fake Shortest Path Forever.
+-- Offline harness for Dungeon Preflight: a fake client plus a fake Shortest Path Forever.
 -- Run: lua5.1 tests/run.lua  (from the addon folder)
 
-local SRC = arg[1] or "QuestRoute"
+local SRC = arg[1] or "DungeonPreflight"
 
 -- ---------- fake client ----------
 local out = {}
@@ -72,7 +72,7 @@ ShortestPathForever = {
 local ns = {}
 local function loadf(name)
     local chunk = assert(loadfile(SRC .. "/" .. name))
-    chunk("QuestRoute", ns)
+    chunk("DungeonPreflight", ns)
 end
 loadf("Core.lua")
 loadf("Nav.lua")
@@ -146,7 +146,7 @@ ok(bad == 0, "every stop has a map id and 0-100 coordinates")
 -- navigate: normalized coordinates, one stop per planned stop
 out = {}
 ns.Go()
-ok(sent ~= nil and sent.owner == "QuestRoute", "/qr go sent a route owned by QuestRoute")
+ok(sent ~= nil and sent.owner == "DungeonPreflight", "/dp go sent a route owned by DungeonPreflight")
 ok(sent and #sent.stops == #ns.PLAN.orderBefore, "route has one stop per pickup stop")
 local norm = true
 for _, s in ipairs(sent.stops) do

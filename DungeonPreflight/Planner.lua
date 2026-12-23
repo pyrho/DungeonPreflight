@@ -4,7 +4,7 @@ local addonName, ns = ...
 -- Costs come from Shortest Path Forever's own travel estimates, so flights, boats,
 -- portals and the tram are already in the numbers. Ordering is nearest-neighbour
 -- from a handful of seeds, keeping quest-chain order; nothing is sent to the client
--- until /qr go and /qr back.
+-- until /dp go and /dp back.
 
 -- Routing API: Nav.lua owns the facade (own travel-cost engine + PathLab
 -- journey). ns.API stays replaceable by tests.
@@ -401,7 +401,7 @@ function ns.Plan(dun)
         ns.Print("|cff7f7f7fNot shown:|r %s", table.concat(bits, ", "))
     end
     for _, note in ipairs(notes) do ns.Print("|cff7f7f7fnote:|r %s", note) end
-    ns.Print("/qr go for the pickups, /qr back for the hand-ins.")
+    ns.Print("/dp go for the pickups, /dp back for the hand-ins.")
 
     PLAN.dun, PLAN.before, PLAN.after = dun, before, after
     PLAN.orderBefore, PLAN.orderAfter = orderBefore, orderAfter
@@ -427,7 +427,7 @@ local function sendStops(order_, list, label)
             title = title, tooltip = table.concat(tooltip, "\n"),
         }
     end
-    local ok, why = A.NavigateRoute("QuestRoute", out)
+    local ok, why = A.NavigateRoute("DungeonPreflight", out)
     if ok then
         ns.Print("%s: %d stops sent to PathLab.", label, #out)
     else
@@ -437,12 +437,12 @@ local function sendStops(order_, list, label)
 end
 
 function ns.Go()
-    if not PLAN.dun then ns.Print("Plan a dungeon first: /qr bfd"); return end
+    if not PLAN.dun then ns.Print("Plan a dungeon first: /dp bfd"); return end
     sendStops(PLAN.orderBefore, PLAN.before, "Pickups")
 end
 
 function ns.Back()
-    if not PLAN.dun then ns.Print("Plan a dungeon first: /qr bfd"); return end
+    if not PLAN.dun then ns.Print("Plan a dungeon first: /dp bfd"); return end
     if #PLAN.orderAfter == 0 then ns.Print("Nothing to hand in outside for this plan."); return end
     sendStops(PLAN.orderAfter, PLAN.after, "Hand-ins")
 end
@@ -450,8 +450,8 @@ end
 function ns.Clear()
     local A = API()
     if A and A.Cancel then
-        if A.Cancel("QuestRoute") then ns.Print("Journey cancelled.")
-        else ns.Print("No active QuestRoute journey was cancelled.") end
+        if A.Cancel("DungeonPreflight") then ns.Print("Journey cancelled.")
+        else ns.Print("No active Dungeon Preflight journey was cancelled.") end
     else
         ns.Print("The routing API is not answering.")
     end

@@ -1,10 +1,10 @@
 local addonName, ns = ...
 
--- Quest Route: replans a running journey after quest progress.
+-- Dungeon Preflight: replans a running journey after quest progress.
 --
 -- Guidance only. This module never clicks, moves, fights or calls NavigateRoute by itself:
 -- it watches the quest log and the regen state, then asks the parent's job to price and
--- send a fresh route owned by "QuestRoute". The default job is Sunken.Begin(phase, true);
+-- send a fresh route owned by "DungeonPreflight". The default job is Sunken.Begin(phase, true);
 -- a parent with its own async planner passes opts.job(phase, done).
 --
 -- Nothing runs on OnUpdate. Work happens on quest events and on one-shot C_Timer.After
@@ -16,7 +16,7 @@ local addonName, ns = ...
 --   nil, "none" + Active() == false        our journey ended; Ended(OWNER) says why
 --   nil, "none" + Active() == true         someone else's journey: never hijack, stop watching
 --   nil, "loading"                         routing API not ready yet: ask again, then suspend
--- A quest event may only send when this watch has seen the journey belong to QuestRoute at
+-- A quest event may only send when this watch has seen the journey belong to DungeonPreflight at
 -- least once, so an untrusted nil owner with no history never triggers a replan.
 --
 -- Interface (for the parent):
@@ -35,13 +35,13 @@ local addonName, ns = ...
 --   AutoReplan.IsWatching/Phase/Status/LastSuspension
 --
 -- The parent must call Stop() wherever the player deliberately leaves the journey
--- (/qr clear, a new plan, closing the prototype) so guidance is never restarted behind
--- the player's back. AutoReplan.lua belongs in QuestRoute.toc after LiveRoute.lua.
+-- (/dp clear, a new plan, closing the prototype) so guidance is never restarted behind
+-- the player's back. AutoReplan.lua belongs in DungeonPreflight.toc after LiveRoute.lua.
 
 local AutoReplan = {}
 ns.AutoReplan = AutoReplan
 
-local OWNER = "QuestRoute"
+local OWNER = "DungeonPreflight"
 AutoReplan.OWNER = OWNER
 
 local QUEST_EVENTS = {
@@ -190,7 +190,7 @@ defer = function(w, reason)
     if w.probes > w.options.maxProbes then
         local A = api()
         if A and type(A.Cancel) == "function" then pcall(A.Cancel, OWNER) end
-        return suspend(w, "no trustworthy QuestRoute journey (" .. tostring(reason) .. ")")
+        return suspend(w, "no trustworthy Dungeon Preflight journey (" .. tostring(reason) .. ")")
     end
     w.dirty = true
     schedule(w, w.options.probeDelay)
@@ -260,7 +260,7 @@ plan = function(w)
     if not A then return suspend(w, "routing API unavailable") end
 
     if guidanceBlocked(A) then
-        return suspend(w, "guidance is unavailable or paused; start QuestRoute again to resume")
+        return suspend(w, "guidance is unavailable or paused; start Dungeon Preflight again to resume")
     end
 
     local stop, reason = A.CurrentStop(OWNER)
@@ -334,7 +334,7 @@ local function onSpfChange(w, changes)
         if reason == "loading" then return end
         if A.Active() then return suspend(w, "ownership lost: another journey is active") end
         if w.empty and type(changes) == "table" and changes.started then
-            return suspend(w, "another journey started while QuestRoute was waiting")
+            return suspend(w, "another journey started while Dungeon Preflight was waiting")
         end
         if A.Ended(OWNER) == "replaced" then
             return suspend(w, "ownership lost: another journey replaced ours")
@@ -388,7 +388,7 @@ function AutoReplan.Start(phase, options)
     local readOK, stop, reason = pcall(A.CurrentStop, OWNER)
     if not readOK then return nil, "routing ownership unavailable" end
     if opts.initialEmpty == true and (stop or reason == "loading") then
-        return nil, stop and "a QuestRoute journey is already active" or "routing API is still loading"
+        return nil, stop and "a Dungeon Preflight journey is already active" or "routing API is still loading"
     end
     if stop then
         w.everOwned = true
@@ -407,7 +407,7 @@ function AutoReplan.Start(phase, options)
             w.empty = true
             w.initialEnded, w.initialEndedAt = ended, endedAt
         elseif not w.everOwned then
-            return nil, "no QuestRoute journey to replan"
+            return nil, "no Dungeon Preflight journey to replan"
         end
     end
 

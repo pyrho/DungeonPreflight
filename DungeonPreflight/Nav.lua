@@ -1,16 +1,16 @@
 local addonName, ns = ...
 
--- Nav: QuestRoute's routing backend.
+-- Nav: DungeonPreflight's routing backend.
 --
 -- One contract (the v2.x facade the planner, auto-replan and UI already
 -- speak: Estimate, PlanRoute, NavigateRoute, Cancel, CurrentStop, Active,
 -- Ended, Guidance, Journey, Subscribe):
---   * the cost oracle is QuestRoute's own travel engine (Travel/Engine.lua
+--   * the cost oracle is DungeonPreflight's own travel engine (Travel/Engine.lua
 --     over the vendored travel data: flights, boats, zeppelins, tram, lifts,
 --     portals, teleports and baked walks). A zone-distance heuristic is the
 --     last-resort fallback when the engine or C_Map cannot answer;
 --   * PathLab (PathlabAPI v3+) is the preferred journey driver when the
---     addon is installed: QuestRoute keeps the stop list and sets PathLab
+--     addon is installed: DungeonPreflight keeps the stop list and sets PathLab
 --     goals one stop at a time (hold=true), advancing on PathLab's "arrived"
 --     event, clearing the goal on cancel/finish.
 --   * Without PathLab the journey falls back to native map pins: one
@@ -21,10 +21,10 @@ local addonName, ns = ...
 
 local Nav = {}
 ns.Nav = Nav
-local OWNER = "QuestRoute"
+local OWNER = "DungeonPreflight"
 Nav.OWNER = OWNER
 
--- Own cost oracle (QuestRoute/Travel/Engine.lua over the vendored travel
+-- Own cost oracle (DungeonPreflight/Travel/Engine.lua over the vendored travel
 -- data): prices stop pairs; a nil answer falls back to the zone heuristic.
 -- Exposed on Nav.TravelSeconds, the one seam tests replace.
 local function travelSeconds(from, to)
@@ -51,7 +51,7 @@ local function isFraction(v)
 end
 
 -- TravelReady() reports whether the own travel engine can answer right now
--- (the journal probe and /qr probe print its state).
+-- (the journal probe and /dp probe print its state).
 function Nav.TravelReady()
     local Travel = ns.Travel
     if not (Travel and type(Travel.WorldPoint) == "function" and type(Travel.Context) == "function") then

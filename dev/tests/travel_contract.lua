@@ -16,7 +16,7 @@ C_Map = {
 C_QuestLog = { GetNumQuestLogEntries = function() return 0 end }
 local function fraction(v) return type(v) == "number" and v >= 0 and v <= 1 end
 for _, file in ipairs({ "Core.lua", "Nav.lua", "Planner.lua" }) do
-    assert(loadfile("QuestRoute/" .. file))("QuestRoute", ns)
+    assert(loadfile("DungeonPreflight/" .. file))("DungeonPreflight", ns)
 end
 -- Intercept the own oracle seam: planner coordinates must be 0-1 fractions.
 ns.Nav.TravelSeconds = function(from, to)

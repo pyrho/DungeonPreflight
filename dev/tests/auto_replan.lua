@@ -1,4 +1,4 @@
--- Auto-replan: quest-event replanning of an active QuestRoute SPF journey.
+-- Auto-replan: quest-event replanning of an active DungeonPreflight SPF journey.
 -- Run from the project root: lua5.1 dev/tests/auto_replan.lua
 --
 -- Every fixture is synthetic: one fake client, one fake SPF contract and a virtual clock.
@@ -88,12 +88,12 @@ resetSpf()
 local api = {
     version = 2, minor = 18,
     CurrentStop = function(owner)
-        assert(owner == "QuestRoute", "CurrentStop owner")
+        assert(owner == "DungeonPreflight", "CurrentStop owner")
         return spf.stop, spf.stopReason
     end,
     Active = function() return spf.active end,
     Ended = function(owner)
-        assert(owner == "QuestRoute", "Ended owner")
+        assert(owner == "DungeonPreflight", "Ended owner")
         return spf.ended, spf.endedReason
     end,
     Subscribe = function(callback)
@@ -130,7 +130,7 @@ local function reset()
     logEntries = {}
 end
 
-assert(loadfile("QuestRoute/AutoReplan.lua"))("QuestRoute", ns)
+assert(loadfile("DungeonPreflight/AutoReplan.lua"))("DungeonPreflight", ns)
 local AutoReplan = ns.AutoReplan
 
 -- ---------- assertions ----------
@@ -178,7 +178,7 @@ ok(select(2, AutoReplan.Start("before", { job = job })) == "another journey is a
 ok(not AutoReplan.IsWatching() and #registered() == 0, "and registers nothing for it")
 
 reset()
-ok(select(2, AutoReplan.Start("before", { job = job })) == "no QuestRoute journey to replan",
+ok(select(2, AutoReplan.Start("before", { job = job })) == "no Dungeon Preflight journey to replan",
     "start refuses an untrusted nil owner with no journey history")
 ok(not AutoReplan.IsWatching(), "and does not watch it")
 
