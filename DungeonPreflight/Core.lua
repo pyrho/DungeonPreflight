@@ -1,5 +1,10 @@
 local addonName, ns = ...
 
+-- Reachable as _G.DungeonPreflight (Facteur's _G.Facteur precedent): the
+-- wowlua emulator tests inject mock plan data through ns.SunkenTemple, and
+-- nothing else reads this global.
+_G.DungeonPreflight = ns
+
 -- Dungeon Preflight: plans the order to take and hand in a dungeon's quests.
 -- No secure calls, no automation: it prints a plan and asks Shortest Path Forever to guide it.
 

@@ -27,6 +27,9 @@ lua5.1 dev/tests/travel_engine.lua | tail -1
 lua5.1 dev/tests/travel_context.lua | tail -1
 for f in DungeonPreflight/*.lua DungeonPreflight/Travel/*.lua dev/tests/*.lua; do luac5.1 -p "$f"; done
 bash /home/pyrho/projects/facteur/tools/harness/foreverrules.sh DungeonPreflight | tail -1
+# Emulated-client UI layer (dev/wowlua): real Blizzard UI, /dp click path,
+# mock plan data. Screenshot goldens SKIP on texture-less machines.
+bash dev/wowlua/run.sh | tail -3
 echo "== zip $ver"
 rm -f "DungeonPreflight-$ver.zip"
 python3 - "$ver" <<'EOF'

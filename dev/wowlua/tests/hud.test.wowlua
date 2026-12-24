@@ -1,0 +1,75 @@
+-- Dungeon Preflight HUD, in the emulated WoW Forever client. The HUD really
+-- builds and really shows the next step of a mock plan (no live PathLab goal
+-- is needed: preview state reads SunkenTemple.lastPlan.stops[1]).
+--
+-- Rules: every test ends with expect(#mock.errors()).toBe(0); screenshot
+-- goldens are blessed only after a human LOOKED at them, and on a machine
+-- without the client's texture data they print as a visible SKIP.
+
+import test, beforeEach, expect, config, skip from "wowlua:test"
+import * as mock from "wowlua:mock"
+import * as machine from "./machine"
+
+config({ profile = "default" })
+
+local function hud()
+    return _G["DungeonPreflightHudFrame"]
+end
+
+local function ns()
+    return _G["DungeonPreflight"]
+end
+
+local function shownFontTexts(root)
+    local out = {}
+    for _, r in ipairs({ root:GetRegions() }) do
+        if r:GetObjectType() == "FontString" and r:IsShown() and r.GetText and r:GetText() ~= "" then
+            out[#out + 1] = r:GetText()
+        end
+    end
+    return out
+end
+
+local function hasText(root, needle)
+    for _, t in ipairs(shownFontTexts(root)) do
+        if t:find(needle, 1, true) then return true end
+    end
+    return false
+end
+
+@beforeEach
+local function reset()
+    local f = hud()
+    if f and f:IsShown() then f:Hide() end
+    ns().SunkenTemple.lastPlan = nil
+end
+
+@test("HUD with a mock plan shows the next stop")
+local function nextStop()
+    ns().SunkenTemple.lastPlan = { seconds = 1622, origin = { z = 1444, x = 45.144, y = 25.366 },
+        stops = {
+            { z = 1425, x = 57.6, y = 86.8, npc = "Ancient Egg",
+                actions = { "objective: The Ancient Egg" }, questIDs = { 3447 } },
+            { z = 1444, x = 48.4, y = 50.2, npc = "Lord Grayson Shadowbreaker",
+                actions = { "take Chillwind Point" }, questIDs = { 9001 } },
+        } }
+    ns().Hud.Refresh()
+    expect(#mock.errors()).toBe(0)
+    expect(hud()).toBeTruthy()
+    expect(hud()).toBeShown()
+    expect(hasText(hud(), "Ancient Egg")).toBe(true)
+end
+
+@test("screenshot: HUD with mock plan at 2560x1440 / UI scale 0.65")
+local function shot()
+    ns().SunkenTemple.lastPlan = { seconds = 1622, origin = { z = 1444, x = 45.144, y = 25.366 },
+        stops = {
+            { z = 1425, x = 57.6, y = 86.8, npc = "Ancient Egg",
+                actions = { "objective: The Ancient Egg" }, questIDs = { 3447 } },
+        } }
+    ns().Hud.Refresh()
+    expect(hud()).toMatchScreenshot("hud-plan")
+    expect(#mock.errors()).toBe(0)
+end
+
+if not machine.clientTextures then skip(machine.pixelReason)(shot) end

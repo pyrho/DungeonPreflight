@@ -1,0 +1,179 @@
+-- Dungeon Preflight panel, in the emulated WoW Forever client (real Blizzard
+-- UI, real click path). This is the layer the strict-stub suites cannot give:
+-- /dp really opens the panel, the frame really builds, and a screenshot really
+-- draws it -- with mock plan data injected through ns.SunkenTemple (never a
+-- live DungeonJournal read).
+--
+-- Rules (the layer's lessons, from Facteur's tools/wowlua):
+--  * every test starts from a CLOSED panel (the file shares one client)
+--  * every test ends with expect(#mock.errors()).toBe(0) -- a throw is the failure
+--  * a screenshot golden is only blessed after someone LOOKED at it (BLESS=1
+--    writes it, then vision-check the PNG); on a machine without the client's
+--    texture data the golden prints as a visible SKIP, never a pass on magenta
+--    placeholders (tests/machine.wowlua, written by stage.sh).
+
+import test, beforeEach, expect, config, skip from "wowlua:test"
+import * as mock from "wowlua:mock"
+import * as machine from "./machine"
+
+config({ profile = "default" })
+
+local function panel()
+    return _G["DungeonPreflightSunkenFrame"]
+end
+
+local function ns()
+    return _G["DungeonPreflight"]
+end
+
+local function shownFontTexts(root)
+    local out = {}
+    local function walk(f)
+        if f.GetRegions then
+            for _, r in ipairs({ f:GetRegions() }) do
+                if r:GetObjectType() == "FontString" and r:IsShown() and r.GetText and r:GetText() ~= "" then
+                    out[#out + 1] = r:GetText()
+                end
+            end
+        end
+        if f.GetChildren then
+            for _, c in ipairs({ f:GetChildren() }) do walk(c) end
+        end
+    end
+    walk(root)
+    return out
+end
+
+local function hasText(root, needle)
+    for _, t in ipairs(shownFontTexts(root)) do
+        if t:find(needle, 1, true) then return true end
+    end
+    return false
+end
+
+-- C_Map stub: two continents under one world, zone rects on the continent,
+-- one art layer of 8 tiles -- the same shape dev/tests/sunken_ui.lua uses, so
+-- the continent map really draws in the emulator.
+-- Enum.UIMapType already exists in the emulated client with the real values;
+-- only the C_Map functions are overridden, one field at a time (wowlua
+-- type-checks whole-table assignment of client globals).
+local mapInfos = {
+    [1444] = { mapID = 1444, name = "Stormwind City", mapType = 2, parentMapID = 1450, flags = 0 },
+    [1425] = { mapID = 1425, name = "The Hinterlands", mapType = 2, parentMapID = 1450, flags = 0 },
+    [1446] = { mapID = 1446, name = "Tanaris", mapType = 2, parentMapID = 1452, flags = 0 },
+    [1450] = { mapID = 1450, name = "Eastern Kingdoms", mapType = 1, parentMapID = 1451, flags = 0 },
+    [1452] = { mapID = 1452, name = "Kalimdor", mapType = 1, parentMapID = 1451, flags = 0 },
+    [1451] = { mapID = 1451, name = "Azeroth", mapType = 0, parentMapID = 0, flags = 0 },
+}
+local mapRects = {
+    [1444] = { 0.08, 0.24, 0.28, 0.50 },
+    [1425] = { 0.52, 0.70, 0.04, 0.24 },
+    [1446] = { 0.45, 0.60, 0.30, 0.45 },
+}
+local worldRects = {
+    [1444] = { 0.30, 0.34, 0.40, 0.48 },
+    [1425] = { 0.42, 0.47, 0.30, 0.38 },
+    [1450] = { 0.28, 0.50, 0.25, 0.55 },
+    [1452] = { 0.08, 0.20, 0.50, 0.72 },
+}
+C_Map.GetMapInfo = function(id) return mapInfos[id] end
+C_Map.GetMapRectOnMap = function(id, top)
+    local r
+    if top == 1451 then r = worldRects[id]
+    elseif top == 1450 or top == 1452 then r = mapRects[id]
+    else r = mapRects[id] or worldRects[id] end
+    if r then return r[1], r[2], r[3], r[4] end
+    return nil
+end
+C_Map.GetMapArtLayers = function()
+    return { { layerWidth = 1000, layerHeight = 500, tileWidth = 250, tileHeight = 250, minScale = 1, maxScale = 8, additionalZoomSteps = 0 } }
+end
+C_Map.GetMapArtLayerTextures = function() return { 11, 12, 13, 14, 15, 16, 17, 18 } end
+
+-- The mock priced plan (same shape as dev/tests/sunken_ui.lua): two stops,
+-- flight/walk/boat/teleport travel, inside + locked + done sections.
+local function mockPlan()
+    ns().SunkenTemple.SetDungeon("Sunken Temple")
+    local eggStop = { z = 1425, x = 57.6, y = 86.8, npc = "Ancient Egg",
+        actions = { "objective: The Ancient Egg" }, questIDs = { 3447 } }
+    local graysonStop = { z = 1444, x = 48.4, y = 50.2, npc = "Lord Grayson Shadowbreaker",
+        actions = { "take Chillwind Point" }, questIDs = { 9001 } }
+    ns().SunkenTemple.lastActions = {
+        dungeonName = "Sunken Temple",
+        stops = { graysonStop, eggStop },
+        completed = { { id = 1, name = "Muigin and Larion" } },
+        inProgress = { { id = 3447, name = "The Ancient Egg", code = "objective_outside", routable = true } },
+        inside = { { id = 4, name = "The Essence of Eraniku", kind = "take" } },
+        snapshotWarnings = { "quest 3447: turn-in text differs from inside pin" },
+        counts = { completed = 1, stops = 2, quests = 25 },
+    }
+    ns().SunkenTemple.lastForecast = { steps = {
+        { id = 5, name = "To The Hinterlands", kind = "take", future = true,
+            location = { kind = "outside", z = 1444, x = 69.5, y = 40.4, npc = "Brohann Caskbelly" } },
+    } }
+    ns().SunkenTemple.lastPlan = { seconds = 1622, origin = { z = 1444, x = 45.144, y = 25.366 },
+        stops = { eggStop, graysonStop },
+        travel = {
+            [1] = { { mode = "flight", text = "Fly to Stormwind City", seconds = 125,
+                      from = { z = 1425, x = 50, y = 50 }, to = { z = 1444, x = 20, y = 40 } } },
+            [2] = { { mode = "walk", text = "Walk to the Ancient Egg", seconds = 65 },
+                    { mode = "boat", text = "Boat to Menethil Harbor", seconds = 180,
+                      from = { z = 1425, x = 55, y = 55 }, to = { z = 1444, x = 15, y = 45 } } },
+        } }
+    ns().SunkenTemple.lastHearth = { action = "bind", zone = 1444, zoneName = "Stormwind City",
+        stopIndex = 2, npc = "Brohann Caskbelly", when = "stop", dungeon = "Sunken Temple",
+        inn = { name = "Innkeeper Shyria", z = 1444, x = 31.0, y = 43.5 },
+        sameZoneHands = 1, saving = 600, priced = true, stopCount = 2 }
+end
+
+@beforeEach
+local function reset()
+    local f = panel()
+    if f and f:IsShown() then f:Hide() end
+    ns().SunkenTemple.lastPlan, ns().SunkenTemple.lastActions,
+    ns().SunkenTemple.lastForecast, ns().SunkenTemple.lastHearth = nil, nil, nil, nil
+end
+
+@test("the addon loads with no Lua error")
+local function loads()
+    expect(#mock.errors()).toBe(0)
+end
+
+@test("/dp opens the panel frame")
+local function opens()
+    mock.slash("/dp")
+    expect(#mock.errors()).toBe(0)
+    expect(panel()).toBeTruthy()
+    expect(panel()).toBeShown()
+end
+
+@test("the panel is not a blank plate")
+local function notBlank()
+    mock.slash("/dp")
+    expect(#mock.errors()).toBe(0)
+    expect(#shownFontTexts(panel()) >= 1).toBe(true)
+end
+
+@test("mock plan renders stops, sections and the hearthstone hint")
+local function planRenders()
+    mockPlan()
+    mock.slash("/dp")
+    ns().SunkenUI.Refresh()
+    expect(#mock.errors()).toBe(0)
+    expect(hasText(panel(), "Ancient Egg")).toBe(true)
+    expect(hasText(panel(), "Lord Grayson Shadowbreaker")).toBe(true)
+    expect(hasText(panel(), "HEARTHSTONE")).toBe(true)
+    expect(hasText(panel(), "INSIDE SUNKEN TEMPLE")).toBe(true)
+    expect(hasText(panel(), "WARNINGS")).toBe(true)
+end
+
+@test("screenshot: panel with mock plan at 2560x1440 / UI scale 0.65")
+local function shot()
+    mockPlan()
+    mock.slash("/dp")
+    ns().SunkenUI.Refresh()
+    expect(panel()).toMatchScreenshot("panel-plan")
+    expect(#mock.errors()).toBe(0)
+end
+
+if not machine.clientTextures then skip(machine.pixelReason)(shot) end

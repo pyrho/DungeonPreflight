@@ -1,0 +1,10 @@
+## Interface: 16001
+## Title: ForeverDungeonJournal (wowlua stub)
+## Notes: Test-only stand-in for the hard dependency. The real journal is not
+## loaded in the emulator; this stub answers only the globals Dungeon Preflight
+## probes at load (ForeverDungeonJournal_NS / _Toggle). JournalData.Read is
+## never exercised by the emulated tests -- mock plan data is injected instead.
+## Version: 0.0.0
+## Author: Dungeon Preflight dev
+
+ForeverDungeonJournal.lua

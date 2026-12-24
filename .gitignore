@@ -5,3 +5,9 @@ dev/questiedb/qdb.json
 # scraped ForeverDB pages live outside the repo (see HANDOFF.md); keep any local copy out of git
 pages/
 *.zip
+
+# wowlua emulator layer (dev/wowlua): stage dir, run log, generated facts
+.wowlua-stage/
+wowlua-run.log
+dev/wowlua/tests/machine.wowlua
+dev/wowlua/tests/face.wowlua
