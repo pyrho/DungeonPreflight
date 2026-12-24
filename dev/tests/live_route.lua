@@ -239,3 +239,93 @@ local lastEvent = progressEvents[#progressEvents]
 assert(lastEvent and lastEvent[1] == "estimate" and lastEvent[2] == 6 and lastEvent[3] == 6,
     "final progress reports completion")
 print("ok   pricing progress is reported per job")
+
+-- Twelve stops: a known optimum (18) that greedy nearest-neighbour misses
+-- badly (~2014). The exact DP must finish the same optimum in bounded slices
+-- across several timer ticks instead of one long solve callback.
+local function drainTimed()
+    local stats = { ticks = 0, max = 0 }
+    while #pending > 0 do
+        stats.ticks = stats.ticks + 1
+        assert(stats.ticks < 5000, "timer queue did not finish")
+        local fn = table.remove(pending, 1)
+        local t0 = os.clock()
+        fn()
+        local dt = os.clock() - t0
+        if dt > stats.max then stats.max = dt end
+    end
+    return stats
+end
+local stops12, stops13 = {}, {}
+for i = 1, 12 do stops12[i] = { z = 1, x = i, y = 50, npc = "N" .. i } end
+for i = 1, 13 do stops13[i] = { z = 1, x = i, y = 50, npc = "M" .. i } end
+local finish12 = { z = 1, x = 50, y = 50, entrance = true }
+local function cost12(map, x, y, target, tx, ty)
+    local from = map == "player" and "player" or math.floor(x * 100 + 0.5)
+    local to = math.floor(tx * 100 + 0.5)
+    if from == "player" then return to == 1 and 1 or 100 end
+    if to == 50 then return from == 12 and 2 or 1000 end
+    if from == 1 and to == 2 then return 5 end
+    if from == 1 and to == 3 then return 4 end
+    if to == from + 1 then return 1 end
+    return 1000
+end
+local function cost13(map, x, y, target, tx, ty)
+    return 1
+end
+local baselineAPI = ns.API
+ns.API = function() return { version = 2, minor = 18, Estimate = cost12 } end
+answer = nil
+ns.LiveRoute.Start(stops12, finish12, function(result, reason) answer = { result, reason } end)
+local timed = drainTimed()
+assert(answer and answer[1], "12-stop exact route returned")
+assert(answer[1].seconds == 18, "12-stop exact optimum must be preserved (got " .. tostring(answer[1].seconds) .. ")")
+assert(#answer[1].stops == 13 and answer[1].stops[12] == stops12[12] and answer[1].stops[13] == finish12,
+    "12-stop exact order visits stops 1..12 then the entrance")
+for i = 1, 12 do
+    assert(answer[1].stops[i] == stops12[i], "12-stop exact order at position " .. i)
+end
+assert(timed.ticks > 157, "12-stop exact solver must be split across ticks (ticks=" .. timed.ticks .. ")")
+print(string.format("ok   12-stop exact optimum (18) sliced across %d ticks, max callback %.4fs",
+    timed.ticks, timed.max))
+
+-- Cancellation after the estimate matrix and during the sliced exact phase.
+answer = nil
+local cancelExact = ns.LiveRoute.Start(stops12, finish12, function(result, reason)
+    answer = { result, reason }
+end)
+for _ = 1, 156 do
+    assert(#pending > 0, "expected estimate ticks")
+    table.remove(pending, 1)()
+end
+assert(#pending > 0, "exact phase should be queued after the estimate matrix")
+table.remove(pending, 1)() -- first exact slice; schedules the next one
+cancelExact(); cancelExact()
+while #pending > 0 do table.remove(pending, 1)() end
+assert(answer == nil, "cancelling during the sliced exact solve must suppress callback")
+print("ok   sliced exact solve is cancellable")
+
+-- A newer Start during the sliced exact phase takes ownership from the old job.
+answer = nil
+local oldExactFired = false
+ns.LiveRoute.Start(stops12, finish12, function() oldExactFired = true end)
+for _ = 1, 157 do
+    assert(#pending > 0, "expected ticks through first exact slice")
+    table.remove(pending, 1)()
+end
+assert(#pending > 0, "old exact job still in progress")
+ns.API = function() return { version = 2, minor = 18, Estimate = cost13 } end
+ns.LiveRoute.Start(stops13, finish12, function(result, reason) answer = { result, reason } end)
+pump()
+assert(not oldExactFired, "newer job must cancel the old sliced exact solve")
+assert(answer and answer[1] and #answer[1].stops == 14, "13-stop fallback route returned")
+print("ok   newer job replaces an in-progress sliced exact solve")
+
+-- n > 12 keeps the greedy fallback and never queues exact slices.
+answer = nil
+ns.LiveRoute.Start(stops13, finish12, function(result, reason) answer = { result, reason } end)
+local timed13 = drainTimed()
+assert(answer and answer[1] and answer[1].seconds == 14, "13 stops uses greedy fallback total")
+assert(timed13.ticks == 183, "n>12 fallback has one solve tick after its 182 estimate jobs (ticks=" .. timed13.ticks .. ")")
+print("ok   13 stops keeps the n>12 greedy fallback without exact slices")
+ns.API = baselineAPI

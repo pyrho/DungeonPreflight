@@ -327,12 +327,13 @@ function Sunken.RestoreSaved()
     if saved.journeyActive == true then journeyActiveFlag = true end
 end
 
-local pendingCancel, generation = nil, 0
+local pendingCancel, hearthCancel, generation = nil, nil, 0
 
 function Sunken.Cancel(keepWatching)
     if not keepWatching and ns.AutoReplan then ns.AutoReplan.Stop() end
     generation = generation + 1
     if pendingCancel then pendingCancel(); pendingCancel = nil end
+    if hearthCancel then hearthCancel(); hearthCancel = nil end
     Sunken.lastPlan = nil
     Sunken.lastActions = nil
     Sunken.lastForecast = nil
@@ -723,10 +724,34 @@ function Sunken.Begin(phase, sendOnReady, opts)
         -- Hearthstone advice belongs to the pickups plan (the route ends at
         -- the dungeon, the after-run hand-ins are what the bind serves). An
         -- after-run plan must not keep rendering the pre-run bind advice.
-        if phase ~= "after" and ns.HearthHint and ns.HearthHint.Compute then
-            Sunken.lastHearth = ns.HearthHint.Compute(snapshot, result)
-        elseif phase == "after" then
-            Sunken.lastHearth = nil
+        Sunken.lastHearth = nil
+        if phase ~= "after" and ns.HearthHint and ns.HearthHint.Start then
+            local cancelHint, startError = ns.HearthHint.Start(snapshot, result, function(hint, hintError)
+                if token ~= generation or Sunken.lastPlan ~= result then return end
+                hearthCancel = nil
+                if hintError then
+                    say("Hearthstone advice unavailable: %s", tostring(hintError))
+                    return
+                end
+                local okRead, fresh = pcall(Sunken.Read)
+                local okActions, current = false, nil
+                if okRead and fresh then okActions, current = pcall(Sunken.Actions, fresh, phase) end
+                if not okActions or not current or actionKey(current) ~= result.actionKey then
+                    say("Hearthstone advice unavailable: quest state changed; replan to refresh it.")
+                    return
+                end
+                Sunken.lastHearth = hint
+                persistState()
+                if ns.SunkenUI and ns.SunkenUI.Refresh then ns.SunkenUI.Refresh() end
+                if hint and ns.HearthHint and ns.HearthHint.Lines then
+                    for i, ln in ipairs(ns.HearthHint.Lines(hint)) do
+                        if i == 1 then say("Hearthstone: %s", ln.text)
+                        else say("  %s", ln.text) end
+                    end
+                end
+            end)
+            hearthCancel = cancelHint
+            if startError then say("Hearthstone advice unavailable: %s", tostring(startError)) end
         end
         persistState()
         if ns.SunkenUI and ns.SunkenUI.Refresh then ns.SunkenUI.Refresh() end
@@ -735,12 +760,6 @@ function Sunken.Begin(phase, sendOnReady, opts)
         for i, stop in ipairs(result.stops) do
             say("%d. %s — %s %.1f,%.1f%s", i, stop.npc or "stop", ns.ZoneName(stop.z), stop.x, stop.y,
                 #stop.actions > 0 and (": " .. table.concat(stop.actions, "; ")) or "")
-        end
-        if Sunken.lastHearth and ns.HearthHint and ns.HearthHint.Lines then
-            for i, ln in ipairs(ns.HearthHint.Lines(Sunken.lastHearth)) do
-                if i == 1 then say("Hearthstone: %s", ln.text)
-                else say("  %s", ln.text) end
-            end
         end
         if sendOnReady then
             local sent, failure = Sunken.Send(opts.automatic)

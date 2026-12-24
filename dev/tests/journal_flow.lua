@@ -113,6 +113,42 @@ print('ok   cancellation suppresses asynchronous result')
 
 local available = {[2001]=true,[2002]=true}
 C_QuestLog.IsQuestFlaggedCompleted=function(id) return not available[id] end
+
+-- Route results must not wait for expensive hearthstone advice. A cancelled
+-- request must not publish advice into a different plan.
+local originalHint = ns.HearthHint
+local scheduledHint, hintCancelled
+ns.HearthHint = {
+ Start = function(_, _, cb) scheduledHint = cb; return function() hintCancelled = true end end,
+ Compute = function() error('synchronous hearth scoring blocks the route callback') end,
+ Lines = function() return {} end,
+}
+SlashCmdList.DUNGEONPREFLIGHT('st'); pump()
+assert(ns.SunkenTemple.lastPlan and type(scheduledHint) == 'function', 'route publishes before hearth hint finishes')
+local startedHint = scheduledHint
+startedHint(nil, 'fixture failure')
+assert(table.concat(messages, '\n'):find('Hearthstone advice unavailable', 1, true),
+    'hint failures are reported without cancelling the route')
+SlashCmdList.DUNGEONPREFLIGHT('st'); pump()
+startedHint = scheduledHint
+-- A changed quest frontier must invalidate advice computed from the old plan.
+available[2002] = false
+startedHint({action='bind'})
+assert(ns.SunkenTemple.lastHearth == nil, 'stale hint cannot publish after quest state changes')
+available[2002] = true
+SlashCmdList.DUNGEONPREFLIGHT('st'); pump()
+startedHint = scheduledHint
+startedHint({action='none', reason='no_outside_handins', bindName='The Trade District'})
+assert(ns.SunkenTemple.lastHearth and ns.SunkenTemple.lastHearth.action == 'none',
+    'completed hint publishes to the current plan')
+SlashCmdList.DUNGEONPREFLIGHT('st'); pump()
+local lateHint = scheduledHint
+ns.SunkenTemple.Cancel()
+assert(hintCancelled, 'cancel stops pending hearth hint')
+lateHint({action='bind'})
+assert(ns.SunkenTemple.lastHearth == nil, 'late hearth hint cannot restore stale advice')
+ns.HearthHint = originalHint
+print('ok   delayed hearth hint is cancelled with its route')
 SlashCmdList.DUNGEONPREFLIGHT('st'); pump()
 assert(ns.SunkenTemple.lastPlan, 'two reachable independent steps are planned')
 available[2002]=false

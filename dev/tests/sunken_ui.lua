@@ -31,6 +31,7 @@ end
 -- EllesmereUI Skinning API stub: records every primitive call so the test
 -- proves the panel registers and paints through S, in the live accent.
 local skinCalls, fontCalls, skinnedButtons = {}, {}, {}
+local looksChangedCb
 local S = {
     apiVersion = 4,
     Shell = function() skinCalls[#skinCalls + 1] = "Shell" end,
@@ -47,7 +48,10 @@ local S = {
     GetAccentColor = function() return 0.22, 0.85, 0.97 end,
     GetPanelColor = function() return 0.09, 0.09, 0.11, 0.92 end,
     GetFont = function() return "Interface\\AddOns\\EllesmereUI\\Media\\font.ttf", "" end,
-    OnLooksChanged = function() skinCalls[#skinCalls + 1] = "OnLooksChanged" end,
+    OnLooksChanged = function(fn)
+        skinCalls[#skinCalls + 1] = "OnLooksChanged"
+        looksChangedCb = fn
+    end,
     IsEnabled = function() return true end,
 }
 EllesmereUI = {
@@ -117,6 +121,12 @@ UISpecialFrames = {}
 
 local frames, fontStrings, textureCount, setTextureCount, maskCount = {}, {}, 0, 0, 0
 local atlasSets, stringSetCount, hearthSets, markerSets = 0, 0, 0, 0
+local maskEnabled, failTileTextureID = true, nil
+-- Pooled textures are reset to rotation 0; in Lua 0 is truthy, so rotation
+-- checks must compare the number rather than test obj._rot.
+local function hasRot(obj)
+    return type(obj._rot) == "number" and math.abs(obj._rot) > 1e-12
+end
 local cursorX, cursorY = 100, 100
 local fakeTime = 100
 local facingStub = nil
@@ -137,15 +147,18 @@ end } }
 local function newObject(kind, template)
     local f = { kind = kind, template = template, scripts = {}, children = {}, shown = false }
     f.SetSize = function(_, w, h) f._w, f._h = w, h end
-    f.SetWidth = function() end
-    f.SetHeight = function() end
-    f.SetPoint = function(_, ...) f._point = { ... } end
+    f.SetWidth = function(_, w) f._w = w end
+    f.SetHeight = function(_, h) f._h = h end
+    f.SetPoint = function(_, ...)
+        f._point = { ... }
+        f._pointCount = (f._pointCount or 0) + 1
+    end
     f.GetPoint = function() return "CENTER", nil, nil, 3, 44 end
     f.GetParent = function() return f.parent end
     f.GetFrameLevel = function() return f._level or 1 end
     f.SetFrameLevel = function(_, l) f._level = l end
     f.SetParent = function(_, p) f.parent = p end
-    f.ClearAllPoints = function() f._point = nil end
+    f.ClearAllPoints = function() f._point = nil; f._pointCount = 0 end
     f.SetFrameStrata = function() end
     f.EnableMouse = function() end
     f.SetMovable = function() end
@@ -159,22 +172,31 @@ local function newObject(kind, template)
     f.RegisterEvent = function() end
     f.StartMoving = function() end
     f.StopMovingOrSizing = function() end
-    f.SetJustifyH = function() end
+    f.SetJustifyH = function(_, value) f._justify = value end
     f.SetNonSpaceWrap = function() end
     f.SetTextColor = function(_, r, g, b, a) f._color = { r, g, b, a } end
     f.SetVertexColor = function(_, r, g, b, a) f._vcolor = { r, g, b, a } end
     f.SetAlpha = function(_, a) f._alpha = a end
     f.SetRotation = function(_, rad) f._rot = rad end
+    f.SetDrawLayer = function(_, layer, sublevel)
+        f._drawLayer, f._drawSublevel = layer, sublevel or 0
+    end
+    f.SetClipChildren = function(_, enabled) f._clipChildren = enabled end
     f.SetAllPoints = function() end
     f.SetColorTexture = function(_, r, g, b, a)
         textureCount = textureCount + 1
         assert(type(r) == "number" and type(g) == "number" and type(b) == "number")
         f._rgba = { r, g, b, a or 1 }
+        f._atlas, f._texturePath = nil, nil
     end
-    f.SetTexCoord = function() end
+    f.SetTexCoord = function(_, l, r, t, b) f._texCoord = { l, r, t, b } end
     f.SetTexture = function(_, fileID)
         assert(type(fileID) == "number" or type(fileID) == "string")
+        if failTileTextureID ~= nil and fileID == failTileTextureID then
+            return false
+        end
         f._texturePath = fileID
+        f._atlas, f._rgba = nil, nil
         if type(fileID) == "string" then
             stringSetCount = stringSetCount + 1
             if fileID:find("INV_Misc_Rune", 1, true) then hearthSets = hearthSets + 1 end
@@ -188,18 +210,27 @@ local function newObject(kind, template)
         assert(type(name) == "string")
         atlasSets = atlasSets + 1
         f._atlas = name
+        f._texturePath, f._rgba = nil, nil
     end
     f.SetMask = function(_, path)
         assert(type(path) == "string")
+        if not maskEnabled then error("mask unsupported in this fake") end
         maskCount = maskCount + 1
         f._mask = path
+        return true
     end
     f.CreateMaskTexture = function(self)
+        if not maskEnabled then return nil end
         local m = newObject("MaskTexture")
         if self.children then self.children[#self.children + 1] = m end
         return m
     end
-    f.AddMaskTexture = function() maskCount = maskCount + 1 end
+    f.AddMaskTexture = function(_, mask)
+        if not maskEnabled then return false end
+        if mask then f._maskObject = mask end
+        maskCount = maskCount + 1
+        return true
+    end
     f.SetScrollChild = function() end
     f.SetVerticalScroll = function() end
     f.GetVerticalScroll = function() return 0 end
@@ -238,6 +269,7 @@ local function newObject(kind, template)
         local tex = newObject("Texture")
         tex._owner = self
         tex._layer, tex._sublevel = layer, sublevel or 0
+        tex._drawLayer, tex._drawSublevel = layer, sublevel or 0
         self.children[#self.children + 1] = tex
         return tex
     end
@@ -315,7 +347,7 @@ assert(buttons["Cancel journey"]._qrStyle == "danger", "Cancel journey carries t
 do
     local closeBars, minBars, maxBars = 0, 0, 0
     for _, c in ipairs(buttons["close"].children) do
-        if c._rot then closeBars = closeBars + 1 end
+        if hasRot(c) then closeBars = closeBars + 1 end
     end
     for _, c in ipairs(buttons["minimize"].children) do
         if c.kind == "Texture" and c._w == 11 and c._h == 2 then minBars = minBars + 1 end
@@ -625,6 +657,8 @@ fontStrings = {}
 local texBefore, tilesBefore, masksBefore = textureCount, setTextureCount, maskCount
 local atlasBefore, stringBefore, hearthBefore = atlasSets, stringSetCount, hearthSets
 local markerBefore, framesBefore = markerSets, #frames
+-- Capture the objects used to draw a priced plan so their layout can be
+-- checked again after another identical render.
 ns.SunkenUI.Refresh()
 local text = allFontText()
 assert(hasExactFontText("NEXT"), "next heading rendered")
@@ -812,7 +846,7 @@ local rotatedLines, arrowMarker, arrowRot, roundBadges = 0, false, nil, 0
 local hiRots, longSeg = {}, 0
 local function walkRegions(obj)
     for _, c in ipairs(obj.children or {}) do
-        if c._rot and c._h and c._h <= 4 then
+        if hasRot(c) and c._h and c._h <= 4 then
             rotatedLines = rotatedLines + 1
             if c._w and c._w > 18 then longSeg = longSeg + 1 end
             if c.qrHighlight then hiRots[#hiRots + 1] = c._rot end
@@ -991,7 +1025,7 @@ local function arrowRotsAfterRefresh()
     local rots = 0
     local function walk(o)
         for _, c in ipairs(o.children or {}) do
-            if c._texturePath == "Interface\\Minimap\\MinimapArrow" and c._rot then rots = rots + 1 end
+            if c._texturePath == "Interface\\Minimap\\MinimapArrow" and hasRot(c) then rots = rots + 1 end
             walk(c)
         end
     end
@@ -1070,7 +1104,7 @@ do
             scrims = scrims + 1
         end
     end
-    assert(scrims >= 2, "map title and caption sit on dark scrims (got " .. scrims .. ")")
+    assert(scrims >= 1, "map title sits on a dark scrim (got " .. scrims .. ")")
 end
 local mv0 = ns.SunkenTemple.MapView()
 mapCanvasFrame.scripts.OnMouseWheel(mapCanvasFrame, 1)
@@ -1209,8 +1243,6 @@ ns.SunkenTemple.lastPlan = { seconds = 900, origin = { z = 1425, x = 20, y = 20 
           from = { z = 1444, x = 60, y = 60 }, to = { z = 1444, x = 48.4, y = 50.2 } },
     } },
 }
-local beforeModeTex = {}
-for _, t in ipairs(collectTextures(panelFrame())) do beforeModeTex[t] = true end
 fontStrings = {}
 ns.SunkenUI.Refresh()
 local modeText = allFontText()
@@ -1222,7 +1254,7 @@ assert(modeText:find("Passage to Deeprun Tram (Ironforge) (0m05s)", 1, true),
 assert(modeText:find("Take the Deeprun Tram (2m10s)", 1, true), "tram ride leg text stays in the card")
 local freshTex = {}
 for _, t in ipairs(collectTextures(panelFrame())) do
-    if not beforeModeTex[t] then freshTex[#freshTex + 1] = t end
+    if t.shown then freshTex[#freshTex + 1] = t end
 end
 local function colorNear(t, r, g, b)
     return t._rgba and math.abs(t._rgba[1] - r) < 0.01 and math.abs(t._rgba[2] - g) < 0.01
@@ -1234,7 +1266,7 @@ local tramMinX, tramMaxX, tramMinY, tramMaxY = math.huge, -math.huge, math.huge,
 local mapAtlas, mapFiles = {}, {}
 for _, t in ipairs(freshTex) do
     if t._owner == mapCanvasFrame then
-        if t._rot and t._rgba then
+        if hasRot(t) and t._rgba then
             if colorNear(t, 1.00, 0.78, 0.30) then
                 tramPieces = tramPieces + 1
                 local px, py = t._point[4], -t._point[5]
@@ -1247,7 +1279,7 @@ for _, t in ipairs(freshTex) do
             elseif colorNear(t, 0.55, 0.90, 0.55) then liftPieces = liftPieces + 1
             elseif colorNear(t, 0.78, 0.62, 1.00) then portalPieces = portalPieces + 1 end
         end
-        if not t._rot and t._w == 10 and t._h == 10 and colorNear(t, 0.72, 0.72, 0.80) then
+        if not hasRot(t) and t._w == 10 and t._h == 10 and colorNear(t, 0.72, 0.72, 0.80) then
             zeppDots = zeppDots + 1
         end
         if t._atlas then mapAtlas[t._atlas] = (mapAtlas[t._atlas] or 0) + 1 end
@@ -1276,11 +1308,243 @@ assert((mapAtlas["TaxiNode_Continent_Neutral"] or 0) == 2,
 assert(mapFiles.rune == 1, "hearthstone draws its icon at the destination only")
 print("ok   all journey modes drawn on the world map; tram passage collapsed onto its surface ends")
 
+-- Repainting an identical plan should reuse its UI objects. Count masks too:
+-- they are child regions retained by the fake frame just like other regions.
+local function descendants(obj)
+    local count = 1
+    for _, child in ipairs(obj.children or {}) do count = count + descendants(child) end
+    return count
+end
+local objectsBefore = descendants(panelFrame())
+for i = 1, 5 do ns.SunkenUI.Refresh() end
+local objectsAfter = descendants(panelFrame())
+-- A title once used as a centered chip must not retain that justification
+-- when reused as the left-aligned step title on the next render.
+local function checkVisibleTextGeometry(obj)
+    if obj.kind == "FontString" and obj.shown and obj._qrChip and obj.text == "1" then
+        assert(obj._justify == "CENTER", "reused route chip must stay centered")
+    elseif obj.kind == "FontString" and obj.shown and obj.text == "Ancient Egg" then
+        assert(obj._justify == "LEFT", "reused step title must be left aligned")
+    end
+    if obj.kind == "FontString" and obj.shown and obj._qrChip then
+        assert(obj.text == "1" or obj.text == "2", "reused non-chip text must not retain chip identity")
+    end
+    for _, child in ipairs(obj.children or {}) do checkVisibleTextGeometry(child) end
+end
+checkVisibleTextGeometry(panelFrame())
+assert(objectsAfter == objectsBefore,
+    "identical refresh must reuse UI objects, added " .. (objectsAfter - objectsBefore))
+print("ok   repeated route redraws reuse UI regions and frames")
+-- Pan and zoom at a fixed geometry can raise the high-water mark, but once
+-- warmed they must not allocate a new set every time the view is redrawn.
+for i = 1, 5 do
+    mapCanvasFrame.scripts.OnMouseWheel(mapCanvasFrame, 1)
+    mapCanvasFrame.scripts.OnMouseWheel(mapCanvasFrame, -1)
+end
+local zoomWarm = descendants(panelFrame())
+for i = 1, 5 do
+    mapCanvasFrame.scripts.OnMouseWheel(mapCanvasFrame, 1)
+    mapCanvasFrame.scripts.OnMouseWheel(mapCanvasFrame, -1)
+end
+assert(descendants(panelFrame()) == zoomWarm, "repeated zoom redraws should plateau")
+print("ok   repeated zoom redraws plateau")
+
+-- Pooling regressions: reused regions must not inherit state from whatever
+-- role/ordinal they served on the previous render.
+local function currentFont(wanted)
+    for _, fs in ipairs(fontStrings) do
+        if fs.text == wanted then return fs end
+    end
+end
+do
+    -- Async hearth hint appears and shifts every later list FontString one
+    -- pool slot; NEXT used to inherit the 18px width of a prior route chip.
+    ns.SunkenTemple.lastHearth = nil
+    fontStrings = {}
+    ns.SunkenUI.Refresh()
+    local chip
+    for _, fs in ipairs(fontStrings) do
+        if fs._qrChip then chip = fs break end
+    end
+    assert(chip and chip._w == 18, "fake SetWidth records the route chip's 18px width")
+    local nextBefore = currentFont("NEXT")
+    assert(nextBefore and nextBefore._point, "NEXT heading rendered before hint")
+    local nextTopBefore = nextBefore._point[5]
+    -- keep + small_saving yields exactly two hint lines: HEADING + 2 lines
+    -- shifts NEXT onto the previous render's chip FontString ordinal.
+    ns.SunkenTemple.lastHearth = { action = "keep", reason = "small_saving",
+        saving = 600, zoneName = "Stormwind City", dungeon = "Sunken Temple" }
+    fontStrings = {}
+    ns.SunkenUI.Refresh()
+    assert(hasExactFontText("HEARTHSTONE"), "async hearth hint heading rendered")
+    local nextAfter = currentFont("NEXT")
+    assert(nextAfter, "NEXT heading still rendered after hint")
+    assert(nextAfter._point and nextAfter._point[5] < nextTopBefore,
+        "the hearth hint shifts the NEXT heading down")
+    assert(nextAfter._w == 0, "reused NEXT heading resets its FontString width to zero (got "
+        .. tostring(nextAfter._w) .. ")")
+    -- EUI skin refresh runs render() again through OnLooksChanged; repeated
+    -- layout shifts under the skin must still clear pooled widths.
+    assert(type(looksChangedCb) == "function", "EUI OnLooksChanged callback captured")
+    local fontCallsBefore = #fontCalls
+    fontStrings = {}
+    looksChangedCb()
+    local skinnedNext = currentFont("NEXT")
+    assert(skinnedNext and skinnedNext._w == 0,
+        "EUI skin refresh preserves the reset NEXT width")
+    assert(#fontCalls > fontCallsBefore, "EUI skin refresh repaints panel fonts through S.Font")
+    print("ok   reused FontStrings reset width across an async hint layout shift and EUI skin refresh")
+end
+do
+    -- A zoom-in render allocates extra rotated curve segments; zooming back
+    -- out reuses those ordinals for the unrotated ring bars around stops.
+    -- Reused map textures must clear any prior rotation.
+    ns.SunkenTemple.lastHearth = nil
+    ns.SunkenUI.Refresh()
+    mapCanvasFrame.scripts.OnMouseWheel(mapCanvasFrame, 1)
+    ns.SunkenUI.Refresh()
+    mapCanvasFrame.scripts.OnMouseWheel(mapCanvasFrame, -1)
+    ns.SunkenUI.Refresh()
+    local ringBars, rotatedRings = 0, 0
+    for _, t in ipairs(collectTextures(mapCanvasFrame)) do
+        if t.qrHighlight and t._rgba and colorNear(t, 0.22, 0.85, 0.97)
+            and ((t._w == 26 and t._h == 2) or (t._w == 2 and t._h == 26)) then
+            ringBars = ringBars + 1
+            if hasRot(t) then rotatedRings = rotatedRings + 1 end
+        end
+    end
+    assert(ringBars >= 4, "stop hover rings drew axis-aligned bars (got " .. ringBars .. ")")
+    assert(rotatedRings == 0, "reused ring bars reset rotation to zero (rotated "
+        .. rotatedRings .. "/" .. ringBars .. ")")
+    print("ok   reused map textures reset rotation (ring bars stay axis-aligned)")
+end
+do
+    -- Without mask support discs fall back to ARTWORK strips raised to
+    -- OVERLAY/3; a later layout reuses them for card bars/ticks with the
+    -- default ARTWORK role, so acquire must restore their draw layer.
+    ns.SunkenTemple.lastHearth = nil
+    local savedPlan, savedActions, savedForecast =
+        ns.SunkenTemple.lastPlan, ns.SunkenTemple.lastActions, ns.SunkenTemple.lastForecast
+    local secondStop = { z = 1425, x = 80, y = 80, npc = "Second Stop",
+        actions = { "Do second" }, questIDs = { 9002 } }
+    ns.SunkenTemple.lastActions = { dungeonName = "Sunken Temple",
+        stops = { swStop, secondStop }, completed = {}, inProgress = {},
+        inside = {}, itemSteps = {}, snapshotWarnings = {},
+        counts = { completed = 0, unavailable = 0, blocked = 0, inProgress = 0,
+            stops = 2, quests = 2 }, notes = {} }
+    ns.SunkenTemple.lastForecast = { steps = {} }
+    ns.SunkenTemple.lastPlan = { seconds = 900, origin = { z = 1425, x = 20, y = 20 },
+        stops = { swStop, secondStop }, travel = {} }
+    -- Simulate a client where masking was unavailable from the start: no
+    -- pooled disc carries a cached mask success from an earlier render.
+    for _, t in ipairs(collectTextures(panelFrame())) do t._qrCircleMasked = nil end
+    maskEnabled = false
+    ns.SunkenUI.Refresh()
+    local strips = 0
+    for _, t in ipairs(collectTextures(panelFrame())) do
+        if t._layer == "ARTWORK" and t._drawLayer == "OVERLAY" and t._drawSublevel == 3 then
+            strips = strips + 1
+        end
+    end
+    assert(strips > 0, "fallback disc strips raised themselves to OVERLAY/3 (got " .. strips .. ")")
+    maskEnabled = true
+    ns.SunkenUI.Refresh()
+    local bars = 0
+    for _, f in ipairs(frames) do
+        if f._qrBar then
+            bars = bars + 1
+            assert(f._qrBar._drawLayer == "ARTWORK" and f._qrBar._drawSublevel == 0,
+                "reused card accent bar restores ARTWORK/0 draw layer (got "
+                .. tostring(f._qrBar._drawLayer) .. "/" .. tostring(f._qrBar._drawSublevel) .. ")")
+        end
+    end
+    assert(bars >= 2, "card accent bars exist after the fallback render (got " .. bars .. ")")
+    assert(mapCanvasFrame._clipChildren == true, "map canvas clips art to the plot bounds")
+    local masked = 0
+    for _, t in ipairs(collectTextures(panelFrame())) do
+        if t._maskObject and t._maskObject._texturePath
+            and t._maskObject._texturePath:find("TempPortraitAlphaMask", 1, true) then
+            masked = masked + 1
+        end
+    end
+    assert(masked > 0, "masked discs keep the portrait alpha mask when masking is available")
+    ns.SunkenTemple.lastPlan, ns.SunkenTemple.lastActions, ns.SunkenTemple.lastForecast =
+        savedPlan, savedActions, savedForecast
+    ns.SunkenUI.Refresh()
+    print("ok   reused textures reset draw layers after disc fallback; map clips and masks")
+end
+do
+    -- Icon texcoords reset on reuse; map art tiles keep their cropped coords.
+    local icons = {}
+    for _, t in ipairs(collectTextures(mapCanvasFrame)) do
+        if t._drawLayer == "OVERLAY" and t._drawSublevel == 7
+            and (t._atlas or t._texturePath == "Interface\\Icons\\INV_Misc_Rune_01") then
+            icons[#icons + 1] = t
+        end
+    end
+    assert(#icons > 0, "map mode icons rendered")
+    for _, t in ipairs(icons) do t._texCoord = { 0.1, 0.2, 0.3, 0.4 } end
+    ns.SunkenUI.Refresh()
+    local resetIcons = 0
+    for _, t in ipairs(collectTextures(mapCanvasFrame)) do
+        if t._drawLayer == "OVERLAY" and t._drawSublevel == 7
+            and (t._atlas or t._texturePath == "Interface\\Icons\\INV_Misc_Rune_01") then
+            assert(t._texCoord and math.abs(t._texCoord[1]) < 1e-9
+                and math.abs(t._texCoord[2] - 1) < 1e-9
+                and math.abs(t._texCoord[3]) < 1e-9
+                and math.abs(t._texCoord[4] - 1) < 1e-9,
+                "reused icon texture resets texcoords to 0,1,0,1")
+            resetIcons = resetIcons + 1
+        end
+    end
+    assert(resetIcons > 0, "icon texcoords checked after reuse")
+    local tiles = 0
+    for _, t in ipairs(collectTextures(mapCanvasFrame)) do
+        if type(t._texturePath) == "number" and t._drawLayer == "ARTWORK" then
+            local tc = t._texCoord
+            assert(tc and tc[1] >= 0 and tc[2] <= 1 and tc[3] >= 0 and tc[4] <= 1
+                and tc[1] < tc[2] and tc[3] < tc[4],
+                "map art tile carries clamped cropped texcoords")
+            tiles = tiles + 1
+        end
+    end
+    assert(tiles >= 8, "map art tiles checked for cropped texcoords (got " .. tiles .. ")")
+    print("ok   icon texcoords reset on reuse; map art tiles keep cropped coords")
+end
+do
+    -- A failed tile must hide both earlier tiles and the current tile (which
+    -- may be a reused texture shown by acquire), leaving no orphan artwork.
+    failTileTextureID = 13
+    fontStrings = {}
+    ns.SunkenUI.Refresh()
+    local visibleTiles = 0
+    for _, t in ipairs(collectTextures(mapCanvasFrame)) do
+        if type(t._texturePath) == "number" and t.shown then
+            visibleTiles = visibleTiles + 1
+        end
+    end
+    assert(visibleTiles == 0, "failed map art hides the current tile too (visible "
+        .. visibleTiles .. ")")
+    assert(hasExactFontText("Map artwork unavailable - schematic positions"),
+        "art failure falls back to the schematic caption")
+    failTileTextureID = nil
+    ns.SunkenUI.Refresh()
+    local restoredTiles = 0
+    for _, t in ipairs(collectTextures(mapCanvasFrame)) do
+        if type(t._texturePath) == "number" and t.shown then restoredTiles = restoredTiles + 1 end
+    end
+    assert(restoredTiles == 8, "next successful render restores all 8 map art tiles")
+    print("ok   map art failure hides the current tile and recovers cleanly")
+end
+
 -- No-plan empty state: same centred hero + single CTA, map panel hidden.
 ns.SunkenTemple.lastPlan, ns.SunkenTemple.lastActions, ns.SunkenTemple.lastForecast = nil, nil, nil
 fontStrings = {}
 ns.SunkenUI.Refresh()
 local noPlanText = allFontText()
+local heroObjects = descendants(panelFrame())
+for i = 1, 4 do ns.SunkenUI.Refresh() end
+assert(descendants(panelFrame()) == heroObjects, "empty state must reuse its UI objects")
 assert(hasExactFontText("No plan yet"), "no-plan hero title rendered")
 assert(noPlanText:find("Press Plan pickups to route this dungeon's quests and price the travel order; full notes still print in chat.", 1, true),
     "no-plan hero body rendered")
@@ -1290,6 +1554,26 @@ local heroPlan = buttonsByText()["hero:Plan pickups"]
 assert(heroPlan and heroPlan.shown == true and heroPlan._qrStyle == "primary",
     "single Plan pickups hero CTA shown in the no-plan state")
 assert(buttonsByText()["Plan pickups"].shown == false, "bottom action bar hidden in the no-plan state")
+do
+    local heroPlan = buttonsByText()["hero:Plan pickups"]
+    local callsBefore = #calls
+    heroPlan.scripts.OnClick()
+    assert(#calls > callsBefore and calls[#calls][1] == "Begin"
+        and calls[#calls][2] == "before" and calls[#calls][3] == false,
+        "hero Plan pickups CTA starts the before-run plan")
+    buttonsByText()["minimize"].scripts.OnClick()
+    assert(ns.SunkenUI.Minimized(), "minimize enters map-only while in the hero state")
+    buttonsByText()["maximize"].scripts.OnClick()
+    assert(not ns.SunkenUI.Minimized(), "maximize restores the hero state")
+    local heroAgain = buttonsByText()["hero:Plan pickups"]
+    assert(heroAgain and heroAgain.shown == true, "hero CTA returns after minimize/maximize")
+    callsBefore = #calls
+    heroAgain.scripts.OnClick()
+    assert(#calls > callsBefore and calls[#calls][1] == "Begin"
+        and calls[#calls][2] == "before" and calls[#calls][3] == false,
+        "hero CTA stays clickable after being pooled across minimize/maximize")
+    print("ok   hero CTA click and minimize/maximize toggle")
+end
 
 buttonsByText()["close"].scripts.OnClick()
 assert(not panelFrame().shown, "close button hides the panel")

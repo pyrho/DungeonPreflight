@@ -622,6 +622,181 @@ local final = read("Sunken Temple")
 check(final and final.quests[100].name == "Main Quest Updated",
     "the normal path must recover after error cases")
 
+-- ---------- live-index invalidation and cached-stop detachment ----------
+local liveMaps = fixture()
+liveMaps.DB["Sunken Temple"].quests[1].pickup = "New Map Giver, Zone"
+liveMaps.DB["Sunken Temple"].quests[1].turnin = "New Map Giver, Zone"
+liveMaps.QUEST_START_MAPS[100] = nil
+_G.ForeverDungeonJournal_NS = liveMaps
+local noMap = assert(read("Sunken Temple")).quests[100]
+check(noMap.take.kind == "unknown" and noMap.hand.kind == "unknown",
+    "a named NPC absent from the journal maps starts unknown")
+liveMaps.TURNIN_SPOTS = {
+    { mapID = 1435, x = 0.4, y = 0.5, targetName = "New Map Giver" },
+}
+local addedMap = assert(read("Sunken Temple")).quests[100]
+check(addedMap.take.kind == "outside" and addedMap.take.z == 1435
+    and addedMap.take.x == 40 and addedMap.take.npc == "New Map Giver"
+    and addedMap.hand.kind == "outside" and addedMap.hand.z == 1435,
+    "an NPC map added in place is visible on the next Read (no stale map cache)")
+liveMaps.TURNIN_SPOTS[2] = { mapID = 1435, x = 0.8, y = 0.5, targetName = "New Map Giver" }
+local conflictingMap = assert(read("Sunken Temple")).quests[100]
+check(conflictingMap.take.kind == "unknown" and conflictingMap.hand.kind == "unknown",
+    "an in-place conflicting map for the same NPC is observed and rejects the guess")
+liveMaps.TURNIN_SPOTS[2] = nil
+check(assert(read("Sunken Temple")).quests[100].hand.kind == "outside",
+    "removing the conflicting map in place restores resolution")
+_G.ForeverDungeonJournal_NS = FDJ
+
+local livePins = fixture()
+livePins.MAP_QUEST_PINS["Sunken Temple"] = {
+    { floor = 1, x = 0.1, y = 0.2, spots = {
+        { name = "Malformed", quests = { { acts = { "end" } } } },
+    } },
+}
+_G.ForeverDungeonJournal_NS = livePins
+check(assert(read("Sunken Temple")).quests[101].hand.kind == "unknown",
+    "an inside turn-in without a pin cannot claim a location")
+livePins.MAP_QUEST_PINS["Sunken Temple"][1] = {
+    floor = 1, x = 0.50186, y = 0.35823, spots = {
+        { name = "Altar of Hakkar", quests = { { id = 101, acts = { "end" } } } },
+    },
+}
+local pinned = assert(read("Sunken Temple")).quests[101]
+check(pinned.hand.kind == "inside" and pinned.hand.npc == "Altar of Hakkar"
+    and pinned.hand.acts[1] == "end",
+    "a pin added in place is used on the next Read")
+pinned.hand.acts[1] = "loot"
+local pinnedAgain = assert(read("Sunken Temple")).quests[101]
+check(pinnedAgain.hand.acts[1] == "end",
+    "mutating a pin stop's acts must not leak into a later snapshot")
+_G.ForeverDungeonJournal_NS = FDJ
+
+local liveBosses = fixture()
+liveBosses.DB["Sunken Temple"].bosses = { { loot = { {} } } }
+_G.ForeverDungeonJournal_NS = liveBosses
+check(assert(read("Sunken Temple")) ~= nil, "malformed boss loot without an item ID is ignored")
+liveBosses.DB["Sunken Temple"].quests[1].objective = "Retrieve the dropped token."
+liveBosses.DB["Sunken Temple"].quests[1].requiredItems = { { 301, "token", 1, "Dropped by boss" } }
+liveBosses.DB["Sunken Temple"].bosses = {}
+_G.ForeverDungeonJournal_NS = liveBosses
+check(assert(read("Sunken Temple")).quests[100].objective.kind == "unknown",
+    "a required item not dropped by a journal boss stays unknown")
+liveBosses.DB["Sunken Temple"].bosses[1] = { loot = { { 301, "token" } } }
+check(assert(read("Sunken Temple")).quests[100].objective.kind == "inside",
+    "a boss drop added in place classifies the objective inside on the next Read")
+liveBosses.DB["Sunken Temple"].bosses[1] = nil
+check(assert(read("Sunken Temple")).quests[100].objective.kind == "unknown",
+    "removing the boss drop in place restores the unknown objective")
+_G.ForeverDungeonJournal_NS = FDJ
+
+local sharedNpc = fixture()
+sharedNpc.DB["Sunken Temple"].quests[1].pickup = "Shared Giver, Zone"
+sharedNpc.DB["Sunken Temple"].quests[1].turnin = "Shared Giver, Zone"
+sharedNpc.QUEST_START_MAPS[100] = nil
+sharedNpc.DB["Sunken Temple"].quests[5].pickup = "Shared Giver, Other Zone"
+sharedNpc.DB["Sunken Temple"].quests[5].turnin = "Shared Giver, Other Zone"
+sharedNpc.QUEST_START_MAPS[104] = nil
+sharedNpc.TURNIN_SPOTS = {
+    { mapID = 1435, x = 0.4, y = 0.5, targetName = "Shared Giver" },
+}
+_G.ForeverDungeonJournal_NS = sharedNpc
+local sharedSnap = assert(read("Sunken Temple"))
+check(sharedSnap.quests[100].take.kind == "outside"
+    and sharedSnap.quests[104].take.kind == "outside"
+    and sharedSnap.quests[100].take.text == "Shared Giver, Zone"
+    and sharedSnap.quests[104].take.text == "Shared Giver, Other Zone",
+    "two quests resolving the same indexed NPC each get their own stop text")
+check(sharedSnap.quests[100].take ~= sharedSnap.quests[104].take
+    and sharedSnap.quests[100].take ~= sharedSnap.quests[100].hand,
+    "cached NPC resolutions must be copied into distinct snapshot stops")
+sharedSnap.quests[100].take.text = "MUTATED"
+sharedSnap.quests[100].take.npc = "MUTATED"
+local sharedAgain = assert(read("Sunken Temple"))
+check(sharedAgain.quests[104].take.text == "Shared Giver, Other Zone"
+    and sharedAgain.quests[100].take.text == "Shared Giver, Zone"
+    and sharedAgain.quests[100].take.npc == "Shared Giver",
+    "mutating one quest's indexed NPC stop must not affect another or a later Read")
+_G.ForeverDungeonJournal_NS = FDJ
+
+-- ---------- malformed index containers and deferred NPC indexing ----------
+local nanPin = fixture()
+nanPin.MAP_QUEST_PINS["Sunken Temple"] = {
+    { floor = 1, x = 0.50186, y = 0.35823, spots = {
+        { name = "Altar of Hakkar", quests = {
+            { id = 0/0, acts = { "start" } },
+            { id = 101, acts = { "end" } },
+        } },
+    } },
+}
+_G.ForeverDungeonJournal_NS = nanPin
+local nanPinSnap = assert(read("Sunken Temple"))
+check(nanPinSnap.quests[101].hand.kind == "inside"
+    and nanPinSnap.quests[101].hand.npc == "Altar of Hakkar",
+    "a NaN pin quest id is skipped instead of indexing the bins table with NaN")
+
+local badBosses = fixture()
+local badBossQuest = badBosses.DB["Sunken Temple"].quests[1]
+badBossQuest.objective = "Retrieve the dropped token."
+badBossQuest.requiredItems = { { 301, "token", 1, "Dropped by boss" } }
+badBosses.DB["Sunken Temple"].bosses = {
+    "not a boss",
+    { loot = "not a loot table" },
+    { loot = 42 },
+    { loot = { "not an item", {}, { 0/0, "nan item" }, { 301, "token" } } },
+}
+_G.ForeverDungeonJournal_NS = badBosses
+local badBossSnap = assert(read("Sunken Temple"))
+check(badBossSnap.quests[100].objective.kind == "inside",
+    "malformed boss/loot containers and NaN item ids are ignored while valid drops still count")
+
+local badContainers = fixture()
+badContainers.DB["Sunken Temple"].quests[1].pickup = "Unknown Giver, Zone"
+badContainers.DB["Sunken Temple"].quests[1].turnin = "Unknown Giver, Zone"
+badContainers.QUEST_START_MAPS[100] = nil
+badContainers.TURNIN_SPOTS = "not a spots table"
+badContainers.MAP_QUEST_PINS["Sunken Temple"] = {
+    "not a pin",
+    { spots = "not spots" },
+    { spots = { "not a spot", { quests = "not quests" } } },
+}
+_G.ForeverDungeonJournal_NS = badContainers
+local badContainerSnap = assert(read("Sunken Temple"))
+check(badContainerSnap.quests[100].take.kind == "unknown",
+    "non-table TURNIN_SPOTS and malformed pin containers do not crash Read")
+_G.ForeverDungeonJournal_NS = FDJ
+
+local lazy = fixture()
+lazy.DB["Sunken Temple"].quests = {
+    {
+        id = 100, name = "Structured Only", faction = "Both", level = 50, requires = 45,
+        pickup = "Structured Giver, Zone", turnin = "Structured Giver, Zone",
+        objective = "Do the structured thing.",
+        startMap = { mapID = 1446, x = 0.5, y = 0.5, label = "Structured Giver — Zone", targetName = "Structured Giver" },
+        turninMap = { mapID = 1446, x = 0.6, y = 0.6, label = "Structured Giver — Zone", targetName = "Structured Giver" },
+    },
+}
+lazy.QUEST_PREREQ_CHAINS = {}
+lazy.QUEST_START_MAPS = {}
+lazy.TURNIN_SPOTS = "not a spots table"
+lazy.MAP_QUEST_PINS = {}
+lazy.QUEST_PREREQ_DETAILS = {}
+local detailMapReads = 0
+lazy.QUEST_PREREQ_DETAILS[999] = setmetatable({}, {
+    __index = function(_, key)
+        if key == "map" or key == "turninMap" then detailMapReads = detailMapReads + 1 end
+        return nil
+    end,
+})
+_G.ForeverDungeonJournal_NS = lazy
+local lazySnap = assert(read("Sunken Temple"))
+check(lazySnap.quests[100].take.kind == "outside"
+    and lazySnap.quests[100].take.z == 1446 and lazySnap.quests[100].hand.kind == "outside",
+    "structured record maps resolve without the journal-wide NPC index")
+check(detailMapReads == 0,
+    "the journal-wide NPC index is not scanned when no quest needs a knownJournalHand lookup")
+_G.ForeverDungeonJournal_NS = FDJ
+
 -- ---------- choice groups, breadcrumbs and item steps ----------
 local function chainFixture()
     return {

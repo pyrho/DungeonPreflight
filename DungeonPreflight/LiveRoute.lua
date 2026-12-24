@@ -5,6 +5,9 @@ local addonName, ns = ...
 local LiveRoute = {}
 ns.LiveRoute = LiveRoute
 local activeCancel
+-- Upper bound on exact-solver DP edge checks per timer tick. Fixed work (not
+-- wall-clock) keeps each slice short regardless of client timing precision.
+local EXACT_WORK_PER_TICK = 2048
 
 function LiveRoute.Start(stops, finish, callback, progressCb)
     if activeCancel then activeCancel() end
@@ -109,6 +112,19 @@ function LiveRoute.Start(stops, finish, callback, progressCb)
         end
         nextPair()
     end
+    local function finishSolve(best, bestCost)
+        if not best then done(nil, "unreachable"); return end
+        local result, ordered = {}, {}
+        for _, i in ipairs(best) do
+            result[#result + 1] = points[i]
+            ordered[#ordered + 1] = i
+        end
+        if finish then
+            result[#result + 1] = finish
+            ordered[#ordered + 1] = n + 1
+        end
+        collectTravel({ stops = result, seconds = bestCost }, ordered)
+    end
     local function solve()
         if n == 0 then
             if finish and not matrix[0][1] then done(nil, "unreachable"); return end
@@ -140,6 +156,8 @@ function LiveRoute.Start(stops, finish, callback, progressCb)
             -- nearest-neighbour can miss the best tour even when it starts
             -- at the closest stop (its second choice is a trap), so only a
             -- strictly cheaper exact tour replaces the greedy result.
+            -- The DP runs in fixed-size work slices across timer ticks so a
+            -- 12-stop solve never blocks the tick that finished the matrix.
             local pow2 = {}
             for i = 1, n do pow2[i] = 2 ^ (i - 1) end
             local size = 2 ^ n
@@ -155,71 +173,84 @@ function LiveRoute.Start(stops, finish, callback, progressCb)
                     parent[mask] = { [i] = 0 }
                 end
             end
-            for mask = 1, size - 1 do
-                local row = dp[mask]
-                if row then
+            local full = size - 1
+            local maskCursor = 1
+            local function finishExact()
+                local exactBest, exactCost, exactLast
+                if dp[full] then
                     for last = 1, n do
-                        local base = row[last]
-                        if base and hasBit(mask, last) then
-                            for nxt = 1, n do
-                                if not hasBit(mask, nxt) then
-                                    local c = matrix[last] and matrix[last][nxt]
-                                    if type(c) == "number" then
-                                        local nmask = mask + pow2[nxt]
-                                        local cost = base + c
-                                        if not dp[nmask] then dp[nmask] = {} parent[nmask] = {} end
-                                        if not dp[nmask][nxt] or cost < dp[nmask][nxt] then
-                                            dp[nmask][nxt] = cost
-                                            parent[nmask][nxt] = last
+                        local total = dp[full][last]
+                        if total then
+                            if finish then
+                                local exit = matrix[last] and matrix[last][n + 1]
+                                if type(exit) ~= "number" then total = nil else total = total + exit end
+                            end
+                            if total and (not exactCost or total < exactCost) then
+                                exactCost, exactLast = total, last
+                            end
+                        end
+                    end
+                end
+                if exactLast then
+                    exactBest = {}
+                    local mask, last = full, exactLast
+                    while last ~= 0 do
+                        table.insert(exactBest, 1, last)
+                        local prev = parent[mask] and parent[mask][last] or 0
+                        mask = mask - pow2[last]
+                        last = prev
+                    end
+                    if #exactBest == n and (not bestCost or exactCost < bestCost) then
+                        best, bestCost = exactBest, exactCost
+                    end
+                end
+                finishSolve(best, bestCost)
+            end
+            local function stepExact()
+                if cancelled or finished then return end
+                local work = 0
+                while maskCursor <= full do
+                    local mask = maskCursor
+                    local row = dp[mask]
+                    if row then
+                        for last = 1, n do
+                            local base = row[last]
+                            if base and hasBit(mask, last) then
+                                local edges = matrix[last]
+                                if edges then
+                                    for nxt = 1, n do
+                                        if not hasBit(mask, nxt) then
+                                            work = work + 1
+                                            local c = edges[nxt]
+                                            if type(c) == "number" then
+                                                local nmask = mask + pow2[nxt]
+                                                local cost = base + c
+                                                if not dp[nmask] then dp[nmask] = {} parent[nmask] = {} end
+                                                if not dp[nmask][nxt] or cost < dp[nmask][nxt] then
+                                                    dp[nmask][nxt] = cost
+                                                    parent[nmask][nxt] = last
+                                                end
+                                            end
                                         end
                                     end
                                 end
                             end
                         end
                     end
+                    maskCursor = maskCursor + 1
+                    work = work + 1
+                    if work >= EXACT_WORK_PER_TICK then break end
+                end
+                if maskCursor > full then
+                    finishExact()
+                else
+                    C_Timer.After(0, stepExact)
                 end
             end
-            local full = size - 1
-            local exactBest, exactCost, exactLast
-            if dp[full] then
-                for last = 1, n do
-                    local total = dp[full][last]
-                    if total then
-                        if finish then
-                            local exit = matrix[last] and matrix[last][n + 1]
-                            if type(exit) ~= "number" then total = nil else total = total + exit end
-                        end
-                        if total and (not exactCost or total < exactCost) then
-                            exactCost, exactLast = total, last
-                        end
-                    end
-                end
-            end
-            if exactLast then
-                exactBest = {}
-                local mask, last = full, exactLast
-                while last ~= 0 do
-                    table.insert(exactBest, 1, last)
-                    local prev = parent[mask] and parent[mask][last] or 0
-                    mask = mask - pow2[last]
-                    last = prev
-                end
-                if #exactBest == n and (not bestCost or exactCost < bestCost) then
-                    best, bestCost = exactBest, exactCost
-                end
-            end
+            stepExact()
+            return
         end
-        if not best then done(nil, "unreachable"); return end
-        local result, ordered = {}, {}
-        for _, i in ipairs(best) do
-            result[#result + 1] = points[i]
-            ordered[#ordered + 1] = i
-        end
-        if finish then
-            result[#result + 1] = finish
-            ordered[#ordered + 1] = n + 1
-        end
-        collectTravel({ stops = result, seconds = bestCost }, ordered)
+        finishSolve(best, bestCost)
     end
     local loadRetries = 0
     local function tick()

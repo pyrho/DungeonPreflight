@@ -91,6 +91,7 @@ local EXPECT_NONE, EXPECT_DETOUR, EXPECT_TOUR = 357.594, 5.9585, 69.7328
 bindName, bindLeft = "The Trade District", 0
 noHearthCalls, plainCalls = 0, 0
 local hint = H.Compute(snapshot, planFor(1446))
+assert(noHearthCalls == 5, "identical directed tour legs should be priced only once per hint; got " .. noHearthCalls)
 assert(hint and hint.action == "bind", "suggests binding when the new inn beats no hearthstone")
 assert(hint.zone == 1444 and hint.zoneName == "Stormwind City", "picks the pickup zone holding the hand-ins")
 assert(hint.stopIndex == 1 and hint.when == "stop", "when: at stop 1")
@@ -244,4 +245,94 @@ ns.Inns = { { name = "Innkeeper Horde", z = 1444, x = 30.0, y = 30.0, wire = "H"
 bindName, bindLeft = "The Trade District", 0
 hint = H.Compute(snapshot, planFor(1446))
 assert(hint.action == "bind" and hint.inn and hint.inn.name == "Innkeeper Horde", "Horde player gets the Horde inn")
+-- 10. Large hint calculations must yield between travel estimates and be
+-- cancellable, while giving the same recommendation as synchronous Compute.
+local pending = {}
+C_Timer = { After = function(_, fn) pending[#pending + 1] = fn end }
+local expected = H.Compute(snapshot, planFor(1446))
+local expectedUnpriced
+local savedTimer = C_Timer
+C_Timer = nil
+local noTimerCallback = false
+local noTimerCancel, noTimerError = H.Start(snapshot, planFor(1446), function() noTimerCallback = true end)
+assert(noTimerCancel == nil and noTimerError == "timer unavailable" and not noTimerCallback,
+    "missing timer returns a start error without a synchronous callback")
+C_Timer = savedTimer
+local emptyHint, emptyErr
+H.Start(insideOnly, plan3, function(result, why) emptyHint, emptyErr = result, why end)
+while #pending > 0 do table.remove(pending, 1)() end
+assert(emptyHint and emptyHint.reason == "no_outside_handins" and not emptyErr,
+    "no-handins hint does not require bind validation")
+local validEstimate = api.Estimate
+api.Estimate = nil
+expectedUnpriced = H.Compute(snapshot, planFor(1446))
+api.Estimate = validEstimate
+local finished, asyncHint
+local cancel = H.Start(snapshot, planFor(1446), function(result)
+    finished, asyncHint = true, result
+end)
+assert(type(cancel) == "function" and not finished, "Start queues a cancellable hint")
+while #pending > 0 do
+    local before = noHearthCalls + plainCalls
+    table.remove(pending, 1)()
+    assert(noHearthCalls + plainCalls - before <= 1, "one estimate at most per timer tick")
+end
+assert(finished and asyncHint and asyncHint.action == expected.action
+    and asyncHint.inn.name == expected.inn.name and near(asyncHint.saving, expected.saving),
+    "asynchronous hint matches synchronous tour scoring")
+finished = false
+cancel = H.Start(snapshot, planFor(1446), function() finished = true end)
+assert(#pending > 0, "hint has pending work")
+table.remove(pending, 1)() -- enter scoring and yield before its first estimate
+cancel()
+while #pending > 0 do table.remove(pending, 1)() end
+assert(not finished, "cancelled hint must not call back")
+api.Estimate = nil
+finished, asyncHint = false, nil
+H.Start(snapshot, planFor(1446), function(result) finished, asyncHint = true, result end)
+while #pending > 0 do table.remove(pending, 1)() end
+assert(finished and asyncHint and asyncHint.action == expectedUnpriced.action
+    and asyncHint.priced == expectedUnpriced.priced, "async unpriced fallback matches synchronous")
+api.Estimate = validEstimate
+
+-- A transient failure for one shared tour leg must be retried by a later
+-- candidate instead of poisoning that leg for the whole calculation.
+faction = "Alliance"
+ns.Inns = {
+    { name = "One", z = 1444, x = 20, y = 20, wire = "A" },
+    { name = "Two", z = 1444, x = 30, y = 30, wire = "A" },
+}
+local handAttempts = 0
+api.Estimate = function(z1, x1, y1, z2, x2, y2, opts)
+    if opts and opts.noHearth and z1 == 1444 and z2 == 1444
+        and near(x1, .10, .0001) and near(x2, .90, .0001) then
+        handAttempts = handAttempts + 1
+        if handAttempts == 1 then return nil, "loading" end
+    end
+    if opts and opts.noHearth and z1 == 1444 and near(x1, .05, .0001)
+        and near(x2, .10, .0001) then return 300 end
+    if opts and opts.noHearth and z2 == 1444 and near(x2, .90, .0001) then return 200 end
+    return 100
+end
+local transientPlan = {
+    origin = { z = 1444, x = 50, y = 50 },
+    stops = { { z = 1444, x = 60, y = 50, npc = "Giver", questIDs = { 1, 2 } } },
+}
+local transientSnapshot = {
+    entrance = { z = 1444, x = 5, y = 5 },
+    quests = spread.quests,
+}
+hint = H.Compute(transientSnapshot, transientPlan)
+assert(handAttempts >= 2, "transient shared leg must be retried for another candidate (" .. handAttempts .. "; action=" .. tostring(hint and hint.action) .. "; priced=" .. tostring(hint and hint.priced) .. ")")
+api.Estimate = validEstimate
+
+-- A bind changed while the coroutine was yielding must not publish advice
+-- based on the old inn.
+bindName = "Innkeeper One"
+local staleWhy, staleHint
+H.Start(transientSnapshot, transientPlan, function(result, why) staleHint, staleWhy = result, why end)
+table.remove(pending, 1)()
+bindName = "Innkeeper Two"
+while #pending > 0 do table.remove(pending, 1)() end
+assert(staleHint == nil and staleWhy == "context changed", "changed bind invalidates the hint")
 print("ok   hearthstone hint: post-run tour scoring, baseline, detour, keep/none cases and lines")

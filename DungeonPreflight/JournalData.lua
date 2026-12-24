@@ -358,32 +358,115 @@ local function copyActs(value)
     return acts
 end
 
-local function collectPins(fdj, dungeon, questID)
-    local all = fdj.MAP_QUEST_PINS
-    if type(all) ~= "table" then return {} end
-    local pins = all[dungeon]
-    if type(pins) ~= "table" then return {} end
+-- Build one per-Read index of the journal-wide tables that buildQuest used to
+-- rescan for every quest (and for both pickup and turn-in): NPC maps in
+-- QUEST_PREREQ_DETAILS/QUEST_START_MAPS/TURNIN_SPOTS, MAP_QUEST_PINS entries,
+-- and dungeon boss loot. Built fresh from the live namespace on every Read so
+-- in-place journal updates are observed immediately; never persisted.
+local function createReadIndex(fdj, dungeon)
+    local index = {
+        npcByName = {},
+        npcNames = {},
+        npcResolved = {},
+        npcBuilt = false,
+        pinsByQuest = {},
+        bossDrops = nil,
+    }
 
-    local out = {}
-    for _, pin in ipairs(pins) do
-        if type(pin) == "table" and type(pin.spots) == "table" then
-            for _, spot in ipairs(pin.spots) do
-                if type(spot) == "table" and type(spot.quests) == "table" then
-                    for _, entry in ipairs(spot.quests) do
-                        if type(entry) == "table" and entry.id == questID then
-                            out[#out + 1] = {
-                                pin = pin,
-                                spot = spot,
-                                entry = entry,
-                                acts = copyActs(entry.acts),
-                            }
+    -- The journal-wide NPC maps are only consulted by knownJournalHand, which
+    -- structured-map dungeons never reach. Build them on first use within this
+    -- Read instead of scanning every detail/start/turn-in map up front, while
+    -- still deriving them fresh from the live namespace so journal mutations
+    -- stay visible on the next Read.
+    local function ensureNpcIndex()
+        if index.npcBuilt then return end
+        index.npcBuilt = true
+        local npcByName, npcNames = index.npcByName, index.npcNames
+        local function addMap(map, source)
+            local stop = stopFromMap(map, "outside", source)
+            if not stop then return end
+            local target = lower(trim(stop.npc or ""))
+            if not target or target == "" then return end
+            local bucket = npcByName[target]
+            if not bucket then
+                bucket = {}
+                npcByName[target] = bucket
+                npcNames[#npcNames + 1] = target
+            end
+            bucket[#bucket + 1] = stop
+        end
+
+        if type(fdj.QUEST_PREREQ_DETAILS) == "table" then
+            for _, detail in pairs(fdj.QUEST_PREREQ_DETAILS) do
+                if type(detail) == "table" then
+                    addMap(detail.map, "QUEST_PREREQ_DETAILS.map")
+                    addMap(detail.turninMap, "QUEST_PREREQ_DETAILS.turninMap")
+                end
+            end
+        end
+        if type(fdj.QUEST_START_MAPS) == "table" then
+            for _, map in pairs(fdj.QUEST_START_MAPS) do
+                addMap(map, "QUEST_START_MAPS")
+            end
+        end
+        if type(fdj.TURNIN_SPOTS) == "table" then
+            for _, map in ipairs(fdj.TURNIN_SPOTS) do
+                addMap(map, "TURNIN_SPOTS")
+            end
+        end
+    end
+    index.ensureNpcIndex = ensureNpcIndex
+
+    local allPins = fdj.MAP_QUEST_PINS
+    if type(allPins) == "table" then
+        local pins = allPins[dungeon]
+        if type(pins) == "table" then
+            for _, pin in ipairs(pins) do
+                if type(pin) == "table" and type(pin.spots) == "table" then
+                    for _, spot in ipairs(pin.spots) do
+                        if type(spot) == "table" and type(spot.quests) == "table" then
+                            for _, entry in ipairs(spot.quests) do
+                                if type(entry) == "table" and isQuestID(entry.id) then
+                                    local list = index.pinsByQuest[entry.id]
+                                    if not list then
+                                        list = {}
+                                        index.pinsByQuest[entry.id] = list
+                                    end
+                                    list[#list + 1] = {
+                                        pin = pin,
+                                        spot = spot,
+                                        entry = entry,
+                                        acts = copyActs(entry.acts),
+                                    }
+                                end
+                            end
                         end
                     end
                 end
             end
         end
     end
-    return out
+
+    local page = fdj.DB and fdj.DB[dungeon]
+    if type(page) == "table" and type(page.bosses) == "table" then
+        local drops = {}
+        for _, boss in ipairs(page.bosses) do
+            if type(boss) == "table" and type(boss.loot) == "table" then
+                for _, item in ipairs(boss.loot) do
+                    if type(item) == "table" then
+                        local dropID = item[1]
+                        if dropID ~= nil and dropID == dropID then drops[dropID] = true end
+                    end
+                end
+            end
+        end
+        index.bossDrops = drops
+    end
+    return index
+end
+
+local function collectPins(index, questID)
+    return index.pinsByQuest[questID] or {}
 end
 
 local function samePinPlace(a, b)
@@ -427,7 +510,7 @@ local function pinStop(hit, kind, source)
         npc = name,
         label = name,
         source = source,
-        acts = hit.acts,
+        acts = copyActs(hit.acts),
     }
     if kind == "item" then stop.inside = true end
     if isInteger(hit.entry.item) then
@@ -491,44 +574,46 @@ local function resolveNpcMatches(list)
     return list[1]
 end
 
-local function knownJournalHand(fdj, text)
-    local name = firstSegment(text)
-    if not name or type(fdj.QUEST_PREREQ_DETAILS) ~= "table" then return nil end
-    name = lower(name)
-    local exact, titled = {}, {}
-    local function consider(map, source)
-        if type(map) ~= "table" then return end
-        local stop = stopFromMap(map, "outside", source)
-        local target = stop and lower(trim(stop.npc or ""))
-        if not target or target == "" then return end
-        if target == name then
-            exact[#exact + 1] = stop
-        elseif (#target > #name and target:sub(-(#name + 1)) == " " .. name)
-            or (#name > #target and name:sub(-(#target + 1)) == " " .. target) then
-            titled[#titled + 1] = stop
+local function resolveNpcQuery(index, name)
+    index.ensureNpcIndex()
+    local cached = index.npcResolved[name]
+    if cached ~= nil then
+        return cached or nil
+    end
+    local exact = index.npcByName[name]
+    local found
+    if exact and #exact > 0 then
+        found = resolveNpcMatches(exact)
+    else
+        local titled = {}
+        for _, target in ipairs(index.npcNames) do
+            if (#target > #name and target:sub(-(#name + 1)) == " " .. name)
+                or (#name > #target and name:sub(-(#target + 1)) == " " .. target) then
+                for _, stop in ipairs(index.npcByName[target]) do
+                    titled[#titled + 1] = stop
+                end
+            end
         end
-    end
-    for _, detail in pairs(fdj.QUEST_PREREQ_DETAILS) do
-        if type(detail) == "table" then
-            consider(detail.map, "QUEST_PREREQ_DETAILS.map")
-            consider(detail.turninMap, "QUEST_PREREQ_DETAILS.turninMap")
-        end
-    end
-    for _, map in pairs(fdj.QUEST_START_MAPS or {}) do
-        consider(map, "QUEST_START_MAPS")
-    end
-    for _, map in ipairs(fdj.TURNIN_SPOTS or {}) do
-        consider(map, "TURNIN_SPOTS")
-    end
-    local found = resolveNpcMatches(exact)
-    if not found then
-        if #exact > 0 then return nil end
         found = resolveNpcMatches(titled)
     end
-    if not found then return nil end
-    found.text = text
-    found.derived = true
+    if found then
+        index.npcResolved[name] = found
+    else
+        index.npcResolved[name] = false
+    end
     return found
+end
+
+local function knownJournalHand(index, text)
+    local name = firstSegment(text)
+    if not name then return nil end
+    name = lower(name)
+    local found = resolveNpcQuery(index, name)
+    if not found then return nil end
+    local stop = deepCopy(found)
+    stop.text = text
+    stop.derived = true
+    return stop
 end
 
 local function classesOf(value)
@@ -579,7 +664,7 @@ local KNOWN_FIELDS = {
     routeAsk = true, noteQuestLink = true, liveXPFallback = true,
 }
 
-local function buildTake(fdj, dungeon, id, raw, detail, startMap, startsInDungeon, pickupText, warnings)
+local function buildTake(index, fdj, dungeon, id, raw, detail, startMap, startsInDungeon, pickupText, warnings)
     local startItem = valueOf(raw, detail, "startItem")
     if type(startItem) == "table" then
         return {
@@ -596,7 +681,7 @@ local function buildTake(fdj, dungeon, id, raw, detail, startMap, startsInDungeo
         }
     end
 
-    local hits = collectPins(fdj, dungeon, id)
+    local hits = collectPins(index, id)
     local startHit, count = choosePin(hits, { "start", "loot" })
     if startHit then
         local kind = hasAct(startHit.acts, { "loot" }) and "item" or "inside"
@@ -662,7 +747,7 @@ local function buildTake(fdj, dungeon, id, raw, detail, startMap, startsInDungeo
         }
     end
 
-    local known = knownJournalHand(fdj, pickupText)
+    local known = knownJournalHand(index, pickupText)
     if known then return known end
 
     return {
@@ -671,7 +756,7 @@ local function buildTake(fdj, dungeon, id, raw, detail, startMap, startsInDungeo
     }
 end
 
-local function buildHand(fdj, dungeon, id, raw, detail, turninText, pickupText, take, startsInDungeon, warnings)
+local function buildHand(index, fdj, dungeon, id, raw, detail, turninText, pickupText, take, startsInDungeon, warnings)
     local map, source
     if raw and raw.turninMap ~= nil then
         map, source = raw.turninMap, "record.turninMap"
@@ -696,7 +781,7 @@ local function buildHand(fdj, dungeon, id, raw, detail, turninText, pickupText, 
         }
     end
 
-    local hits = collectPins(fdj, dungeon, id)
+    local hits = collectPins(index, id)
     local endHits = {}
     for _, hit in ipairs(hits) do
         if hasAct(hit.acts, { "end" }) then endHits[#endHits + 1] = hit end
@@ -765,7 +850,7 @@ local function buildHand(fdj, dungeon, id, raw, detail, turninText, pickupText, 
         return stop
     end
 
-    local known = knownJournalHand(fdj, turninText)
+    local known = knownJournalHand(index, turninText)
     if known then return known end
 
     return {
@@ -774,7 +859,7 @@ local function buildHand(fdj, dungeon, id, raw, detail, turninText, pickupText, 
     }
 end
 
-local function buildObjective(fdj, dungeon, id, raw, detail, objectiveText, startsInDungeon,
+local function buildObjective(index, fdj, dungeon, id, raw, detail, objectiveText, startsInDungeon,
     objectiveInDungeon, hand, warnings)
     local map, source
     if raw and raw.objectiveMap ~= nil then
@@ -795,7 +880,7 @@ local function buildObjective(fdj, dungeon, id, raw, detail, objectiveText, star
         }
     end
 
-    local hits = collectPins(fdj, dungeon, id)
+    local hits = collectPins(index, id)
     if #hits > 0 then
         local hit, count = choosePin(hits, nil)
         if hit then
@@ -825,13 +910,8 @@ local function buildObjective(fdj, dungeon, id, raw, detail, objectiveText, star
     if not journalInside and objectiveInDungeon ~= false then
         local page = fdj.DB and fdj.DB[dungeon]
         local needed = valueOf(raw, detail, "requiredItems")
-        if type(page) == "table" and type(needed) == "table" then
-            local drops = {}
-            for _, boss in ipairs(page.bosses or {}) do
-                for _, item in ipairs(type(boss) == "table" and boss.loot or {}) do
-                    if type(item) == "table" then drops[item[1]] = true end
-                end
-            end
+        local drops = index.bossDrops
+        if type(page) == "table" and type(needed) == "table" and type(drops) == "table" then
             for _, item in ipairs(needed) do
                 if type(item) == "table" and drops[item[1]] then journalInside = true; break end
             end
@@ -873,7 +953,7 @@ local function buildObjective(fdj, dungeon, id, raw, detail, objectiveText, star
     }
 end
 
-local function buildQuest(fdj, dungeon, id, raw, detail, startMap, chain, chainName)
+local function buildQuest(index, fdj, dungeon, id, raw, detail, startMap, chain, chainName)
     local warnings = {}
 
     local name = valueOf(raw, detail, "name")
@@ -927,10 +1007,10 @@ local function buildQuest(fdj, dungeon, id, raw, detail, startMap, chain, chainN
     local turninText = valueOf(raw, detail, "turnin")
     local objectiveText = valueOf(raw, detail, "objective")
 
-    local take = buildTake(fdj, dungeon, id, raw, detail, startMap, startsInDungeon, pickupText, warnings)
-    local hand = buildHand(fdj, dungeon, id, raw, detail, turninText, pickupText, take,
+    local take = buildTake(index, fdj, dungeon, id, raw, detail, startMap, startsInDungeon, pickupText, warnings)
+    local hand = buildHand(index, fdj, dungeon, id, raw, detail, turninText, pickupText, take,
         startsInDungeon, warnings)
-    local objective = buildObjective(fdj, dungeon, id, raw, detail, objectiveText, startsInDungeon,
+    local objective = buildObjective(index, fdj, dungeon, id, raw, detail, objectiveText, startsInDungeon,
         objectiveInDungeon, hand, warnings)
 
     local objectiveGoals
@@ -1172,6 +1252,7 @@ function JournalData.Read(dungeonName)
     if type(dungeon.quests) ~= "table" then
         return nil, "JournalData: dungeon '" .. canonical .. "' has no quest list"
     end
+    local readIndex = createReadIndex(fdj, canonical)
 
     local candidates, rawByID, indexByID, candidateSet, ignored = {}, {}, {}, {}, {}
     for index, raw in ipairs(dungeon.quests) do
@@ -1243,7 +1324,7 @@ function JournalData.Read(dungeonName)
         local startMap = fdj.QUEST_START_MAPS[id]
         if type(startMap) ~= "table" then startMap = nil end
         local chain = fdj.QUEST_PREREQ_CHAINS[id]
-        local record = buildQuest(fdj, canonical, id, raw, detail, startMap, chain, chainName[id])
+        local record = buildQuest(readIndex, fdj, canonical, id, raw, detail, startMap, chain, chainName[id])
         record.member = raw ~= nil
         record.candidate = raw ~= nil
         record.index = indexByID[id]

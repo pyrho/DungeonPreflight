@@ -1,5 +1,25 @@
 # Dungeon Preflight — handoff (was Quest Route until 0.8.61-dev)
 
+> **Performance improvements, 2026-12-24 (0.8.78-dev; merged optimistically; partially tested in game):**
+> Player reports Forever 1.60.1, map zooming is much smoother, and Go pickups works.
+> Exact client build number and remaining probes below are unverified.
+> Based on master 7d7c392. JournalData builds per-read NPC, pin and boss-drop indexes so it
+> still sees in-place DungeonJournal changes. Lua 5.1 with real DJ 3.0.14: Deadmines Read
+> averaged 75.03 ms before vs 11.58 ms after on the gateway (not an in-client timing).
+> Exact LiveRoute search uses bounded timer slices and supports cancellation/replacement;
+> the synthetic 12-stop case had a 1.8 ms maximum callback vs ~95 ms baseline on the gateway.
+> The panel reuses render objects and masks; repeated identical/zoom/empty renders plateau in
+> the fake-frame test. HearthHint scores tours asynchronously, caching directed legs per run;
+> advice arrives after the route and is cancelled with it. Tests preserve tour scoring.
+> Release gate: 20 Lua suites, Lua 5.1 parse, foreverrules OK. Zip 297,664 bytes, SHA-256
+> `f50be78f8c33415d5d959df7df6ed3715961dfaac9ecd5a8eb9700604df4d454`.
+> **Probe owed:** Install this branch build, `/reload`, paste `/dump (GetBuildInfo())`.
+> Select Deadmines and Plan pickups; pan/zoom and reopen the panel, check route lines, text,
+> buttons and hearth advice. Go pickups, accept/turn in a planned quest and confirm PathLab
+> advances with `/dp probe` showing `watch=true`; cancel during planning and check BugSack.
+> Compare the actual client profiler before/after; gateway numbers do not establish FPS.
+> Existing 0.8.77 PathLab goal-swap probe is still owed.
+
 > **Latest update, 2026-12-24 01:20 CET (0.8.77-dev: PathLab goal swap no longer treated as a foreign replace — replans update the goal and keep AutoReplan armed):**
 > Player: "Setting the goal on pathlab does not seem to be working after the plan updates."
 > Cause (`DungeonPreflight/Nav.lua`): PathLab 3.0.x documents `Subscribe(event, id)` with `"arrived"`,

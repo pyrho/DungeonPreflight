@@ -58,8 +58,12 @@ local function estimate(A, from, to, noHearth)
     if type(to.z) ~= "number" or type(to.x) ~= "number" or type(to.y) ~= "number" then return nil end
     local options
     if noHearth then options = { noHearth = true } end
+    local key = string.format("%.17g:%.17g:%.17g>%.17g:%.17g:%.17g:%s",
+        from.z, from.x, from.y, to.z, to.x, to.y, noHearth and "no-hearth" or "normal")
+    if A.estimateCache[key] ~= nil then return A.estimateCache[key] end
+    if A.beforeEstimate then A.beforeEstimate() end
     local ok, sec = pcall(A.Estimate, from.z, from.x / 100, from.y / 100, to.z, to.x / 100, to.y / 100, options)
-    if ok and type(sec) == "number" then return sec end
+    if ok and type(sec) == "number" then A.estimateCache[key] = sec; return sec end
     return nil
 end
 
@@ -153,7 +157,7 @@ local function resolveBindInn(name)
     return nil
 end
 
-function HearthHint.Compute(snapshot, plan)
+local function compute(snapshot, plan, A)
     if type(snapshot) ~= "table" or type(plan) ~= "table" then return nil end
     local stops = plan.stops or {}
     if #stops == 0 then return nil end
@@ -171,8 +175,6 @@ function HearthHint.Compute(snapshot, plan)
         or type(entrance.x) ~= "number" or type(entrance.y) ~= "number" then
         entrance = nil
     end
-    local A = ns.API and ns.API() or nil
-
     local bindName
     if ns.BindInfo then
         local ok, name = pcall(ns.BindInfo)
@@ -317,6 +319,48 @@ function HearthHint.Compute(snapshot, plan)
         end
     end
     return hint
+end
+
+local function oracle(api, beforeEstimate)
+    if not api then return nil end
+    return { Estimate = api.Estimate, beforeEstimate = beforeEstimate, estimateCache = {} }
+end
+
+function HearthHint.Compute(snapshot, plan)
+    return compute(snapshot, plan, oracle(ns.API and ns.API() or nil))
+end
+
+-- The synchronous scorer remains available to tests and diagnostics; the live
+-- path yields before every oracle call so a long tour cannot monopolize a frame.
+-- Does not reach the oracle while suspended: resume only from an actual timer.
+function HearthHint.Start(snapshot, plan, callback)
+    local cancelled = false
+    if not (C_Timer and type(C_Timer.After) == "function") then
+        return nil, "timer unavailable"
+    end
+    local api = ns.API and ns.API() or nil
+    local wrapped = oracle(api, function() coroutine.yield() end)
+    local thread = coroutine.create(function() return compute(snapshot, plan, wrapped) end)
+    local function tick()
+        if cancelled then return end
+        local ok, result = coroutine.resume(thread)
+        if not ok then
+            if callback then callback(nil, result) end
+        elseif coroutine.status(thread) == "dead" then
+            local name
+            if ns.BindInfo then
+                local readOK, value = pcall(ns.BindInfo)
+                if readOK and type(value) == "string" and value ~= "" then name = value end
+            end
+            if result and result.reason ~= "no_outside_handins" and result.bindName ~= name then
+                if callback then callback(nil, "context changed") end
+            elseif callback then callback(result) end
+        else
+            C_Timer.After(0, tick)
+        end
+    end
+    C_Timer.After(0, tick)
+    return function() cancelled = true end
 end
 
 -- Panel/chat lines for a hint. Bind state is read live so the cooldown

@@ -163,6 +163,67 @@ end
 -- Helpers shared by render() live on one table so Lua 5.1's 60-upvalue
 -- limit for the big render closure is not blown by new module locals.
 local U = {}
+-- Each render borrows by role, parent and creation order. Objects retain their
+-- parent, so never reuse a map region as a list region or across draw layers.
+U.renderObjects, U.renderUsed = {}, {}
+U.acquire = function(key, create, layer, sublevel)
+    local group = U.renderObjects[key]
+    if not group then group = {}; U.renderObjects[key] = group end
+    local index = (U.renderUsed[key] or 0) + 1
+    U.renderUsed[key] = index
+    local obj = group[index]
+    local reused = obj ~= nil
+    if not obj then
+        obj = create()
+        group[index] = obj
+    else
+        if obj.ClearAllPoints then obj:ClearAllPoints() end
+        if obj.SetAlpha then obj:SetAlpha(1) end
+        if obj.Show then obj:Show() end
+        -- Fallback disc strips raise a default-role texture to OVERLAY/3;
+        -- restore the layer/sublevel this pool slot was created for.
+        if layer and obj.SetDrawLayer then
+            pcall(obj.SetDrawLayer, obj, layer, sublevel or 0)
+        end
+    end
+    return obj, reused
+end
+U.texture = function(parent, layer, sublevel, role)
+    local key = tostring(parent) .. ":texture:" .. tostring(layer) .. ":" .. tostring(sublevel) .. ":" .. tostring(role or "default")
+    local tex, reused = U.acquire(key, function() return parent:CreateTexture(nil, layer, nil, sublevel) end, layer, sublevel)
+    -- Map artwork and line segments have separate roles so only icon textures
+    -- need their cropped coordinates reset when reused.
+    if role == "icon" then
+        if tex.SetTexCoord then pcall(tex.SetTexCoord, tex, 0, 1, 0, 1) end
+        if tex.SetVertexColor then pcall(tex.SetVertexColor, tex, 1, 1, 1, 1) end
+    end
+    -- Rotated line segments and axis-aligned ring bars share the default
+    -- OVERLAY role; clear rotation before a reused texture is positioned.
+    if reused and tex.SetRotation then pcall(tex.SetRotation, tex, 0) end
+    tex.qrHighlight = nil
+    return tex
+end
+U.fontString = function(parent)
+    local fs = U.acquire(tostring(parent) .. ":font", function()
+        return parent:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    end)
+    fs._qrChip = nil
+    if fs.SetWidth then fs:SetWidth(0) end
+    if fs.SetJustifyH then fs:SetJustifyH("LEFT") end
+    if fs.SetDrawLayer then pcall(fs.SetDrawLayer, fs, "OVERLAY", 0) end
+    return fs
+end
+U.button = function(parent, role)
+    local button = U.acquire(tostring(parent) .. ":button:" .. role, function()
+        return CreateFrame("Button", nil, parent)
+    end)
+    if button.SetScript then
+        button:SetScript("OnEnter", nil)
+        button:SetScript("OnLeave", nil)
+        button:SetScript("OnClick", nil)
+    end
+    return button
+end
 U.EMPTY_TITLE = "no dungeon selected"
 U.hexRGB = function(hex)
     if type(hex) == "string" and #hex >= 6 then
@@ -553,7 +614,7 @@ local function drawMapArt(mapID, plotW, plotH, zoom, panX, panY)
             local cr = math.min(visR, tileLeft + w * scale)
             local cb = math.min(visB, tileTop + h * scale)
             if cr > cl and cb > ct then
-                local tex = mapCanvas:CreateTexture(nil, "ARTWORK")
+                local tex = U.texture(mapCanvas, "ARTWORK")
                 tex:SetPoint("TOPLEFT", mapCanvas, "TOPLEFT", cl, -ct)
                 tex:SetSize(cr - cl, cb - ct)
                 if tex.SetTexCoord then
@@ -563,6 +624,7 @@ local function drawMapArt(mapID, plotW, plotH, zoom, panX, panY)
                 local okSet, res
                 if tex.SetTexture then okSet, res = pcall(tex.SetTexture, tex, textures[i]) end
                 if not okSet or res == false then
+                    if tex.Hide then tex:Hide() end
                     for _, t in ipairs(created) do t:Hide() end
                     return nil
                 end
@@ -592,8 +654,8 @@ local function clampMapPan()
     end
 end
 
-local function overlayTex(parent, sublevel)
-    local tex = parent:CreateTexture(nil, "OVERLAY")
+local function overlayTex(parent, sublevel, role)
+    local tex = U.texture(parent, "OVERLAY", nil, role)
     if tex.SetDrawLayer then pcall(tex.SetDrawLayer, tex, "OVERLAY", sublevel) end
     return tex
 end
@@ -693,6 +755,7 @@ end
 -- mask (the same mask the list discs use). Without mask support the texture
 -- stays a square, which still reads.
 U.circleMask = function(parent, tex)
+    if tex._qrCircleMasked then return true end
     if parent.CreateMaskTexture and tex.AddMaskTexture then
         local okM, mask = pcall(parent.CreateMaskTexture, parent)
         if okM and mask then
@@ -703,18 +766,18 @@ U.circleMask = function(parent, tex)
                     "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
             end
             local okA = pcall(tex.AddMaskTexture, tex, mask)
-            if okA == true then return true end
+            if okA == true then tex._qrCircleMasked = true; return true end
         end
     end
     if tex.SetMask then
         local okS = pcall(tex.SetMask, tex, "Interface\\CharacterFrame\\TempPortraitAlphaMask")
-        if okS == true then return true end
+        if okS == true then tex._qrCircleMasked = true; return true end
     end
     return false
 end
 
 U.plotDisc = function(px, py, size, r, g, b, a, sublevel)
-    local tex = overlayTex(mapCanvas, sublevel or 6)
+    local tex = overlayTex(mapCanvas, sublevel or 6, "disc")
     tex:SetSize(size, size)
     tex:SetPoint("CENTER", mapCanvas, "TOPLEFT", px, -py)
     tex:SetColorTexture(r, g, b, a)
@@ -727,7 +790,7 @@ end
 U.plotBadge = function(px, py, label, accR, accG, accB)
     U.plotDisc(px, py, 23, 0.02, 0.03, 0.05, 0.92, 5)
     U.plotDisc(px, py, 17, accR, accG, accB, 1, 6)
-    local fs = mapCanvas:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    local fs = U.fontString(mapCanvas)
     fs:SetPoint("CENTER", mapCanvas, "TOPLEFT", px, -py)
     if fs.SetDrawLayer then pcall(fs.SetDrawLayer, fs, "OVERLAY", 8) end
     U.paintText(fs, tostring(label), C.text, 12)
@@ -759,11 +822,18 @@ end
 
 -- The player, as the classic minimap player arrow.
 U.plotPlayerMarker = function(px, py)
-    local marker = CreateFrame("Frame", nil, mapCanvas)
+    local marker = U.acquire(tostring(mapCanvas) .. ":player-marker", function()
+        return CreateFrame("Frame", nil, mapCanvas)
+    end)
     marker:SetSize(20, 20)
     marker:SetPoint("CENTER", mapCanvas, "TOPLEFT", px, -py)
-    local tex = marker:CreateTexture(nil, "OVERLAY")
+    local tex = marker._qrArrow
+    if not tex then
+        tex = marker:CreateTexture(nil, "OVERLAY")
+        marker._qrArrow = tex
+    end
     tex:SetAllPoints(marker)
+    tex:Show()
     local drawn = false
     if tex.SetTexture then
         local ok, res = pcall(tex.SetTexture, tex, "Interface\\Minimap\\MinimapArrow")
@@ -819,7 +889,7 @@ local function travelIconKind(mode, text)
     return mode
 end
 local function plotModeIcon(px, py, kind)
-    local tex = overlayTex(mapCanvas, 7)
+    local tex = overlayTex(mapCanvas, 7, "icon")
     tex:SetPoint("CENTER", mapCanvas, "TOPLEFT", px, -py)
     local function tryAtlas(name)
         if not tex.SetAtlas or not C_Texture or type(C_Texture.GetAtlasInfo) ~= "function" then
@@ -887,6 +957,7 @@ local function render()
     hidePool(listPool)
     hidePool(mapPool)
     listPool, mapPool = {}, {}
+    U.renderUsed = {}
 
     local plan = Sunken.lastPlan
     local act = Sunken.lastActions
@@ -911,7 +982,7 @@ local function render()
             if okW and type(sw) == "number" and sw > 0 then w = sw end
         end
         if w <= 0 then w = #tostring(text or "") * 6 + 20 end
-        local tex = mapCanvas:CreateTexture(nil, "ARTWORK")
+        local tex = U.texture(mapCanvas, "ARTWORK", nil, "label-scrim")
         if tex.SetDrawLayer then pcall(tex.SetDrawLayer, tex, "ARTWORK", 3) end
         tex:SetSize(w + 16, 20)
         if bottom then
@@ -1012,13 +1083,13 @@ local function render()
         if U.mapScroll then U.mapScroll:Hide() end
         if U.mapHolder then U.mapHolder:Hide() end
         if U.dividerTex then U.dividerTex:Hide() end
-        local rule = frame:CreateTexture(nil, "ARTWORK")
+        local rule = U.texture(frame, "ARTWORK", nil, "hero-rule")
         rule:SetPoint("TOPLEFT", frame, "TOPLEFT", 480 - 24, -234)
         rule:SetSize(48, 2)
         rule:SetColorTexture(accR, accG, accB, 0.85)
         mapPool[#mapPool + 1] = rule
         local function heroText(text, hex, size, top, width)
-            local fs = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            local fs = U.fontString(frame)
             fs:SetJustifyH("CENTER")
             fs:SetWidth(width)
             fs:SetPoint("TOPLEFT", frame, "TOPLEFT", (960 - width) / 2, -top)
@@ -1040,8 +1111,11 @@ local function render()
         end
         heroText(heroTitle, accHex, 22, 248, 720)
         heroText(heroBody, C.muted, 12, 292, 560)
-        local cta = U.flatButton(frame, ctaLabel, "TOPLEFT", "TOPLEFT", 480 - 100, -346, 200, 30,
-            ctaOnClick, nil, "primary", true)
+        local cta = U.acquire(tostring(frame) .. ":hero:" .. ctaLabel, function()
+            return U.flatButton(frame, ctaLabel, "TOPLEFT", "TOPLEFT", 480 - 100, -346, 200, 30,
+                ctaOnClick, nil, "primary", true)
+        end)
+        cta:SetPoint("TOPLEFT", frame, "TOPLEFT", 480 - 100, -346)
         cta.qrText = "hero:" .. ctaLabel
         if cta.Show then cta:Show() end
         mapPool[#mapPool + 1] = cta
@@ -1060,13 +1134,13 @@ local function render()
     -- sublevel -3, so it never tints the text) plus a 1px accent edge on
     -- sublevel -2. Sized once the running y cursor is known at the bottom.
     local COL_X, COL_W = 0, 350
-    local colFill = listHolder:CreateTexture(nil, "BACKGROUND", nil, -3)
+    local colFill = U.texture(listHolder, "BACKGROUND", -3)
     colFill:SetPoint("TOPLEFT", listHolder, "TOPLEFT", COL_X, 0)
     colFill:SetSize(COL_W, 10)
     colFill:SetColorTexture(0, 0, 0, 0.18)
     local colEdge = {}
     for i = 1, 4 do
-        local e = listHolder:CreateTexture(nil, "BACKGROUND", nil, -2)
+        local e = U.texture(listHolder, "BACKGROUND", -2)
         e:SetPoint("TOPLEFT", listHolder, "TOPLEFT", COL_X, 0)
         e:SetSize(1, 10)
         e:SetColorTexture(accR, accG, accB, 0.10)
@@ -1076,7 +1150,7 @@ local function render()
     for _, e in ipairs(colEdge) do listPool[#listPool + 1] = e end
     local y = 4
     local function line(text, hex, indent, fontSize)
-        local fs = listHolder:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        local fs = U.fontString(listHolder)
         fs:SetJustifyH("LEFT")
         fs:SetWidth(340 - (indent or 0))
         fs:SetPoint("TOPLEFT", listHolder, "TOPLEFT", 6 + (indent or 0), -y)
@@ -1105,7 +1179,7 @@ local function render()
     -- reads as one through the accent colour, the size step and the rule.
     local function heading(label, count, onToggle)
         if y > 0 then y = y + 8 end
-        local fs = listHolder:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        local fs = U.fontString(listHolder)
         fs:SetJustifyH("LEFT")
         fs:SetPoint("TOPLEFT", listHolder, "TOPLEFT", 6, -y)
         U.paintText(fs, esc(label), accHex, 12)
@@ -1118,7 +1192,7 @@ local function render()
         if labelW <= 0 then labelW = #label * 7 + 4 end
         local countW = 0
         if count ~= nil then
-            local cnt = listHolder:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            local cnt = U.fontString(listHolder)
             cnt:SetJustifyH("LEFT")
             cnt:SetPoint("TOPLEFT", listHolder, "TOPLEFT", 6 + labelW + 8, -(y + 1))
             U.paintText(cnt, " \194\183 " .. tostring(count), C.dim, 11)
@@ -1128,7 +1202,7 @@ local function render()
                 if okC and type(cw) == "number" and cw > 0 then countW = cw end
             end
         end
-        local ul = listHolder:CreateTexture(nil, "ARTWORK")
+        local ul = U.texture(listHolder, "ARTWORK")
         ul:SetPoint("TOPLEFT", listHolder, "TOPLEFT", 6, -(y + 16))
         ul:SetSize(math.min(340, labelW + countW), 1)
         ul:SetColorTexture(accR, accG, accB, 0.28)
@@ -1136,7 +1210,7 @@ local function render()
         if onToggle then
             -- Transparent hit target over the header row (the visible label
             -- stays the pooled FontString above).
-            local btn = CreateFrame("Button", nil, listHolder)
+            local btn = U.button(listHolder, "heading")
             btn:SetSize(340, 18)
             btn:SetPoint("TOPLEFT", listHolder, "TOPLEFT", 6, -y)
             btn.qrText = "DONE"
@@ -1159,6 +1233,7 @@ local function render()
         if tex.SetDrawLayer then pcall(tex.SetDrawLayer, tex, "OVERLAY", 3) end
     end
     local function applyMask(tex)
+        if tex._qrCircleMasked then return true end
         if listHolder.CreateMaskTexture and tex.AddMaskTexture then
             local okM, mask = pcall(listHolder.CreateMaskTexture, listHolder)
             if okM and mask then
@@ -1169,12 +1244,12 @@ local function render()
                         "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
                 end
                 local okA = pcall(tex.AddMaskTexture, tex, mask)
-                if okA == true then return true end
+                if okA == true then tex._qrCircleMasked = true; return true end
             end
         end
         if tex.SetMask then
             local okS = pcall(tex.SetMask, tex, "Interface\\CharacterFrame\\TempPortraitAlphaMask")
-            if okS == true then return true end
+            if okS == true then tex._qrCircleMasked = true; return true end
         end
         return false
     end
@@ -1184,7 +1259,7 @@ local function render()
             local dy = stripTop + 1 - r
             local half = math.floor(math.sqrt(math.max(0, r * r - dy * dy)))
             if half >= 1 then
-                local tex = listHolder:CreateTexture(nil, "ARTWORK")
+                local tex = U.texture(listHolder, "ARTWORK")
                 topLayer(tex)
                 tex:SetSize(half * 2, 2)
                 tex:SetPoint("TOPLEFT", listHolder, "TOPLEFT", cx - half, -(top + stripTop))
@@ -1194,7 +1269,7 @@ local function render()
         end
     end
     local function disc(cx, top, r, red, green, blue, alpha, plain)
-        local tex = listHolder:CreateTexture(nil, "ARTWORK")
+        local tex = U.texture(listHolder, "ARTWORK", nil, plain and "plain-disc" or "disc")
         -- `plain` keeps the disc on ARTWORK (below the OVERLAY fontstrings)
         -- so a number drawn on top of it stays legible; every other disc is
         -- raised to OVERLAY so it reads above the card wash and glyphs.
@@ -1212,7 +1287,7 @@ local function render()
         end
     end
     local function glyphTex(absX, centerY, kind, text)
-        local tex = listHolder:CreateTexture(nil, "ARTWORK")
+        local tex = U.texture(listHolder, "ARTWORK", nil, "icon")
         tex:SetSize(GLYPH, GLYPH)
         tex:SetPoint("TOPLEFT", listHolder, "TOPLEFT", absX, -(centerY - GLYPH / 2))
         local function tryAtlas(name)
@@ -1289,7 +1364,7 @@ local function render()
         else
             disc(cx, top, CHIP / 2, accR, accG, accB, 1, true)
         end
-        local fs = listHolder:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        local fs = U.fontString(listHolder)
         fs:SetWidth(CHIP)
         fs:SetJustifyH("CENTER")
         fs:SetPoint("CENTER", listHolder, "TOPLEFT", cx, -cy)
@@ -1304,7 +1379,7 @@ local function render()
     local function titleRow(text, number)
         local indent = CARD_PADX + CHIP + 6
         local width = 340 - indent
-        local fs = listHolder:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        local fs = U.fontString(listHolder)
         fs:SetJustifyH("LEFT")
         fs:SetWidth(width)
         fs:SetPoint("TOPLEFT", listHolder, "TOPLEFT", 6 + indent, -y)
@@ -1333,7 +1408,7 @@ local function render()
     -- holder) drew ON TOP of the holder's OVERLAY fontstrings and greyed
     -- every line inside a card regardless of the text colour.
     local function cardFrame(dest, muted)
-        local card = CreateFrame("Button", nil, listHolder)
+        local card = U.button(listHolder, "card")
         card:SetSize(CARD_W, 1)
         card:SetPoint("TOPLEFT", listHolder, "TOPLEFT", CARD_X, -y)
         local wash
@@ -1344,7 +1419,7 @@ local function render()
         else
             wash = { 0.13, 0.14, 0.165, 0.80 }
         end
-        local bg = listHolder:CreateTexture(nil, "BACKGROUND", nil, -1)
+        local bg = U.texture(listHolder, "BACKGROUND", -1)
         bg:SetPoint("TOPLEFT", listHolder, "TOPLEFT", CARD_X, -y)
         bg:SetSize(CARD_W, 1)
         bg:SetColorTexture(wash[1], wash[2], wash[3], wash[4])
@@ -1353,7 +1428,7 @@ local function render()
             -- Left accent bar on the live card only, on the holder's ARTWORK
             -- (never on the card Button, whose textures paint above every
             -- holder fontstring). No outline around the card itself.
-            bar = listHolder:CreateTexture(nil, "ARTWORK")
+            bar = U.texture(listHolder, "ARTWORK")
             bar:SetPoint("TOPLEFT", listHolder, "TOPLEFT", CARD_X, -y)
             bar:SetSize(2, 1)
             bar:SetColorTexture(accR, accG, accB, dest == 1 and 0.95 or 0.50)
@@ -1389,7 +1464,7 @@ local function render()
     local INSET_PADX, INSET_PADT, INSET_PADB = 12, 5, 5
     local function insetStart(amber)
         local top = y
-        local bg = listHolder:CreateTexture(nil, "BACKGROUND", nil, -1)
+        local bg = U.texture(listHolder, "BACKGROUND", -1)
         bg:SetPoint("TOPLEFT", listHolder, "TOPLEFT", CARD_X, -top)
         bg:SetSize(CARD_W, 1)
         if amber then
@@ -1397,7 +1472,7 @@ local function render()
         else
             bg:SetColorTexture(0.06, 0.07, 0.09, 0.60)
         end
-        local tick = listHolder:CreateTexture(nil, "ARTWORK")
+        local tick = U.texture(listHolder, "ARTWORK")
         tick:SetPoint("TOPLEFT", listHolder, "TOPLEFT", CARD_X, -top)
         tick:SetSize(3, 1)
         if amber then
@@ -1669,7 +1744,7 @@ local function render()
     mapCanvas:SetSize(viewW, canvasH)
     curCanvasH = canvasH
     if not hasDun then
-        local hint = mapCanvas:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        local hint = U.fontString(mapCanvas)
         hint:SetJustifyH("CENTER")
         hint:SetWidth(plotW)
         hint:SetPoint("TOPLEFT", mapCanvas, "TOPLEFT", PLOT_X,
@@ -1946,7 +2021,7 @@ local function render()
         local px, py = plotPoint(youSpot.z, youSpot.x, youSpot.y)
         if px then
             liveDot = U.plotPlayerMarker(px, py)
-            local you = mapCanvas:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            local you = U.fontString(mapCanvas)
             you:SetPoint("TOPLEFT", mapCanvas, "TOPLEFT", px + 10, -(py - 4))
             U.paintText(you, "you", C.text, 11)
             mapPool[#mapPool + 1] = you
@@ -1969,7 +2044,7 @@ local function render()
 
     local mapY = curCanvasH + 8
     for _, name in ipairs(offOrder) do
-        local fs = mapHolder:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        local fs = U.fontString(mapHolder)
         fs:SetPoint("TOPLEFT", mapHolder, "TOPLEFT", 6, -mapY)
         U.paintText(fs, "Off this map: " .. esc(name) .. " (" .. offMap[name] .. ")", C.muted, 11)
         mapPool[#mapPool + 1] = fs
