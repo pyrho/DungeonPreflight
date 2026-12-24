@@ -215,4 +215,85 @@ emit("cleared", liveID)
 local whyEnded = A.Ended("DungeonPreflight")
 assert(whyEnded == "cleared", "an external clear ends the journey as cleared")
 print("ok   external clear ends the journey")
+
+-- 7. PathLab fires its "replaced"/"cleared" events synchronously from inside
+--    SetGoal/ClearGoal (PathLab 3.0.x). Our own goal swap must not be mistaken
+--    for a foreign takeover: arrival advances without crashing, and a replan
+--    re-send (NavigateRoute while the journey is live) updates the goal and
+--    keeps the journey without an ended notification.
+do
+    Nav.Reset()
+    local goals2, syncSubs, syncLast, nextSync = {}, {}, nil, 0
+    local function syncEmit(event, id)
+        for _, cb in ipairs(syncSubs) do cb(event, id) end
+    end
+    local onlyTrue = false
+    PathlabAPI = {
+        version = 3,
+        SetGoal = function(map, x, y, title, options)
+            local previous = syncLast
+            nextSync = nextSync + 1
+            local g = { id = nextSync, map = map, x = x, y = y, title = title,
+                owner = options and options.owner, held = options and options.hold }
+            goals2[#goals2 + 1] = g
+            syncLast = g
+            if previous then syncEmit("replaced", previous.id) end
+            if onlyTrue then return true end
+            return true, g.id
+        end,
+        ClearGoal = function(id)
+            local g = syncLast
+            if g and (id == nil or g.id == id) then
+                syncLast = nil
+                syncEmit("cleared", id or g.id)
+            end
+        end,
+        GetGoal = function() return syncLast end,
+        Subscribe = function(cb) syncSubs[#syncSubs + 1] = cb end,
+    }
+    local syncEvents = {}
+    A.Subscribe(function(changes) syncEvents[#syncEvents + 1] = changes end)
+    local s1 = {
+        { map = 1, x = 0.2, y = 0.3, title = "Sync One" },
+        { map = 2, x = 0.4, y = 0.5, title = "Sync Two" },
+    }
+    local okStart, firstID = A.NavigateRoute("DungeonPreflight", s1)
+    assert(okStart and firstID == 1 and syncLast and syncLast.title == "Sync One",
+        "sync PathLab: first goal set")
+    local callOK, callErr = pcall(syncEmit, "arrived", firstID)
+    assert(callOK, "synchronous replaced echo during arrival advance must not error: " .. tostring(callErr))
+    local cur2 = A.CurrentStop("DungeonPreflight")
+    assert(cur2 and cur2.index == 2 and cur2.title == "Sync Two" and syncLast.title == "Sync Two",
+        "arrival advances past the synchronous replaced echo")
+    local endedBefore = 0
+    for _, e in ipairs(syncEvents) do if e.ended then endedBefore = endedBefore + 1 end end
+    local newList = {
+        { map = 1, x = 0.7, y = 0.7, title = "New One" },
+        { map = 3, x = 0.8, y = 0.8, title = "New Two" },
+    }
+    local okRe, reID = A.NavigateRoute("DungeonPreflight", newList)
+    assert(okRe and reID and syncLast.title == "New One", "re-send replaces the PathLab goal")
+    local curNew = A.CurrentStop("DungeonPreflight")
+    assert(curNew and curNew.index == 1 and curNew.title == "New One",
+        "re-sent plan restarts at its first stop")
+    local endedAfter = 0
+    for _, e in ipairs(syncEvents) do if e.ended then endedAfter = endedAfter + 1 end end
+    assert(endedAfter == endedBefore,
+        "a plan update must not report the journey ended (owned goal replaced by our own SetGoal)")
+    local whyNow, atNow = A.Ended("DungeonPreflight")
+    assert(whyNow == nil and atNow == "none", "Ended stays clear after a replan re-send")
+    assert(A.Active() == true, "journey stays active after a replan re-send")
+
+    -- SetGoal answering only true: the id is recovered from GetGoal so arrival
+    -- events still match and advance.
+    onlyTrue = true
+    Nav.Reset()
+    local okT, idT = A.NavigateRoute("DungeonPreflight", s1)
+    assert(okT and idT == syncLast.id, "SetGoal returning only true recovers the goal id from GetGoal")
+    local arrivedOK = pcall(syncEmit, "arrived", idT)
+    assert(arrivedOK and A.CurrentStop("DungeonPreflight").index == 2,
+        "arrival advances with the recovered goal id")
+    onlyTrue = false
+end
+print("ok   synchronous PathLab replaced/cleared echoes during SetGoal are ignored")
 print("ok   Nav facade: heuristic fallback, own travel engine, PathLab goal chain")

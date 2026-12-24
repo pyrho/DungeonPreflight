@@ -1,5 +1,37 @@
 # Dungeon Preflight — handoff (was Quest Route until 0.8.61-dev)
 
+> **Latest update, 2026-12-24 01:20 CET (0.8.77-dev: PathLab goal swap no longer treated as a foreign replace — replans update the goal and keep AutoReplan armed):**
+> Player: "Setting the goal on pathlab does not seem to be working after the plan updates."
+> Cause (`DungeonPreflight/Nav.lua`): PathLab 3.0.x documents `Subscribe(event, id)` with `"arrived"`,
+> `"replaced"`, `"cleared"`, `"route"` and `SetGoal`/`ClearGoal`; its `"replaced"` event is emitted
+> synchronously from inside `SetGoal` for the previous goal id (also tested with `nil` id). Our handler ran
+> during our own goal swap while `journey.goalID` was still the old goal:
+> - on arrival-advance, `OnPathLabEvent` saw `GetGoal().id ~= journey.goalID`, nil'ed `journey`, notified
+>   `ended`, then crashed at `journey.index = ...` (nil) — the next-stop goal was sent but the journey state
+>   died;
+> - on a plan-update re-send (`NavigateRoute` while the journey is live), the sync `"replaced"` echo made Nav
+>   notify `changes.ended` with reason `"replaced"`; `AutoReplan.onSpfChange` treated it as "another journey
+>   replaced ours", suspended the watch, and `onSuspended` ran `Sunken.Cancel(true)` (plan cleared). Reproduced
+>   with a host simulation of the documented API (`scratch/dp_smoke/resend_sim.lua`, `pathlab_sim.lua`):
+>   master emits 1 ended change during the re-send and errors on arrival; fixed code emits 0 and advances.
+> - `Nav.lua`: new `updatingGoal` guard wraps every `SetGoal`/`ClearGoal` call (`withGoalUpdate`) so their own
+>   sync echoes are ignored; `OnPathLabEvent` returns while it is set; arrival advance holds `active = journey`
+>   and re-checks after `sendGoal`; id filter treats an unknown goal id (`true`) as wildcard; `cleared`/`replaced`
+>   accepts any goal owned by us when our id is `true`; `sendGoal` recovers the id from `GetGoal()` when
+>   `SetGoal` answers only `true`.
+> - Tests (`dev/tests/pathlab_nav.lua` section 7): sync PathLab fixture emitting `"replaced"` for the previous
+>   goal id inside `SetGoal` — arrival advance does not error and reaches stop 2; re-send while live updates
+>   the goal, restarts at the new stop 1, emits no ended change, `Ended` stays `none`, `Active` true; the
+>   only-`true` SetGoal variant recovers the id from `GetGoal` and advances on arrival. 19 suites + foreverrules OK.
+> - Zip `DungeonPreflight-0.8.77-dev.zip` 294,805 bytes, SHA-256
+>   `5d9deec13b048059f3fb89848bc8273a52003da38cb5330aaf38f031b85e564f`.
+> **Probe owed**: install 0.8.77-dev over 0.8.76-dev + PathLab 3.0.x, `/reload`, Deadmines, `Go pickups`:
+> PathLab goal/arrow shows stop 1. Accept/turn in the quest at stop 1 and let the plan update (~1-2s): the chat
+> should print `Sent N stops to PathLab.` without `Auto-replan stopped: ownership lost...`, `/dp probe` should
+> still show `watch=true everOwned=true suspended=nil`, the panel keeps its new plan, and PathLab's goal moves to
+> the new stop 1. Walk to the goal and confirm arrival advances the goal to stop 2 (no Lua error in BugSack).
+> If the goal still does not move, paste `/dp probe` plus the last 5 chat lines after the update.
+
 > **Latest update, 2026-12-24 00:53 CET (0.8.76-dev: QuestieDB supplement wired in — free-text objectives/pickups/hand-ins become stops):**
 > Player (second log, 23:42): same "No routeable quest steps right now" while 5 Deadmines quests were active
 > (142 The Defias Brotherhood, 167 Oh Brother..., 168 Collecting Memories, 2040 Underground Assault,

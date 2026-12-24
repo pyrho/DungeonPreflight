@@ -234,6 +234,13 @@ local journey            -- { owner, stops, index, goalID, startedAt } or nil
 local lastEnded, lastEndedAt = nil, "none"
 local subscribers = {}
 local hookedPathlab
+-- True while DungeonPreflight itself calls PathLab's SetGoal/ClearGoal.
+-- PathLab emits its "replaced"/"cleared" events synchronously from inside
+-- those calls; without this guard the echo of our own goal swap is handled
+-- while `journey` still describes the previous stop (or is being replaced by
+-- a replanned route), which killed the journey, suspended AutoReplan and
+-- crashed the arrival advance.
+local updatingGoal = false
 
 local function now()
     return GetTime and GetTime() or 0
@@ -246,9 +253,19 @@ local function notify(changes)
     end
 end
 
+local function withGoalUpdate(fn)
+    local previous = updatingGoal
+    updatingGoal = true
+    local a, b = fn()
+    updatingGoal = previous
+    return a, b
+end
+
 local function clearGoal(P, id)
     if not P then return end
-    pcall(P.ClearGoal, id or journey and journey.goalID)
+    withGoalUpdate(function()
+        return pcall(P.ClearGoal, id or journey and journey.goalID)
+    end)
 end
 
 local function sendGoal(P, stop)
@@ -258,10 +275,18 @@ local function sendGoal(P, stop)
         return nil, "invalid stop"
     end
     local opts = { owner = OWNER, hold = true }
-    local ok, sent, id = pcall(P.SetGoal, map, stop.x, stop.y, stop.title or "stop", opts)
+    local ok, sent, id = withGoalUpdate(function()
+        return pcall(P.SetGoal, map, stop.x, stop.y, stop.title or "stop", opts)
+    end)
     if not ok then return nil, "error" end
-    if sent then return id or true end
-    return nil, "refused"
+    if not sent then return nil, "refused" end
+    if id == nil and type(P.GetGoal) == "function" then
+        -- The documented API returns the id as a second value; recover it
+        -- from GetGoal when a PathLab build answers only true.
+        local okG, goal = pcall(P.GetGoal)
+        if okG and type(goal) == "table" then id = goal.id end
+    end
+    return id or true
 end
 
 local function ensureHooked(P)
@@ -367,28 +392,32 @@ local function goalIsOurs()
 end
 
 function Nav.OnPathLabEvent(event, id)
+    if updatingGoal then return end   -- echo of our own SetGoal/ClearGoal call
     if not journey then return end
     if journey.mode == "pin" then return end   -- pin journeys ignore PathLab events
-    if id ~= nil and journey.goalID ~= nil and id ~= true and id ~= journey.goalID then
+    if id ~= nil and journey.goalID ~= nil and journey.goalID ~= true
+        and id ~= true and id ~= journey.goalID then
         return   -- an older goal of ours (superseded by the next stop)
     end
     local P = Nav.PathLab()
     if event == "arrived" then
-        if journey.index < #journey.stops then
-            local nextStop = journey.stops[journey.index + 1]
+        local active = journey
+        if active.index < #active.stops then
+            local nextStop = active.stops[active.index + 1]
             local newID, why = sendGoal(P, nextStop)
+            if journey ~= active then return end   -- journey replaced meanwhile
             if not newID then
-                clearGoal(P, journey.goalID)
+                clearGoal(P, active.goalID)
                 journey = nil
                 lastEnded, lastEndedAt = "arrived", now()
                 notify({ ended = true, reason = why })
                 return
             end
-            journey.index = journey.index + 1
-            journey.goalID = newID
-            notify({ advanced = true, started = true, stop = journey.index })
+            active.index = active.index + 1
+            active.goalID = newID
+            notify({ advanced = true, started = true, stop = active.index })
         else
-            local oldID = journey.goalID
+            local oldID = active.goalID
             journey = nil
             lastEnded, lastEndedAt = "arrived", now()
             clearGoal(P, oldID)
@@ -400,7 +429,9 @@ function Nav.OnPathLabEvent(event, id)
         -- no longer ours.
         local goal = goalIsOurs()
         if goal then
-            if goal.id == journey.goalID and goal.owner == OWNER then return end
+            if goal.owner == OWNER and (journey.goalID == true or goal.id == journey.goalID) then
+                return
+            end
         end
         journey = nil
         lastEnded, lastEndedAt = event, now()
@@ -416,6 +447,10 @@ local function navigateRoute(owner, stops, options)
     local P = Nav.PathLab()
     if P then
         ensureHooked(P)
+        -- A replan calls NavigateRoute while our previous journey is still
+        -- live: SetGoal replaces the old PathLab goal synchronously (and its
+        -- "replaced" echo is swallowed by updatingGoal), then the journey state
+        -- switches to the new stop list.
         local id, why = sendGoal(P, stops[1])
         if not id then return nil, why or "refused" end
         journey = { owner = OWNER, stops = stops, index = 1, goalID = id, startedAt = now(), mode = "pathlab" }
