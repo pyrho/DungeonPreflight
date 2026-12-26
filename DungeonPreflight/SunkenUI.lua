@@ -838,7 +838,8 @@ local function makeScroll(parent, x, y, width, height, showBar)
         end
         thumb:SetSize(3, thumbH)
         if thumb.ClearAllPoints then thumb:ClearAllPoints() end
-        thumb:SetPoint("TOPRIGHT", scroll, "TOPRIGHT", -2, -6 - off)
+        local tw = type(width) == "number" and width or 374
+        thumb:SetPoint("TOPLEFT", scroll, "TOPLEFT", tw - 5, -(6 + off))
     end
     thumb:SetScript("OnMouseDown", function(self, button)
         if button ~= "LeftButton" then return end
@@ -2768,7 +2769,7 @@ local function render()
     curPlotW, curPlotH = plotW, plotH
     -- .mapcard box-shadow: 0 14px 34px rgba(0,0,0,.5), on the panel frame so
     -- it renders above the shell background and below the map scroll child.
-    U.glow(frame, mapPool, "BACKGROUND", 0, "mapshadow", 398, 86, 564, 366, 0, 0, 0, 0.50)
+    U.glow(frame, mapPool, "BACKGROUND", 0, "mapshadow", 400, 86, 560, 366, 0, 0, 0, 0.50)
     -- .mapcard::after: baked radial + top/bottom linear vignette (df-mapvig.tga)
     -- stretched over the 536x338 card.
     do
