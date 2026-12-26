@@ -452,10 +452,13 @@ assert(elem.getFrame() == hud, "getFrame returns the HUD frame")
 local w, h = elem.getSize()
 assert(type(w) == "number" and w == 290 and type(h) == "number" and h > 40, "getSize reports the HUD size")
 local hNow = hud._h
--- EUI hands CENTER/CENTER; the HUD stores a TOP anchor (top edge = center + h/2)
--- so toggling the map grows downwards instead of pushing the top edge up.
+local UPARENT_HALF_H = 400 -- fake UIParent height 800
+-- EUI hands CENTER/CENTER; the HUD stores a TOP anchor relative to UIParent's
+-- TOP: y = (center - UIParent center) + h/2 - UIParentHeight/2, because the
+-- SETPOINT offset is measured from UIParent's TOP edge, not its centre.
 elem.savePos("DungeonPreflightHud", "CENTER", "CENTER", 120, -40)
-local topY = -40 + hNow / 2
+local topY = -40 + hNow / 2 - UPARENT_HALF_H
+assert(topY < 0, "a mid-screen HUD saves a negative TOP offset (not clamped to the top edge)")
 assert(DungeonPreflightDB.hudPos[1] == "TOP" and DungeonPreflightDB.hudPos[2] == "TOP"
     and DungeonPreflightDB.hudPos[3] == 120 and DungeonPreflightDB.hudPos[4] == topY,
     "savePos converts the center to a TOP anchor in DungeonPreflightDB")
@@ -465,6 +468,15 @@ assert(hud._point and hud._point[1] == "TOP" and hud._point[2] == UIParent
 local pos = elem.loadPos("DungeonPreflightHud")
 assert(pos.point == "TOP" and pos.relPoint == "TOP" and pos.x == 120 and pos.y == topY,
     "loadPos round-trips the TOP anchor")
+-- savePos prefers the live frame geometry when present: frame centre (620, 260)
+-- on an 800-tall screen must give the same TOP offset formula.
+hud._cx, hud._cy = 620, 260
+elem.savePos("DungeonPreflightHud", "CENTER", "CENTER", 0, 0)
+local liveY = (260 - 400) + hud._h / 2 - UPARENT_HALF_H
+assert(DungeonPreflightDB.hudPos[3] == 120 and DungeonPreflightDB.hudPos[4] == liveY,
+    "savePos derives the TOP offset from the live frame centre minus UIParent half-height")
+hud._cx, hud._cy = nil, nil
+DungeonPreflightDB.hudPos = { "TOP", "TOP", 120, topY }
 elem.clearPos("DungeonPreflightHud")
 assert(DungeonPreflightDB.hudPos == nil, "clearPos removes the saved anchor")
 assert(hud._point[1] == "TOP" and hud._point[2] == UIParent and hud._point[3] == "TOP",
@@ -502,8 +514,9 @@ hud.scripts.OnDragStop(hud)
 assert(not hud.moving, "drag stops")
 assert(DungeonPreflightDB.hudPos and DungeonPreflightDB.hudPos[1] == "TOP" and DungeonPreflightDB.hudPos[2] == "TOP",
     "Edit Mode drag saved a TOP anchor")
-assert(DungeonPreflightDB.hudPos[3] == 120 and DungeonPreflightDB.hudPos[4] == 40 + hud._h / 2,
-    "Edit Mode drag saved the top-edge offset (center + height/2)")
+assert(DungeonPreflightDB.hudPos[3] == 120
+    and DungeonPreflightDB.hudPos[4] == 40 + hud._h / 2 - UPARENT_HALF_H,
+    "Edit Mode drag saved the top-edge offset (center + height/2 - UIParent height/2)")
 editCallbacks["EditMode.Exit"]()
 assert(not hud.shown, "Edit Mode exit hides the empty HUD")
 print("ok   Edit Mode fallback drag placement")
@@ -513,9 +526,42 @@ DungeonPreflightDB.hudPos = { "CENTER", "CENTER", 30, 60 }
 elem.applyPos()  -- EUI calls applyPosition at login
 assert(DungeonPreflightDB.hudPos[1] == "TOP" and DungeonPreflightDB.hudPos[2] == "TOP",
     "legacy CENTER anchor migrated to TOP in the DB")
-assert(DungeonPreflightDB.hudPos[3] == 30 and DungeonPreflightDB.hudPos[4] == 60 + hud._h / 2,
+assert(DungeonPreflightDB.hudPos[3] == 30
+    and DungeonPreflightDB.hudPos[4] == 60 + hud._h / 2 - UPARENT_HALF_H,
     "migrated anchor keeps the top edge where the center was")
 print("ok   legacy CENTER anchor migrates to TOP (grows downwards)")
+
+-- 8c. Reload regression: a saved TOP anchor must be re-applied verbatim by
+-- place()/applyPos and stay off the top edge (not clamped there). This is the
+-- 0.8.58-0.8.81 reload bug: the saved y was half a screen too high (+UH/2),
+-- so SetClampedToScreen pinned the HUD to the top edge after every /reload.
+DungeonPreflightDB.hudPos = nil
+hud._cx, hud._cy = 640, 200                    -- where the cached TOP offset came from
+elem.savePos("DungeonPreflightHud", "CENTER", "CENTER", 140, -200)
+local savedY = DungeonPreflightDB.hudPos[4]
+assert(savedY == (200 - 400) + hud._h / 2 - UPARENT_HALF_H,
+    "saved TOP offset matches the frame's live top against UIParent's TOP")
+assert(savedY < 0, "saved TOP offset is negative for a mid/lower-screen HUD")
+-- /reload: fresh apply via EUI applyPosition -> place() re-reads the saved anchor.
+elem.applyPos()
+assert(hud._point[1] == "TOP" and hud._point[2] == UIParent and hud._point[3] == "TOP"
+    and hud._point[4] == 140 and hud._point[5] == savedY,
+    "after reload the HUD is re-anchored at the saved TOP offset, not the top edge")
+hud._cx, hud._cy = nil, nil
+print("ok   saved TOP anchor survives reload off the top edge")
+
+-- 8d. A TOP/TOP anchor already corrupted by 0.8.58-0.8.81 (y > 0) is repaired
+-- on load: subtract UIParent half-height and persist, so the HUD returns to
+-- where it was placed instead of snapping to the top edge.
+DungeonPreflightDB.hudPos = { "TOP", "TOP", 50, 240 }
+elem.applyPos()
+assert(DungeonPreflightDB.hudPos[1] == "TOP" and DungeonPreflightDB.hudPos[4] == 240 - UPARENT_HALF_H,
+    "corrupt positive TOP offset repaired by subtracting UIParent half-height")
+assert(hud._point[5] == 240 - UPARENT_HALF_H, "repaired anchor applied to the HUD frame")
+DungeonPreflightDB.hudPos = { "TOP", "TOP", 0, 0 }
+elem.applyPos()
+assert(DungeonPreflightDB.hudPos[4] == 0, "a zero TOP offset (HUD at the top edge) is left alone")
+print("ok   corrupt positive TOP offset repaired on load")
 
 -- 9. Nav events refresh the HUD (Subscribe callback wired).
 goal = { owner = "DungeonPreflight", state = "route", seconds = 30 }

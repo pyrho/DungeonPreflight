@@ -197,9 +197,26 @@ end
 -- always grow downwards. EUI Unlock Mode hands savePos CENTER/CENTER
 -- coordinates; Edit Mode drag reads the live centre: both convert here from
 -- the frame's current height.
+--
+-- Geometry: GetCenter() is in screen coordinates, and a "TOP" point of a frame
+-- is its top-centre: frameTop = cy + h/2, UIParentTop = uy + UH/2. A TOP/TOP
+-- SetPoint offset is measured against UIParent's TOP, so y = frameTop -
+-- UIParentTop = (cy - uy) + h/2 - UH/2 (same for the legacy CENTER anchor,
+-- whose offsets were relative to UIParent's centre). Horizontal needs no term
+-- because both TOP points are centred. Missing the -UH/2 put every saved anchor
+-- half a screen too high; SetClampedToScreen then pinned the HUD to the top
+-- edge after every /reload.
+local function parentHalfHeight()
+    if UIParent and type(UIParent.GetHeight) == "function" then
+        local ok, uh = pcall(UIParent.GetHeight, UIParent)
+        if ok and type(uh) == "number" then return uh / 2 end
+    end
+    return 0
+end
+
 local function topAnchorFromCenter(x, y)
     local _, h = frameSize()
-    return { "TOP", "TOP", x, y + h / 2 }
+    return { "TOP", "TOP", x, y + h / 2 - parentHalfHeight() }
 end
 
 local function frameTopFromLive()
@@ -209,7 +226,7 @@ local function frameTopFromLive()
     local okU, ux, uy = pcall(UIParent.GetCenter, UIParent)
     if not okU or type(ux) ~= "number" or type(uy) ~= "number" then return nil end
     local _, h = frameSize()
-    return { "TOP", "TOP", cx - ux, (cy - uy) + h / 2 }
+    return { "TOP", "TOP", cx - ux, (cy - uy) + h / 2 - parentHalfHeight() }
 end
 
 local function place()
@@ -222,6 +239,16 @@ local function place()
         anchor = topAnchorFromCenter(stored[3], stored[4])
         local db = DungeonPreflightDB
         if type(db) == "table" then db.hudPos = anchor end
+    elseif stored and stored[1] == "TOP" and stored[2] == "TOP" and stored[4] > 0 then
+        -- Builds 0.8.58-0.8.81 stored the TOP offset half a screen too high
+        -- (no -UH/2 term), so SetClampedToScreen pinned the HUD to the top edge
+        -- on every reload. Any saved TOP/TOP offset above UIParent's top is
+        -- that corruption: repair it once (and persist) to the real spot.
+        local fixed = { "TOP", "TOP", stored[3], stored[4] - parentHalfHeight() }
+        if fixed[4] > 0 then fixed[4] = 0 end
+        anchor = fixed
+        local db = DungeonPreflightDB
+        if type(db) == "table" then db.hudPos = fixed end
     end
     pcall(frame.ClearAllPoints, frame)
     pcall(frame.SetPoint, frame, anchor[1], UIParent, anchor[2], anchor[3], anchor[4])
@@ -943,7 +970,7 @@ local function ensureFrame()
                 local db = DungeonPreflightDB
                 if type(db) == "table" then
                     local _, h = frameSize()
-                    db.hudPos = { "TOP", "TOP", cx - px, (cy - py) + h / 2 }
+                    db.hudPos = { "TOP", "TOP", cx - px, (cy - py) + h / 2 - parentHalfHeight() }
                 end
             end
             place()

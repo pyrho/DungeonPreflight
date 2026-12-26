@@ -1,5 +1,27 @@
 # Dungeon Preflight — handoff (was Quest Route until 0.8.61-dev)
 
+> **0.8.82-dev — 2026-12-26: HUD reload bug — HUD snapped to the top edge after every `/reload`.**
+> Cause: since 0.8.58 the HUD is anchored `TOP`/`TOP` to UIParent, but every save path (`EUI savePos`,
+> Edit Mode drag, legacy `CENTER` migration) computed the offset from **centre** coordinates as
+> `(cy - uy) + h/2` and forgot to subtract half of UIParent's height (`UH/2`). A `TOP`/`TOP` offset is
+> measured from UIParent's TOP edge, so the stored y was half a screen too high (positive); on reload
+> `place()` applied it and `SetClampedToScreen` pinned the HUD to the top edge. Offline tests encoded the
+> same wrong formula against a stub UIParent that never lays out real geometry, so they stayed green.
+> - `DungeonPreflight/Hud.lua`: new `parentHalfHeight()` (`UIParent:GetHeight()/2`); `topAnchorFromCenter`,
+>   `frameTopFromLive` and the Edit Mode `OnDragStop` save now use `(cy - uy) + h/2 - UH/2`. `place()` also
+>   repairs an already-corrupted saved anchor: a `TOP`/`TOP` `hudPos[4] > 0` (impossible for an on-screen
+>   HUD) gets `UH/2` subtracted and is persisted, so existing installs land back where they were placed
+>   (clamped to 0 if still positive).
+> - Tests (`dev/tests/hud.lua`): savePos / live-geometry savePos / Edit Mode drag / legacy CENTER migration
+>   use the corrected formula; new 8c asserts a saved TOP anchor is re-applied verbatim off the top edge
+>   after reload, 8d asserts a corrupt positive offset is repaired on load (and y=0 left alone).
+> Gate on the tree: 20 Lua suites, Lua 5.1 parse, foreverrules OK, wowlua PASS=5 FAIL=0 SKIPPED=2.
+> Zip `DungeonPreflight-0.8.82-dev.zip` 300,367 bytes, SHA-256
+> `873997103b93d2e34e368fa126199ab4f980fbab090f1e6b59729e11e38cb070`.
+> **Probe owed:** install 0.8.82-dev, `/reload`: the HUD is back at the spot it was placed (not the top
+> edge; a pre-fix saved spot is repaired once on load). Drag it somewhere mid/lower screen in EUI Unlock
+> Mode (or Edit Mode), save, `/reload` twice — it stays put; toggle the map icon — the header stays put.
+
 > **0.8.81-dev — 2026-12-26: merge `ui-improvements` into master (UI review items + DJ 4.0.x support in one build).**
 > The seven UI-review items from 2026-12-25 existed only as uncommitted edits in the `ui-improvements` worktree
 > (its own 0.8.79-dev zip, 299,096 bytes, `b96c0282…`) and collided with the DJ 4.0.x 0.8.79-dev build from
