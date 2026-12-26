@@ -1,5 +1,39 @@
 # Dungeon Preflight — handoff (was Quest Route until 0.8.61-dev)
 
+> **0.8.84-dev — 2026-12-26: Nightglass polish from the first blessed game-PC golden + goldens committed.**
+> First real-pixel bless happened on the game PC (wowlua 0.13.17 + the Forever install's CASC); the two
+> screenshot goldens now live in `dev/wowlua/tests/__screenshots__/` (a second bless on the same machine
+> must match them pixel-for-pixel).
+> - **wowlua harness fixes (needed to bless at all on this install):** `dev/wowlua/textures.sh` now accepts
+>   the Forever launcher's CASC layout — `Data/indices/*.index` (hash-named) plus a few `Data/data/*.idx`
+>   beside `Data/data/data.*` (wowlua reads both; previously only `Data/indices/*.idx` counted, so the PC
+>   looked textureless). `panel.test.wowlua`'s screenshot test restores the emulated client's real `C_Map`
+>   for the picture (deterministic stubs stay for the assertion tests), so the golden shows the real Azeroth
+>   world map / zone rects instead of mock tiles. `dev/tools/make_textures.py` also bakes two 32×32 glyphs
+>   (`dev/wowlua/stub/EllesmereUI/media/micromenu/menu-{map,quests}.png`) for the EUI stub so the HUD golden
+>   no longer paints missing-texture placeholders on the two header icon buttons.
+> - **Fixes driven by the golden (each one visible in the first blessed render):** map legend + wheel hint
+>   were clipped below the map scroll viewport (430 px when opened) — `plotH` is now capped to leave 46 px
+>   and the map-only (minimized) window grows by the same legend strip; the zoom toolbar's reset button
+>   drew as an empty box (`□`) → now four corner brackets (fit-to-view); the `YOU` pill text sat off-centre
+>   and under its own plate (font-string sublevel) → centred at −43 on `OVERLAY` 5; leg mode icons (taxi pin,
+>   ferry boat) covered the stop numerals → moved to `OVERLAY` 4 (under badge discs) and pushed 22 px off
+>   any plotted stop; the player arrow got a soft dark disc behind it; walk footpaths no longer get the
+>   heavy dark casing (only rides/portals do; walk α 0.62); the HUD mark button now sets its Star texcoord
+>   explicitly (the wowlua stub only records the index, so the sheet painted whole).
+> - **Goldens:** `panel-plan` 1170×976, `hud-plan` 354×92 (wowlua 2560×1440 / UI scale 0.65). Golden text
+>   uses the emulator's default face on the PC (Expressway.TTF is not present in that install's
+>   EllesmereUI folder; the stub still reports the Expressway face). Re-bless only on the game PC:
+>   `BLESS=1 bash dev/wowlua/run.sh` from the repo root with the branch checked out.
+> - **Gate:** 21 Lua suites, luac5.1, foreverrules OK, wowlua PASS=5 FAIL=0 SKIPPED=2 (screenshot compares
+>   skip on the gateway; they ran green on the PC during bless). Zip `DungeonPreflight-0.8.84-dev.zip`
+>   311,587 bytes, SHA-256 `4859a498a822898452492ad758e2c53af14df57039a61cec6ea9d053bb43e24a`.
+> - **Probe owed:** install 0.8.84-dev (or 0.8.83-dev + this zip), `/reload`, `/dp`: map title pill, full
+>   legend + hint visible under the map, zoom buttons − / brackets / + and the % readout, badge 1 with "1"
+>   + boat tag beside it, YOU pill readable next to badge 2, player arrow with shadow; start a journey →
+>   NOW pill + pulsing halo; HUD → icon tiles (pin/exclamation) + ETA pill + progress line; then
+>   `/run DungeonPreflightDB.ui.round=false` + `/reload` for the square fallback.
+
 > **0.8.83-dev — 2026-12-26: Nightglass UI refresh (approved proposal, branch `feat/ui-refresh-proposal`).**
 > Player approved the Nightglass mockups with all four decisions: rounded glass shell **with an easy square
 > fallback**, split location meta line kept, map zoom toolbar + swatch legend in scope, HUD progress bar yes.
