@@ -955,6 +955,27 @@ assert(math.abs(listScrollFrame._qrV) < 0.5,
     "drag past the top clamps to zero (got " .. tostring(listScrollFrame._qrV) .. ")")
 assert(thumbTopOff() == 6, "thumb returns to its 6px top inset")
 listThumb.scripts.OnMouseUp(listThumb, "LeftButton")
+-- Stationary re-grab at a non-zero fractional thumb position must not move
+-- the content (the drawn thumb offset is floored; deriving scroll from it
+-- snapped 120 -> 97.56 on a long list).
+listThumb._qrScale = 1
+listScrollFrame._qrRange = 10000
+listScrollFrame._qrV = 120
+listScrollFrame.scripts.OnVerticalScroll(listScrollFrame)
+assert(listThumb._h == 24, "long list uses the 24px minimum thumb")
+assert(thumbTopOff() == 6 + math.floor(120 / 10000 * (440 - 6 - 24)),
+    "fractional scroll position is floored for drawing")
+pressAt(thumbTopOff() + 12)
+listThumb.scripts.OnMouseDown(listThumb, "LeftButton")
+listThumb.scripts.OnUpdate(listThumb)
+assert(listScrollFrame._qrV == 120,
+    "stationary re-grab keeps the exact scroll offset (got " .. tostring(listScrollFrame._qrV) .. ")")
+-- pointer movement applies as a delta from the grab point
+pressAt(thumbTopOff() + 12 + 41)
+listThumb.scripts.OnUpdate(listThumb)
+assert(math.abs(listScrollFrame._qrV - (120 + 41 / 410 * 10000)) < 0.5,
+    "delta drag from a fractional position (got " .. tostring(listScrollFrame._qrV) .. ")")
+listThumb.scripts.OnMouseUp(listThumb, "LeftButton")
 listScrollFrame._qrRange = 0
 listScrollFrame._qrV = 0
 ns.SunkenUI.Refresh()
