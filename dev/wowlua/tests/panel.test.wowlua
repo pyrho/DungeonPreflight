@@ -57,6 +57,16 @@ end
 -- Enum.UIMapType already exists in the emulated client with the real values;
 -- only the C_Map functions are overridden, one field at a time (wowlua
 -- type-checks whole-table assignment of client globals).
+-- Keep the emulated client's own C_Map functions before the deterministic
+-- stubs below replace them: the screenshot test (the golden is meant to look
+-- like the player's client) switches back to the real map data so the picture
+-- shows the real world-map art and zone rects.
+local realC_Map = {
+    GetMapInfo = C_Map.GetMapInfo,
+    GetMapRectOnMap = C_Map.GetMapRectOnMap,
+    GetMapArtLayers = C_Map.GetMapArtLayers,
+    GetMapArtLayerTextures = C_Map.GetMapArtLayerTextures,
+}
 local mapInfos = {
     [1444] = { mapID = 1444, name = "Stormwind City", mapType = 2, parentMapID = 1450, flags = 0 },
     [1425] = { mapID = 1425, name = "The Hinterlands", mapType = 2, parentMapID = 1450, flags = 0 },
@@ -171,6 +181,12 @@ end
 local function shot()
     mockPlan()
     mock.slash("/dp")
+    if type(realC_Map.GetMapInfo) == "function" then
+        C_Map.GetMapInfo = realC_Map.GetMapInfo
+        C_Map.GetMapRectOnMap = realC_Map.GetMapRectOnMap
+        C_Map.GetMapArtLayers = realC_Map.GetMapArtLayers
+        C_Map.GetMapArtLayerTextures = realC_Map.GetMapArtLayerTextures
+    end
     ns().SunkenUI.Refresh()
     expect(panel()).toMatchScreenshot("panel-plan")
     expect(#mock.errors()).toBe(0)

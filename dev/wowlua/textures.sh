@@ -33,9 +33,13 @@ fi
 # A directory NAMED Data/ is not evidence of a CASC store: partial installs and
 # empty mountpoints exist, and an empty Data/ would flip 12 pixel asserts from a
 # visible SKIP to a hard failure on the placeholder. A readable install carries
-# both CASC index files and at least one non-empty data archive: WoW lays them
-# out as Data/indices/*.idx and Data/data/data.* (the .idx files point into the
-# archive bytes). Require the pair, non-empty.
+# both CASC index files and at least one non-empty data archive. WoW lays them
+# out as Data/indices/*.idx and Data/data/data.*; the current Forever launcher
+# instead writes the index files as Data/indices/*.index (hash-named) and keeps
+# a few Data/data/*.idx beside the data.* archives -- wowlua reads both layouts
+# (verified on the game PC 2026-12-26: real map/minimap/icon art rendered).
+# Require an index file (either name, in indices/ or data/) plus a data.*
+# archive, all non-empty.
 for d in "$P/Data" "$P/_forever_/Data"; do
   [ -d "$d" ] || continue
   has_index=false
@@ -43,17 +47,22 @@ for d in "$P/Data" "$P/_forever_/Data"; do
   if [ -d "$d/indices" ]; then
     while IFS= read -r -d '' f; do
       [ -s "$f" ] && { has_index=true; break; }
-    done < <(find "$d/indices" -type f -name '*.idx' -print0 2>/dev/null)
+    done < <(find "$d/indices" -type f \( -name '*.idx' -o -name '*.index' \) -print0 2>/dev/null)
   fi
   if [ -d "$d/data" ]; then
+    if [ "$has_index" != true ]; then
+      while IFS= read -r -d '' f; do
+        [ -s "$f" ] && { has_index=true; break; }
+      done < <(find "$d/data" -type f -name '*.idx' -print0 2>/dev/null)
+    fi
     while IFS= read -r -d '' f; do
       [ -s "$f" ] && { has_archive=true; break; }
     done < <(find "$d/data" -type f -name 'data.*' -print0 2>/dev/null)
   fi
   if [ "$has_index" = true ] && [ "$has_archive" = true ]; then
-    echo "true $d (non-empty CASC indices/*.idx and data/data.* found)"
+    echo "true $d (non-empty CASC index and data/data.* archives found)"
     exit 0
   fi
 done
-echo "false $P has no CASC index/archive pair (needs non-empty Data/indices/*.idx and Data/data/data.*; fonts, or an empty Data/, is not enough)"
+echo "false $P has no CASC index/archive pair (needs non-empty Data/indices/*.idx|*.index and Data/data/data.*; fonts, or an empty Data/, is not enough)"
 exit 0
