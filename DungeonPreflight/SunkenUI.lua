@@ -547,6 +547,14 @@ local function flatButton(parent, label, point, relPoint, rx, ry, w, h, onClick,
 end
 U.flatButton = flatButton
 U.accent = accent
+-- Clear-then-SetPoint for pooled font strings: a pooled FontString that served
+-- another role this session can carry a stale anchor, and WoW keeps points
+-- with different names (LEFT vs TOPLEFT), which distorts the text box.
+U.place = function(obj, point, rel, relPoint, x, y)
+    if not obj then return end
+    if obj.ClearAllPoints then pcall(obj.ClearAllPoints, obj) end
+    obj:SetPoint(point, rel, relPoint, x, y)
+end
 
 U.openJournal = function()
     if openDungeonJournal() then
@@ -1072,7 +1080,7 @@ U.plotBadge = function(px, py, label, accR, accG, accB, isCurrent)
         U.plotDisc(px, py, 24, 0.043, 0.055, 0.078, 1, 6)
     end
     local fs = U.fontString(mapCanvas)
-    fs:SetPoint("CENTER", mapCanvas, "TOPLEFT", px, -py)
+    U.place(fs, "CENTER", mapCanvas, "TOPLEFT", px, -py)
     if fs.SetDrawLayer then pcall(fs.SetDrawLayer, fs, "OVERLAY", 8) end
     if isCurrent then
         U.paintText(fs, tostring(label), "06222a", 11, "semibold", 0, false)
@@ -1532,8 +1540,7 @@ local function render()
                 local cw = math.max(30, math.floor(tw + 0.4 * #text + padL + 16))
                 fs:SetWidth(cw - padL - 4)
                 fs:SetJustifyH("LEFT")
-                if fs.ClearAllPoints then fs:ClearAllPoints() end
-                fs:SetPoint("LEFT", frame, "TOPLEFT", chipX + padL, -60)
+                U.place(fs, "LEFT", frame, "TOPLEFT", chipX + padL, -60)
                 fs:Show()
                 U.surface(frame, mapPool, "BACKGROUND", 2, "chipring" .. i, chipX, 49, cw, 22, 11,
                     st[5], st[6], st[7], st[8])
@@ -1624,7 +1631,7 @@ local function render()
             local fs = U.fontString(frame)
             fs:SetJustifyH("CENTER")
             fs:SetWidth(width)
-            fs:SetPoint("TOPLEFT", frame, "TOPLEFT", (960 - width) / 2, -top)
+            U.place(fs, "TOPLEFT", frame, "TOPLEFT", (960 - width) / 2, -top)
             U.paintText(fs, esc(text), hex, size, weight, spacing, shadow)
             mapPool[#mapPool + 1] = fs
             return fs
@@ -1696,7 +1703,7 @@ local function render()
         local fs = U.fontString(listHolder)
         fs:SetJustifyH("LEFT")
         fs:SetWidth(w)
-        fs:SetPoint("TOPLEFT", listHolder, "TOPLEFT", indent or 0, -y)
+        U.place(fs, "TOPLEFT", listHolder, "TOPLEFT", indent or 0, -y)
         U.paintText(fs, esc(text), hex or C.text, size, weight or "regular", 0, 0.3)
         listPool[#listPool + 1] = fs
         local wraps = 1
@@ -1735,7 +1742,7 @@ local function render()
                 local ifs = U.fontString(listHolder)
                 ifs:SetJustifyH("CENTER")
                 ifs:SetWidth(11)
-                ifs:SetPoint("LEFT", listHolder, "TOPLEFT", 5.5, -(y + rowH / 2))
+                U.place(ifs, "LEFT", listHolder, "TOPLEFT", 5.5, -(y + rowH / 2))
                 U.paintText(ifs, icon, tHex, 10, "semibold", 0, 0.3)
                 listPool[#listPool + 1] = ifs
             end
@@ -1743,7 +1750,7 @@ local function render()
         end
         local fs = U.fontString(listHolder)
         fs:SetJustifyH("LEFT")
-        fs:SetPoint("LEFT", listHolder, "TOPLEFT", x, -(y + rowH / 2))
+        U.place(fs, "LEFT", listHolder, "TOPLEFT", x, -(y + rowH / 2))
         U.paintText(fs, esc(label), tHex, 10, "semibold", 1.35, 0.3)
         listPool[#listPool + 1] = fs
         local labelW = U.measure(fs, label)
@@ -1762,7 +1769,7 @@ local function render()
             U.surface(listHolder, listPool, "BACKGROUND", 1, "countpill",
                 px, y, pw, 16, 8, 0.155, 0.162, 0.19, 0.97)
             cnt:SetWidth(pw)
-            cnt:SetPoint("LEFT", listHolder, "TOPLEFT", px, -(y + rowH / 2))
+            U.place(cnt, "LEFT", listHolder, "TOPLEFT", px, -(y + rowH / 2))
             ruleX = px + pw + 8
         end
         local trailFs, trailW, trailIsPill
@@ -1773,7 +1780,7 @@ local function render()
                 trailIsPill and 9.5 or 11, "semibold", trailIsPill and 0.5 or 0, 0.3)
             listPool[#listPool + 1] = trailFs
             local tw = math.floor(U.measure(trailFs, trail) + 0.6 * #trail + 2)
-            trailW = trailIsPill and (tw + 40) or 12
+            trailW = trailIsPill and (tw + 20) or 12
             if trailIsPill then
                 local px = U.GEO.listW - trailW
                 U.surface(listHolder, listPool, "BACKGROUND", 0, "savepill", px, y, trailW, 16, 8,
@@ -1784,11 +1791,11 @@ local function render()
                     sbR * 0.86 + accR * 0.14, sbG * 0.86 + accG * 0.14, sbB * 0.86 + accB * 0.14, 0.97)
                 trailFs:SetJustifyH("CENTER")
                 trailFs:SetWidth(trailW)
-                trailFs:SetPoint("LEFT", listHolder, "TOPLEFT", px, -(y + rowH / 2))
+                U.place(trailFs, "LEFT", listHolder, "TOPLEFT", px, -(y + rowH / 2))
             else
                 trailFs:SetJustifyH("RIGHT")
                 trailFs:SetWidth(trailW)
-                trailFs:SetPoint("RIGHT", listHolder, "TOPLEFT", U.GEO.listW, -(y + rowH / 2))
+                U.place(trailFs, "RIGHT", listHolder, "TOPLEFT", U.GEO.listW, -(y + rowH / 2))
             end
         end
         local ruleEnd = U.GEO.listW - (trail and (trailW + 8) or 0)
@@ -1974,7 +1981,7 @@ local function render()
         local fs = U.fontString(listHolder)
         fs:SetWidth(CHIP)
         fs:SetJustifyH("CENTER")
-        fs:SetPoint("CENTER", listHolder, "TOPLEFT", cx, -cy)
+        U.place(fs, "CENTER", listHolder, "TOPLEFT", cx, -cy)
         U.paintText(fs, tostring(number), dimmed and "e9e7f2" or CHIP_DARK, 11.5, "semibold", 0, false)
         listPool[#listPool + 1] = fs
         fs._qrChip = true
@@ -1988,7 +1995,7 @@ local function render()
         local fs = U.fontString(listHolder)
         fs:SetJustifyH("LEFT")
         fs:SetWidth(width)
-        fs:SetPoint("TOPLEFT", listHolder, "TOPLEFT", CARD_X + indent, -y)
+        U.place(fs, "TOPLEFT", listHolder, "TOPLEFT", CARD_X + indent, -y)
         U.paintText(fs, esc(text), C.text, TITLE_SIZE, "semibold", 0.1, 0.4)
         listPool[#listPool + 1] = fs
         local wraps = 1
@@ -2015,7 +2022,7 @@ local function render()
             local mfs = U.fontString(listHolder)
             mfs:SetJustifyH("LEFT")
             mfs:SetWidth(width - 13)
-            mfs:SetPoint("LEFT", listHolder, "TOPLEFT", CARD_X + indent + 13, -(y + titleH + 2 + 7))
+            U.place(mfs, "LEFT", listHolder, "TOPLEFT", CARD_X + indent + 13, -(y + titleH + 2 + 7))
             U.paintText(mfs, esc(meta), C.dim, 10.5, "regular", 0, 0.35)
             listPool[#listPool + 1] = mfs
         end
@@ -2251,7 +2258,7 @@ local function render()
                         nx, ny, nowW, 16, 8, accR, accG, accB, 0.95)
                     nfs:SetJustifyH("CENTER")
                     nfs:SetWidth(nowW)
-                    nfs:SetPoint("LEFT", listHolder, "TOPLEFT", nx, -(ny + 8))
+                    U.place(nfs, "LEFT", listHolder, "TOPLEFT", nx, -(ny + 8))
                     U.stats.nowPills = U.stats.nowPills + 1
                 end
                 local legs = plan and plan.travel and plan.travel[i] or nil
@@ -2278,7 +2285,7 @@ local function render()
                                 CARD_X + CARD_W - 12 - dw, lt + 1, dw, 14, 7, 0.165, 0.175, 0.21, 0.96)
                             dfs:SetJustifyH("CENTER")
                             dfs:SetWidth(dw)
-                            dfs:SetPoint("LEFT", listHolder, "TOPLEFT", CARD_X + CARD_W - 12 - dw, -(lt + 8))
+                            U.place(dfs, "LEFT", listHolder, "TOPLEFT", CARD_X + CARD_W - 12 - dw, -(lt + 8))
                         end
                     end
                 end
@@ -2459,7 +2466,7 @@ local function render()
         local pw = 9 + 5 + 6 + tw + 9 + 20
         U.surface(mapCanvas, mapPool, "ARTWORK", 2, "mapringpill", 9, 9, pw + 2, 23, 7, 1, 1, 1, 0.09)
         U.surface(mapCanvas, mapPool, "ARTWORK", 3, "mappill", 10, 10, pw, 21, 6, 0.028, 0.036, 0.05, 0.96)
-        mapCanvasTitle:SetPoint("LEFT", mapCanvas, "TOPLEFT", 30, -20.5)
+        U.place(mapCanvasTitle, "LEFT", mapCanvas, "TOPLEFT", 30, -20.5)
         U.glow(mapCanvas, mapPool, "ARTWORK", 3, "mapdotglow", 11, 10, 22, 22, accR, accG, accB, 0.55)
         U.disc(mapCanvas, mapPool, "ARTWORK", 4, "mapdot", 21.5, 20.5, 5, accR, accG, accB, 1)
     else
@@ -2479,7 +2486,7 @@ local function render()
         local hint = U.fontString(mapCanvas)
         hint:SetJustifyH("CENTER")
         hint:SetWidth(plotW)
-        hint:SetPoint("TOPLEFT", mapCanvas, "TOPLEFT", PLOT_X,
+        U.place(hint, "TOPLEFT", mapCanvas, "TOPLEFT", PLOT_X,
             -(PLOT_Y + math.floor(plotH / 2) - 8))
         U.paintText(hint, "Route map appears once a dungeon is selected", C.dim, 12)
         mapPool[#mapPool + 1] = hint
@@ -2885,13 +2892,13 @@ local function render()
             end
             local lfs = U.fontString(mapHolder)
             lfs:SetJustifyH("LEFT")
-            lfs:SetPoint("LEFT", mapHolder, "TOPLEFT", lx + 28, -(mapY + 7))
+            U.place(lfs, "LEFT", mapHolder, "TOPLEFT", lx + 28, -(mapY + 7))
             U.paintText(lfs, item.label, C.dim, 10.5, "regular", 0, 0.35)
             mapPool[#mapPool + 1] = lfs
             lx = lx + 28 + math.floor(U.measure(lfs, item.label)) + 14
         end
         local hint = U.fontString(mapHolder)
-        hint:SetPoint("LEFT", mapHolder, "TOPLEFT", 0, -(mapY + 14 + 8 + 6))
+        U.place(hint, "LEFT", mapHolder, "TOPLEFT", 0, -(mapY + 14 + 8 + 6))
         U.paintText(hint, "Wheel to zoom \194\183 drag to pan \194\183 double-click to reset", C.faint, 10.5, "regular", 0, 0.25)
         mapPool[#mapPool + 1] = hint
         mapY = mapY + 38
@@ -2903,7 +2910,7 @@ local function render()
     end
     for _, name in ipairs(offOrder) do
         local fs = U.fontString(mapHolder)
-        fs:SetPoint("TOPLEFT", mapHolder, "TOPLEFT", 6, -mapY)
+        U.place(fs, "TOPLEFT", mapHolder, "TOPLEFT", 6, -mapY)
         U.paintText(fs, "Off this map: " .. esc(name) .. " (" .. offMap[name] .. ")", C.muted, 11)
         mapPool[#mapPool + 1] = fs
         mapY = mapY + 17
