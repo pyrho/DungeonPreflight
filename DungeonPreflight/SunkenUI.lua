@@ -2744,17 +2744,13 @@ local function render()
         U.ring(mapCanvas, mapPool, "ARTWORK", 5, "mapringpill", 10, 10, pw, 21, 6, 1, 1, 1, 0.09)
         U.place(mapCanvasTitle, "LEFT", mapCanvas, "TOPLEFT", 30, -20.5)
         U.glow(mapCanvas, mapPool, "ARTWORK", 3, "mapdotglow", 13.5, 12.5, 16, 16, accR, accG, accB, 0.70)
-        local mdot = U.texture(mapCanvas, "ARTWORK", 4, "mapdot")
-        if mdot.ClearAllPoints then mdot:ClearAllPoints() end
-        mdot:SetPoint("CENTER", mapCanvas, "TOPLEFT", 21.5, -20.5)
-        mdot:SetSize(5, 5)
-        local okDot, resDot = false, false
-        if mdot.SetTexture then okDot, resDot = pcall(mdot.SetTexture, mdot, U.dotPath) end
-        if okDot and resDot ~= false then
-            if mdot.SetVertexColor then pcall(mdot.SetVertexColor, mdot, accR, accG, accB, 1) end
-        else
-            mdot:SetColorTexture(accR, accG, accB, 1)
-        end
+        -- 5px dot drawn as the U+25CF glyph: a font vector stays a clean round
+        -- anti-aliased circle at 5px where a texture quad samples blocky.
+        local mdot = U.fontString(mapCanvas)
+        mdot:SetJustifyH("CENTER")
+        mdot:SetWidth(10)
+        U.place(mdot, "LEFT", mapCanvas, "TOPLEFT", 16.5, -20.5)
+        U.paintText(mdot, "\226\151\143", accHex, 6, "semibold", 0, 0.2)
         mapPool[#mapPool + 1] = mdot
     else
         U.paintText(mapCanvasTitle, "", accHex, 9.5)
