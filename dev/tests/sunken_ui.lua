@@ -351,7 +351,7 @@ do
         if hasRot(c) then closeBars = closeBars + 1 end
     end
     for _, c in ipairs(buttons["minimize"].children) do
-        if c.kind == "Texture" and c._w == 11 and c._h == 2 then minBars = minBars + 1 end
+        if c.kind == "Texture" and c._w == 10 and c._h == 1.5 then minBars = minBars + 1 end
     end
     for _, c in ipairs(buttons["maximize"].children) do
         if c.kind == "Texture" and c._w == 10 and c._h == 1 then maxBars = maxBars + 1 end
@@ -360,15 +360,21 @@ do
     assert(minBars == 1, "minimize icon is one drawn bar")
     assert(maxBars == 2, "maximize icon is a drawn expand box")
 end
-assert(buttons["Go pickups"]._point[1] == "BOTTOMLEFT" and buttons["Go pickups"]._point[4] == 140,
-    "action cluster starts at the footer edge (x=140 for the primary)")
+assert(buttons["Plan pickups"]._point[1] == "BOTTOMLEFT" and buttons["Plan pickups"]._point[4] == 16,
+    "action cluster starts at the footer edge (x=16)")
+assert(buttons["Go pickups"]._point[4] == buttons["Plan pickups"]._point[4] + buttons["Plan pickups"]._w + 8
+    and buttons["Go hand-ins"]._point[4] == buttons["Go pickups"]._point[4] + buttons["Go pickups"]._w + 8,
+    "action buttons flow with 8px gaps")
 assert(buttons["Cancel journey"]._point[1] == "BOTTOMRIGHT" and buttons["Cancel journey"]._point[4] == -16,
     "Cancel journey is anchored to the footer right edge")
 do
-    local primaryBg = buttons["Go pickups"]._qrPlate
-    -- Primary = dark plate washed 24% with the live accent and a white
-    -- label: never a full-bright accent slab with dark outlined text.
-    local pr, pg, pb = 0.085 + 0.22 * 0.24, 0.09 + 0.85 * 0.24, 0.105 + 0.97 * 0.24
+    local primaryBg = buttons["Go pickups"]._qrPlates[10]
+    -- Primary = dark plate washed 22% with the live accent (mockup .btn.primary)
+    -- and a white label: never a full-bright accent slab with dark text.
+    local accR, accG, accB = 0.22, 0.85, 0.97
+    local pr = 0.075 * 0.78 + accR * 0.22
+    local pg = 0.085 * 0.78 + accG * 0.22
+    local pb = 0.105 * 0.78 + accB * 0.22
     local pTint = primaryBg and (primaryBg._vcolor or primaryBg._rgba)
     assert(pTint and math.abs(pTint[1] - pr) < 0.01
         and math.abs(pTint[2] - pg) < 0.01 and math.abs(pTint[3] - pb) < 0.01,
@@ -422,20 +428,28 @@ assert(pf._bdColor and pf._bdColor[4] == 0, "rounded shell clears the square bac
 assert(pf._bdEdge == 1, "panel border is 1px")
 assert(pf.scripts.OnHide ~= nil, "open state syncs via OnHide (OnEscapePressed unsupported on Frames)")
 assert(pf.scripts.OnEscapePressed == nil, "no unsupported OnEscapePressed handler on the panel Frame")
-local hairlineFound = false
+local hairlineFound, hair2Found = false, false
 for _, child in ipairs(pf.children) do
-    if child._w == 928 and child._h == 1 then hairlineFound = true end
+    if child._w == 556 and child._h == 1 and child._point and child._point[5] == -73 then
+        hairlineFound = true
+    end
+    if child.kind == "Texture" and child._w == 372 and child._h == 1 and child._point
+        and child._point[5] == -73 then
+        hair2Found = true
+    end
 end
-assert(hairlineFound, "accent hairline below the header")
+assert(hairlineFound and hair2Found, "accent hairline at y=73 in two gradient stops")
 assert(pf._bdBorder and pf._bdBorder[4] == 0,
     "rounded shell clears the square backdrop border")
 do
-    local shellEdge, shellFill = 0, 0
+    local shellTex = false
     for _, child in ipairs(pf.children) do
-        if child.qrSurface == "shelledge" then shellEdge = shellEdge + 1
-        elseif child.qrSurface == "shellfill" then shellFill = shellFill + 1 end
+        if child.kind == "Texture" and child._texturePath
+            and tostring(child._texturePath):find("df%-shell") and child._w == 960 and child._h == 560 then
+            shellTex = true
+        end
     end
-    assert(shellEdge >= 1 and shellFill >= 1, "rounded glass shell plates drawn")
+    assert(shellTex, "baked df-shell texture drawn at 960x560")
 end
 for _, fs in ipairs(fontStrings) do
     assert(fs.text ~= "x", "close button carries no competing x label")
@@ -443,11 +457,11 @@ end
 local brandPadded, titlePadded = false, false
 for _, fs in ipairs(fontStrings) do
     if type(fs.text) == "string" and fs.text == "DUNGEON PREFLIGHT"
-        and fs._point and fs._point[5] == -13 then
+        and fs._point and fs._point[5] == -10 then
         brandPadded = true
     end
     if type(fs.text) == "string" and fs.text == "Sunken Temple"
-        and fs._point and fs._point[5] == -25 then
+        and fs._point and fs._point[5] == -21 then
         titlePadded = true
     end
 end
@@ -563,7 +577,7 @@ do
     end
     assert(hits == 1, "no duplicated status line under the title (hits " .. hits .. ")")
     assert(heroTitleFs, "centred hero title rendered")
-    assert(heroTitleFs._point and heroTitleFs._point[1] == "TOPLEFT" and heroTitleFs._point[5] == -220,
+    assert(heroTitleFs._point and heroTitleFs._point[1] == "TOPLEFT" and heroTitleFs._point[5] == -291,
         "hero title sits centred in the panel body")
     assert(heroTitleFs._color and heroTitleFs._color[1] > 0.95 and heroTitleFs._color[2] > 0.95
         and heroTitleFs._color[3] > 0.95, "hero title is white over the crest")
@@ -582,7 +596,7 @@ local heroCta = emptyButtons["hero:Open Dungeon Journal"]
 assert(heroCta and heroCta.shown == true,
     "single centred hero CTA shown when no dungeon is selected")
 assert(heroCta._qrStyle == "primary" and heroCta._point[1] == "TOPLEFT"
-    and heroCta._point[4] == 380 and heroCta._point[5] == -346,
+    and math.abs(heroCta._point[4] - (480 - heroCta._w / 2)) < 0.01 and heroCta._point[5] == -397,
     "hero CTA is one centred primary button")
 assert(heroCta._qrLabel and heroCta._qrLabel._color and heroCta._qrLabel._color[1] > 0.9,
     "hero CTA label is white, not black text")
@@ -684,9 +698,9 @@ local markerBefore, framesBefore = markerSets, #frames
 -- checked again after another identical render.
 ns.SunkenUI.Refresh()
 local text = allFontText()
-assert(hasExactFontText("\226\134\146 NEXT"), "next heading rendered")
+assert(hasExactFontText("NEXT"), "next heading rendered")
 assert(hasExactFontText("2 STOPS"), "NEXT header carries its counted pill")
-assert(hasExactFontText("\226\128\186") and hasExactFontText("\226\156\147 DONE") and hasExactFontText("2"),
+assert(hasExactFontText("\226\128\186") and hasExactFontText("DONE") and hasExactFontText("\226\156\147") and hasExactFontText("2"),
     "DONE header carries its count and collapsed marker")
 assert(not text:find("Muigin and Larion", 1, true),
     "DONE section is collapsed by default (no completed rows rendered)")
@@ -702,7 +716,7 @@ assert(text:find("HEARTHSTONE", 1, true), "hearthstone heading rendered")
 assert(text:find("Bind your hearthstone at stop 2 (Brohann Caskbelly) at Innkeeper Shyria (31.0, 43.5) in Stormwind City", 1, true),
     "hearthstone hint says where (innkeeper + coords) and when")
 assert(text:find("about 10m00s saved", 1, true), "hearthstone hint quotes the saving")
-assert(text:find("HEARTHSTONE", 1, true) and hasExactFontText("\226\134\146 NEXT")
+assert(text:find("HEARTHSTONE", 1, true) and hasExactFontText("NEXT")
     and text:find("HEARTHSTONE", 1, true) < text:find("DONE", 1, true), "hint sits above the step list")
 local eggPos = text:find("Ancient Egg", 1, true)
 local graysonPos = text:find("Lord Grayson Shadowbreaker", 1, true)
@@ -724,7 +738,7 @@ local function colorIs(fs, r, g, b)
         and math.abs(fs._color[2] - g) < 0.01 and math.abs(fs._color[3] - b) < 0.01
         and fs._color[4] == 1
 end
-assert(colorIs(exactFont("\226\134\146 NEXT"), 0.22, 0.85, 0.97),
+assert(colorIs(exactFont("NEXT"), 0.22, 0.85, 0.97),
     "section headings use the live EUI accent")
 assert(colorIs(exactFont("2 STOPS"), 156/255, 150/255, 171/255),
     "section count pills are painted in the dim tone")
@@ -746,7 +760,7 @@ assert(#chipFonts == 2, "one route number chip per NEXT card (got " .. #chipFont
 assert(chipNumbers[1] == "1" and chipNumbers[2] == "2", "chips carry the map route order")
 assert(colorIs(chipFonts[1], 6 / 255, 34 / 255, 42 / 255),
     "stop 1 chip numeral uses the accent ink on the accent disc")
-assert(colorIs(chipFonts[2], 1, 1, 1), "later chip numerals stay white")
+assert(colorIs(chipFonts[2], 233/255, 231/255, 242/255), "later chip numerals use the mockup medallion ink (#e9e7f2)")
 for _, fs in ipairs(chipFonts) do
     assert(fs._point and fs._point[1] == "CENTER", "chip number is centred in its disc")
 end
@@ -754,7 +768,7 @@ do
     local darkOne, whiteTwo = false, false
     for _, fs in ipairs(fontStrings) do
         if fs.text == "1" and colorIs(fs, 6 / 255, 34 / 255, 42 / 255) then darkOne = true end
-        if fs.text == "2" and colorIs(fs, 1, 1, 1) then whiteTwo = true end
+        if fs.text == "2" and colorIs(fs, 240/255, 238/255, 247/255) then whiteTwo = true end
     end
     assert(darkOne and whiteTwo, "live map badge numeral is accent ink, other badges white")
 end
@@ -807,12 +821,12 @@ assert(not text:find("ROUTE ORDER", 1, true), "route order chips removed")
 assert(setTextureCount - tilesBefore == 8, "world art drawn as 8 layer tiles")
 local canvasSized, canvasBorderCleared = false, false
 for _, f in ipairs(frames) do
-    if f._w == 538 and f._h == 309 then
+    if f._w == 536 and f._h == 338 then
         canvasSized = true
         if not f._bdBorder then canvasBorderCleared = true end
     end
 end
-assert(canvasSized, "map canvas sized to the world art aspect ratio (518x259 plot)")
+assert(canvasSized, "map canvas is the mockup's 536x338 map card")
 assert(canvasBorderCleared, "map canvas border removed")
 assert(textureCount - texBefore >= 15, "timeline discs, connectors and map pins drawn")
 -- 3 list glyphs (2 action discs + 1 greyed done-substep disc; DONE rows are
@@ -893,7 +907,7 @@ local function walkRegions(obj)
             arrowMarker = true
             arrowRot = c._rot
         end
-        if c.kind == "Texture" and c._w == 24 and c._h == 24 then roundBadges = roundBadges + 1 end
+        if c.kind == "Texture" and c._w == 26 and c._h == 26 then roundBadges = roundBadges + 1 end
         walkRegions(c)
     end
 end
@@ -906,9 +920,8 @@ for _, rot in ipairs(hiRots) do
     if rot > maxRot then maxRot = rot end
 end
 assert(#hiRots >= 2 and maxRot - minRot > 0.02, "hover highlight follows the bowed bezier (rotations vary)")
-assert(arrowMarker, "player marker is the classic minimap arrow")
-assert(type(arrowRot) == "number" and math.abs(arrowRot - math.pi / 2) < 1e-9,
-    "player arrow points along GetPlayerFacing (counter-clockwise from north)")
+assert(not arrowMarker, "player marker is the nightglass YOU dot, not the minimap arrow")
+assert(hasExactFontText("YOU"), "player dot carries the YOU pill")
 assert(roundBadges == 2, "each route stop is a round badge")
 -- Card ground sits on the scroll holder (BACKGROUND), never on the card
 -- Button: Button is a child frame, so its textures paint over the holder's
@@ -917,7 +930,7 @@ local cardGrounds, cardBars = 0, 0
 for _, f in ipairs(frames) do
     if f._qrBg then
         assert(f._qrBg._owner ~= f, "card ground is on the holder, not over the text")
-        assert(f._qrW == 338 and f._qrH and f._qrH > 1, "card ground sized to the finished card")
+        assert(f._qrW == 374 and f._qrH and f._qrH > 1, "card ground sized to the finished card")
         cardGrounds = cardGrounds + 1
         if f._qrBar then
             assert(f._qrBar._owner ~= f, "card accent bar is on the holder too")
@@ -930,13 +943,13 @@ assert(cardBars == 1, "only the live stop card carries the accent rail on the ho
 do
     local tinted, neutral = 0, 0
     for _, f in ipairs(frames) do
-        if f._qrBg and f._qrW == 338 and f._qrWash then
+        if f._qrBg and f._qrW == 374 and f._qrWash then
             local c = f._qrWash
-            if math.abs(c[1] - (0.10 + 0.22 * 0.11)) < 0.01
-                and math.abs(c[2] - (0.11 + 0.85 * 0.11)) < 0.01
-                and math.abs(c[3] - (0.135 + 0.97 * 0.11)) < 0.01 then
+            if math.abs(c[1] - 0.125) < 0.01 and math.abs(c[2] - 0.17) < 0.01
+                and math.abs(c[3] - 0.21) < 0.01 then
                 tinted = tinted + 1
-            elseif math.abs(c[1] - 0.125) < 0.01 and math.abs(c[2] - 0.14) < 0.01 then
+            elseif math.abs(c[1] - 0.105) < 0.01 and math.abs(c[2] - 0.12) < 0.01
+                and math.abs(c[3] - 0.17) < 0.01 then
                 neutral = neutral + 1
             end
         end
@@ -952,7 +965,7 @@ for _, f in ipairs(frames) do
         if f._qrBar then
             assert(f._qrBar._owner ~= f, "accent bar is on the holder, not the Button")
             assert(f._qrBar._layer == "ARTWORK", "accent bar sits above the card ground")
-            assert(f._qrBar._w == 3 and f._qrBar._h == f._qrH - 16, "accent rail spans the card height")
+            assert(f._qrBar._w == 3 and f._qrBar._h == f._qrH - 14, "accent rail spans the card height")
             assert(math.abs(f._qrBar._rgba[1] - 0.22) < 0.01 and math.abs(f._qrBar._rgba[2] - 0.85) < 0.01
                 and math.abs(f._qrBar._rgba[3] - 0.97) < 0.01, "accent bar uses the live accent")
         else
@@ -982,15 +995,17 @@ end
 local panelTexs = collectTextures(panelFrame())
 local accentChips, darkChips, minimapBadges = {}, {}, 0
 for _, t in ipairs(panelTexs) do
-    if t._w == 22 and t._h == 22 and t._vcolor and t.kind == "Texture"
+    if t._w == 24 and t._h == 24 and t._vcolor and t.kind == "Texture"
         and t._texturePath == "Interface\\AddOns\\DungeonPreflight\\Media\\df-disc" then
         if math.abs(t._vcolor[1] - 0.22) < 0.01 and math.abs(t._vcolor[2] - 0.85) < 0.01
             and math.abs(t._vcolor[3] - 0.97) < 0.01 then
             accentChips[#accentChips + 1] = t
-        elseif math.abs(t._vcolor[1] - 0.055) < 0.01 and math.abs(t._vcolor[2] - 0.060) < 0.01
-            and math.abs(t._vcolor[3] - 0.075) < 0.01 then
-            darkChips[#darkChips + 1] = t
         end
+    end
+    if t._w == 21 and t._h == 21 and t._vcolor and t.kind == "Texture"
+        and math.abs(t._vcolor[1] - 0.043) < 0.01 and math.abs(t._vcolor[2] - 0.055) < 0.01
+        and math.abs(t._vcolor[3] - 0.078) < 0.01 then
+        darkChips[#darkChips + 1] = t
     end
     if t._texturePath == "Interface\\Minimap\\UI-Minimap-Background"
         or t._texturePath == "Interface\\Minimap\\MiniMap-TrackingBorder" then
@@ -1008,8 +1023,8 @@ for _, t in ipairs(accentChips) do
 end
 for _, fs in ipairs(chipFonts) do
     assert(fs._point and fs._point[1] == "CENTER" and fs._point[3] == "TOPLEFT"
-        and math.abs(fs._point[4] - 25) < 0.01,
-        "chip number is centred on the disc centre (x=25 in the gutter)")
+        and math.abs(fs._point[4] - 23) < 0.01,
+        "chip number is centred on the disc centre (x=23 in the gutter)")
 end
 -- DONE rows: green check-dot in C.done (7fb069) instead of a grey bullet.
 local greenDots = 0
@@ -1050,25 +1065,16 @@ for _ in pairs(slateRoles) do slatePlateCount = slatePlateCount + 1 end
 assert(amberPlateCount == 3,
     "in-progress, item-steps and warnings panels are amber-washed (got " .. amberPlateCount .. ")")
 assert(slatePlateCount == 1, "inside panel is slate-washed (got " .. slatePlateCount .. ")")
-assert(amberTicks == 3 and slateTicks == 1,
-    "each panel carries a 3px tick in its tone (got " .. amberTicks .. "/" .. slateTicks .. ")")
--- Column frame: darker column fill behind the list (BACKGROUND -3) and a
--- faint 1px accent edge (BACKGROUND -2); the scrollbar track is 5% white.
-local colFill, colEdges, trackFaint = 0, 0, 0
+assert(amberTicks == 0 and slateTicks == 0,
+    "mockup insets carry no left tick (got " .. amberTicks .. "/" .. slateTicks .. ")")
+-- Mockup .rail: 2x330 accent connector behind the medallions (BACKGROUND -4).
+local railFound = 0
 for _, t in ipairs(panelTexs) do
-    if t._layer == "BACKGROUND" and t._sublevel == -3 and t._w == 350 and rgbaIs(t, 0, 0, 0) then
-        colFill = colFill + 1
+    if t._layer == "BACKGROUND" and t._sublevel == -4 and t._w == 2 and t._h == 330 then
+        railFound = railFound + 1
     end
-    if t._layer == "BACKGROUND" and t._sublevel == -2 and t._rgba
-        and math.abs(t._rgba[3] - 0.97) < 0.01 then
-        colEdges = colEdges + 1
-    end
-    if t._layer == "BACKGROUND" and t._rgba and t._rgba[4] == 0.05 then trackFaint = trackFaint + 1 end
 end
-assert(colFill >= 1, "column fill drawn behind the list content")
-assert(colEdges == 4 * colFill, "column edge is a 1px frame per render (got "
-    .. colEdges .. " bars for " .. colFill .. " fills)")
-assert(trackFaint >= 1, "scrollbar track reduced to 5% white")
+assert(railFound >= 1, "medallion rail drawn behind the list content")
 -- Secret or missing facing never rotates (no arithmetic on a secret value).
 local function arrowRotsAfterRefresh()
     local rots = 0
@@ -1098,7 +1104,7 @@ assert(doneToggle and doneToggle.scripts and doneToggle.scripts.OnClick,
 fontStrings = {}
 doneToggle.scripts.OnClick()
 local expandedText = allFontText()
-assert(hasExactFontText("\226\140\132") and hasExactFontText("\226\156\147 DONE") and hasExactFontText("2"),
+assert(hasExactFontText("\226\140\132") and hasExactFontText("DONE") and hasExactFontText("\226\156\147") and hasExactFontText("2"),
     "expanded DONE header flips its marker")
 assert(DungeonPreflightDB.ui and DungeonPreflightDB.ui.doneCollapsed == false,
     "expanding DONE persists the state in DungeonPreflightDB.ui")
@@ -1109,7 +1115,7 @@ local greenExpanded = 0
 local function countGreen(root)
     for _, c in ipairs(root.children or {}) do
         local cc = c._vcolor or c._rgba
-        if c.kind == "Texture" and cc and c._w == 8 and c._h == 8
+        if c.kind == "Texture" and cc and c._w == 6 and c._h == 6
             and math.abs(cc[1] - 0.549) < 0.01 and math.abs(cc[2] - 0.769) < 0.01
             and math.abs(cc[3] - 0.478) < 0.01 then
             greenExpanded = greenExpanded + 1
@@ -1118,7 +1124,7 @@ local function countGreen(root)
     end
 end
 countGreen(panelFrame())
-assert(greenExpanded == 2, "expanded DONE rows carry the green check-dot (got " .. greenExpanded .. ")")
+assert(greenExpanded == 3, "expanded DONE rows carry the green check-dot + the good chip dot (got " .. greenExpanded .. ")")
 -- Reopening re-reads the persisted state: the expanded section stays open.
 ns.SunkenUI.Open()
 fontStrings = {}
@@ -1138,7 +1144,7 @@ print("ok   DONE section toggles collapsed/expanded and persists in the saved ui
 -- Map view: wheel zooms, left-drag pans (art follows cursor), double-click resets.
 local mapCanvasFrame
 for _, f in ipairs(frames) do
-    if f._w == 538 then mapCanvasFrame = f end
+    if f.scripts and f.scripts.OnMouseWheel then mapCanvasFrame = f end
 end
 assert(mapCanvasFrame and mapCanvasFrame.scripts.OnMouseWheel, "map canvas handles wheel zoom")
 assert(mapCanvasFrame.scripts.OnMouseDown and mapCanvasFrame.scripts.OnMouseUp, "map canvas handles drag pan")
@@ -1186,7 +1192,7 @@ cursorX, cursorY = 200, 850
 mapCanvasFrame.scripts.OnMouseWheel(mapCanvasFrame, 1)
 local zc, panXc, panYc = ns.SunkenTemple.MapView()
 assert(math.abs(zc - 1.25) < 1e-9, "cursor zoom still zooms in")
-assert(math.abs(panXc - 0.473359) < 1e-3 and math.abs(panYc - 0.497297) < 1e-3,
+assert(math.abs(panXc - 0.474627) < 1e-3 and math.abs(panYc - 0.5) < 1e-3,
     "wheel zoom keeps the point under the cursor fixed (pan " .. tostring(panXc) .. ", " .. tostring(panYc) .. ")")
 mapCanvasFrame.scripts.OnMouseWheel(mapCanvasFrame, -1)
 local zo = ns.SunkenTemple.MapView()
@@ -1198,7 +1204,7 @@ local miniBtn = buttonsByText()["minimize"]
 assert(miniBtn, "minimize button exists in full mode")
 miniBtn.scripts.OnClick()
 assert(ns.SunkenUI.Minimized(), "minimized state set")
-assert(panelFrame()._w == 554, "minimized frame wraps the map column (538 + 16)")
+assert(panelFrame()._w == 552, "minimized frame wraps the map column (536 + 16)")
 assert(buttonsByText()["close"].shown == false, "close button hidden while minimized")
 assert(buttonsByText()["Plan pickups"].shown == false, "action buttons hidden while minimized")
 assert(buttonsByText()["maximize"].shown == true, "maximize button shown while minimized")
@@ -1214,7 +1220,7 @@ do
     end
     assert(mb and bar, "maximize button and drag strip exist")
     assert((mb._level or 0) > (bar._level or 0), "maximize button is above the drag strip")
-    assert(bar._w <= 538 - 92 + 1, "drag strip stops before the Maximize button (width " .. tostring(bar._w) .. ")")
+    assert(bar._w <= 536 - 92 + 1, "drag strip stops before the Maximize button (width " .. tostring(bar._w) .. ")")
 end
 local mvMini = ns.SunkenTemple.MapView()
 ctrlDown = true
@@ -1227,7 +1233,7 @@ assert(panelFrame()._w == widthBefore, "Ctrl+wheel shrinks back")
 ctrlDown = false
 buttonsByText()["maximize"].scripts.OnClick()
 assert(not ns.SunkenUI.Minimized(), "maximize leaves minimized mode")
-assert(panelFrame()._w == 960 and panelFrame()._h == 588, "full panel size restored")
+assert(panelFrame()._w == 960 and panelFrame()._h == 560, "full panel size restored")
 assert(buttonsByText()["close"].shown == true and buttonsByText()["maximize"].shown == false,
     "full-mode chrome restored, maximize hidden")
 assert(buttonsByText()["Plan pickups"].shown == true, "action buttons restored")
@@ -1415,8 +1421,8 @@ do
     for _, fs in ipairs(fontStrings) do
         if fs._qrChip then chip = fs break end
     end
-    assert(chip and chip._w == 22, "fake SetWidth records the route chip's 22px width")
-    local nextBefore = currentFont("\226\134\146 NEXT")
+    assert(chip and chip._w == 24, "fake SetWidth records the route chip's 24px width")
+    local nextBefore = currentFont("NEXT")
     assert(nextBefore and nextBefore._point, "NEXT heading rendered before hint")
     local nextTopBefore = nextBefore._point[5]
     -- keep + small_saving yields exactly two hint lines: HEADING + 2 lines
@@ -1426,7 +1432,7 @@ do
     fontStrings = {}
     ns.SunkenUI.Refresh()
     assert(hasExactFontText("HEARTHSTONE"), "async hearth hint heading rendered")
-    local nextAfter = currentFont("\226\134\146 NEXT")
+    local nextAfter = currentFont("NEXT")
     assert(nextAfter, "NEXT heading still rendered after hint")
     assert(nextAfter._point and nextAfter._point[5] < nextTopBefore,
         "the hearth hint shifts the NEXT heading down")
@@ -1438,7 +1444,7 @@ do
     local fontCallsBefore = #fontCalls
     fontStrings = {}
     looksChangedCb()
-    local skinnedNext = currentFont("\226\134\146 NEXT")
+    local skinnedNext = currentFont("NEXT")
     assert(skinnedNext and skinnedNext._w == 0,
         "EUI skin refresh preserves the reset NEXT width")
     assert(#fontCalls > fontCallsBefore, "EUI skin refresh repaints panel fonts through S.Font")

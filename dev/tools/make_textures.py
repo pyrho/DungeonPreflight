@@ -30,6 +30,14 @@ df-glow.tga
     SetVertexColor as the soft accent halo behind the hero crest, the live map
     badge, the live card and the primary button.
 
+df-shell.tga
+    960x560 32-bit uncompressed TGA, the Nightglass panel shell baked from the
+    mockup CSS: rounded rect (radius 12, anti-aliased), vertical gradient
+    #181c25 -> #11141c (46%) -> #0a0c12, radial accent tint (900x380 at 82% 8%,
+    accent alpha .07 fading out at 60%), 1px inset white ring (.07), the 2px
+    accent top line (accent .9 -> .55 at 22% -> 0 at 72%). Rendered as one
+    texture so the shell matches the mockup pixel for pixel.
+
 df-corner.tga
     24x24 32-bit uncompressed TGA, inverse rounded corner (alpha 1 outside the
     top-left arc of radius 12, 0 inside). Tinted with the panel colour and
@@ -196,6 +204,97 @@ def corner_tga_bytes(size=CORNER_SIZE, radius=CORNER_RADIUS, ss=SUPERSAMPLE):
     return header + bytes(body)
 
 
+SHELL_W = 960
+SHELL_H = 560
+SHELL_ACCENT = (111, 220, 240)
+
+
+def _hex(h):
+    return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
+
+
+def _lerp(a, b, t):
+    return a + (b - a) * t
+
+
+def _shell_base(y):
+    # stops: #181c25 0%, #11141c 46%, #0a0c12 100%
+    t = y / float(SHELL_H - 1)
+    c0 = _hex("181c25")
+    c1 = _hex("11141c")
+    c2 = _hex("0a0c12")
+    if t <= 0.46:
+        u = t / 0.46
+        return tuple(_lerp(c0[i], c1[i], u) for i in range(3))
+    u = (t - 0.46) / 0.54
+    return tuple(_lerp(c1[i], c2[i], u) for i in range(3))
+
+
+def _in_round_rect(x, y, w, h, r):
+    # signed distance for the inside test of a rounded rect; <= 0 inside
+    cx = min(max(x, r), w - r)
+    cy = min(max(y, r), h - r)
+    dx = x - cx
+    dy = y - cy
+    return math.sqrt(dx * dx + dy * dy) - r
+
+
+def shell_tga_bytes():
+    W, H, AR, AG, AB = SHELL_W, SHELL_H, SHELL_ACCENT[0], SHELL_ACCENT[1], SHELL_ACCENT[2]
+    header = struct.pack("<BBBHHBHHHHBB", 0, 0, 2, 0, 0, 0, 0, 0, W, H, 32, 0x28)
+    body = bytearray(W * H * 4)
+    cx, cy = 0.82 * W, 0.08 * H
+    i = 0
+    for y in range(H):
+        by = _shell_base(y)
+        for x in range(W):
+            r, g, b = by
+            # radial accent tint: 900x380 at 82% 8%, alpha .07 -> 0 at 60%
+            d = math.sqrt(((x - cx) / 450.0) ** 2 + ((y - cy) / 190.0) ** 2)
+            if d < 0.6:
+                a = 0.07 * (1.0 - d / 0.6)
+                r = r * (1 - a) + AR * a
+                g = g * (1 - a) + AG * a
+                b = b * (1 - a) + AB * a
+            # 2px accent top line
+            if y < 2:
+                t = x / float(W)
+                if t <= 0.22:
+                    a = 0.9 * (1.0 - (1.0 - 0.55) * (t / 0.22))
+                elif t < 0.72:
+                    a = 0.495 * (1.0 - (t - 0.22) / 0.50)
+                else:
+                    a = 0.0
+                if a > 0:
+                    r = r * (1 - a) + AR * a
+                    g = g * (1 - a) + AG * a
+                    b = b * (1 - a) + AB * a
+            # 1px inset white ring (.07)
+            sd = _in_round_rect(x + 0.5, y + 0.5, W, H, 12.0)
+            inside = sd <= 0.0
+            if inside and sd > -1.0:
+                r = r * 0.93 + 255 * 0.07
+                g = g * 0.93 + 255 * 0.07
+                b = b * 0.93 + 255 * 0.07
+            # anti-aliased outer edge (4x4 supersample of the rounded rect)
+            alpha = 255
+            if -1.5 < sd < 1.5:
+                hits = 0
+                for sy in range(4):
+                    for sx in range(4):
+                        px = x + (sx + 0.5) / 4.0
+                        py = y + (sy + 0.5) / 4.0
+                        if _in_round_rect(px, py, W, H, 12.0) <= 0.0:
+                            hits += 1
+                alpha = int(round(hits * 255 / 16.0))
+            body[i] = int(round(min(255, max(0, r))))
+            body[i + 1] = int(round(min(255, max(0, g))))
+            body[i + 2] = int(round(min(255, max(0, b))))
+            body[i + 3] = alpha
+            i += 4
+    return header + bytes(body)
+
+
 def disc_tga_bytes(size=SIZE):
     alphas = disc_alpha(size, DISC_RADIUS, SUPERSAMPLE)
     header = struct.pack(
@@ -321,6 +420,18 @@ def main(argv):
             print("STALE   %s differs from make_textures.py output" % corner_path)
             return 1
         print("ok      %s matches make_textures.py (%d bytes)" % (corner_path, len(corner_data)))
+        shell_path = os.path.join(MEDIA, "df-shell.tga")
+        shell_data = shell_tga_bytes()
+        try:
+            with open(shell_path, "rb") as fh:
+                on_disk = fh.read()
+        except OSError as exc:
+            print("MISSING %s (%s)" % (shell_path, exc))
+            return 1
+        if on_disk != shell_data:
+            print("STALE   %s differs from make_textures.py output" % shell_path)
+            return 1
+        print("ok      %s matches make_textures.py (%d bytes)" % (shell_path, len(shell_data)))
         for name, kind in STUB_FILES:
             ipath = os.path.join(STUB_ICONS, name)
             want = png_bytes(kind)
@@ -337,7 +448,7 @@ def main(argv):
         return 0
     bake_round()
     for name, data in (("df-disc.tga", disc_tga_bytes()), ("df-glow.tga", glow_tga_bytes()),
-                       ("df-corner.tga", corner_tga_bytes())):
+                       ("df-corner.tga", corner_tga_bytes()), ("df-shell.tga", shell_tga_bytes())):
         apath = os.path.join(MEDIA, name)
         with open(apath, "wb") as fh:
             fh.write(data)

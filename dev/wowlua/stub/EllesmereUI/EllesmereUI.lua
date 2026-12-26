@@ -68,9 +68,11 @@ local function MakeFacade()
     function S.GetFontPath(_addonKey)
         return EUI.EXPRESSWAY_RESOLVED
     end
-    -- nil answers: Skin.Accent/Skin.Panel fall back to Facteur's own tokens, so
-    -- the stub changes the FACE and nothing else.
-    function S.GetAccentColor() end
+    -- The player's live EUI accent (#6FDCF0, the colour the Nightglass mockup
+    -- was sampled from) so goldens show the same accent the game draws.
+    function S.GetAccentColor()
+        return 111 / 255, 220 / 255, 240 / 255
+    end
     function S.GetPanelColor() end
     function S.IsEnabled() return true end
     function S.OnLooksChanged(fn)
