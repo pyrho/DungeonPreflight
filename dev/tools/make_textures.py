@@ -44,6 +44,19 @@ df-corner.tga
     drawn at the four map corners (texcoord-flipped) so the map card reads with
     rounded corners like the mockup.
 
+df-ring.tga
+    64x64 32-bit uncompressed TGA, white rounded-rect OUTLINE (corner radius
+    16, stroke 2px at 64px, 4x4 supersampled). 9-sliced like df-round: drawn
+    with corner c the stroke is c/8 px on screen (c=8 -> a 1px ring), with a
+    transparent centre so a translucent fill underneath is never tinted by the
+    ring colour (the old "solid plate behind the fill" trick doubled every
+    button and card's brightness).
+
+df-halo.tga
+    64x64 32-bit uncompressed TGA, white circle OUTLINE (outer radius 30,
+    stroke 2.5px, 4x4 supersampled). Drawn 40px it is the 1.5px accent halo
+    ring around the live map badge (mockup .pbadge.cur .halo).
+
 df-mapvig.tga
     268x169 32-bit uncompressed TGA (stretched to 536x338), the mockup map
     card overlay: radial dark edge (ellipse 120% x 96% at 50% 46%, rgba(3,5,9,
@@ -261,7 +274,7 @@ def shell_tga_bytes():
         for x in range(W):
             r, g, b = by
             # radial accent tint: 900x380 at 82% 8%, alpha .07 -> 0 at 60%
-            d = math.sqrt(((x - cx) / 450.0) ** 2 + ((y - cy) / 190.0) ** 2)
+            d = math.sqrt(((x - cx) / 900.0) ** 2 + ((y - cy) / 380.0) ** 2)
             if d < 0.6:
                 a = 0.07 * (1.0 - d / 0.6)
                 r = r * (1 - a) + AR * a
@@ -406,6 +419,55 @@ def you_tga_bytes(size=64, ss=8):
     return header + bytes(body)
 
 
+def ring_tga_bytes(size=64, radius=16.0, stroke=2.0, ss=4):
+    """Rounded-rect outline: alpha 1 on the stroke band, 0 elsewhere."""
+    header = struct.pack("<BBBHHBHHHHBB", 0, 0, 2, 0, 0, 0, 0, 0, size, size, 32, 0x28)
+    body = bytearray(size * size * 4)
+    i = 0
+    n = ss * ss
+    for y in range(size):
+        for x in range(size):
+            hits = 0
+            for sy in range(ss):
+                for sx in range(ss):
+                    px = x + (sx + 0.5) / ss
+                    py = y + (sy + 0.5) / ss
+                    sd = _in_round_rect(px, py, size, size, radius)
+                    if -stroke <= sd <= 0.0:
+                        hits += 1
+            body[i] = 255
+            body[i + 1] = 255
+            body[i + 2] = 255
+            body[i + 3] = int(round(hits * 255.0 / n))
+            i += 4
+    return header + bytes(body)
+
+
+def halo_tga_bytes(size=64, radius=30.0, stroke=2.5, ss=4):
+    """Circle outline (annulus): alpha 1 between radius-stroke and radius."""
+    header = struct.pack("<BBBHHBHHHHBB", 0, 0, 2, 0, 0, 0, 0, 0, size, size, 32, 0x28)
+    body = bytearray(size * size * 4)
+    i = 0
+    n = ss * ss
+    c = size / 2.0
+    for y in range(size):
+        for x in range(size):
+            hits = 0
+            for sy in range(ss):
+                for sx in range(ss):
+                    px = x + (sx + 0.5) / ss
+                    py = y + (sy + 0.5) / ss
+                    d = math.sqrt((px - c) ** 2 + (py - c) ** 2)
+                    if radius - stroke <= d <= radius:
+                        hits += 1
+            body[i] = 255
+            body[i + 1] = 255
+            body[i + 2] = 255
+            body[i + 3] = int(round(hits * 255.0 / n))
+            i += 4
+    return header + bytes(body)
+
+
 ICON_SIZE = 32
 
 
@@ -526,7 +588,8 @@ def main(argv):
             print("STALE   %s differs from make_textures.py output" % shell_path)
             return 1
         print("ok      %s matches make_textures.py (%d bytes)" % (shell_path, len(shell_data)))
-        for fname, data in (("df-mapvig.tga", mapvig_tga_bytes()), ("df-you.tga", you_tga_bytes())):
+        for fname, data in (("df-mapvig.tga", mapvig_tga_bytes()), ("df-you.tga", you_tga_bytes()),
+                            ("df-ring.tga", ring_tga_bytes()), ("df-halo.tga", halo_tga_bytes())):
             fpath = os.path.join(MEDIA, fname)
             try:
                 with open(fpath, "rb") as fh:
@@ -555,7 +618,8 @@ def main(argv):
     bake_round()
     for name, data in (("df-disc.tga", disc_tga_bytes()), ("df-glow.tga", glow_tga_bytes()),
                        ("df-corner.tga", corner_tga_bytes()), ("df-shell.tga", shell_tga_bytes()),
-                       ("df-mapvig.tga", mapvig_tga_bytes()), ("df-you.tga", you_tga_bytes())):
+                       ("df-mapvig.tga", mapvig_tga_bytes()), ("df-you.tga", you_tga_bytes()),
+                       ("df-ring.tga", ring_tga_bytes()), ("df-halo.tga", halo_tga_bytes())):
         apath = os.path.join(MEDIA, name)
         with open(apath, "wb") as fh:
             fh.write(data)

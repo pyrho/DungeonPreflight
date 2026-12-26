@@ -50,6 +50,7 @@ local CROP = 0.25
 -- Forget the texture probe (tests, or after a file is added at runtime).
 function R.Reset()
     R.available = nil
+    R.pathAvail = nil
 end
 
 -- Set the rounded/flat switch; returns the new state.
@@ -150,6 +151,57 @@ function R.Rect(parent, get, x, y, w, h, corner, r, g, b, a)
             if not (i == 1 and probed) and tex.SetTexture then pcall(tex.SetTexture, tex, R.tex) end
             if tex.SetVertexColor then pcall(tex.SetVertexColor, tex, r, g, b, a) end
             if tex.SetTexCoord then pcall(tex.SetTexCoord, tex, s[5], s[6], s[7], s[8]) end
+            drawn = drawn + 1
+        end
+    end
+    if drawn == 0 then return nil end
+    return "round"
+end
+
+-- Generic 9-slice for any white-with-alpha texture (df-ring.tga): the same
+-- slice geometry and crop as Rect, with the texture path passed per call and
+-- an availability probe per path. Returns "round" when drawn, nil otherwise
+-- (the caller hides its slices instead of drawing a solid plate).
+R.pathAvail = nil
+function R.RectTex(texPath, parent, get, x, y, w, h, corner, r, g, b, a)
+    if type(get) ~= "function" or type(texPath) ~= "string" then return nil end
+    if type(w) ~= "number" or type(h) ~= "number" or w <= 0 or h <= 0 then return nil end
+    r, g, b = r or 1, g or 1, b or 1
+    a = a or 1
+    local c = tonumber(corner) or R.DEFAULT_CORNER
+    if c > R.MAX_CORNER then c = R.MAX_CORNER end
+    local maxC = math.floor(math.min(w, h) / 2)
+    if c > maxC then c = maxC end
+    local first = get(1)
+    if not first then return nil end
+    if not R.enabled or dbSquare() or c < 2 then return nil end
+    if not R.pathAvail then R.pathAvail = {} end
+    local avail = R.pathAvail[texPath]
+    local probed = false
+    if avail == nil then
+        probed = true
+        local ok, res = pcall(first.SetTexture, first, texPath)
+        if not ok or res == false then
+            R.pathAvail[texPath] = false
+            return nil
+        end
+        R.pathAvail[texPath] = true
+        avail = true
+    end
+    if avail == false then return nil end
+    local geo = sliceGeometry(w, h, c)
+    local drawn = 0
+    for i = 1, 9 do
+        local sl = geo[i]
+        local tex = first
+        if i > 1 then tex = get(i) end
+        if tex and sl[3] > 0 and sl[4] > 0 then
+            place(parent, tex, x + sl[1], y + sl[2], sl[3], sl[4])
+            if not (i == 1 and probed) and tex.SetTexture then
+                pcall(tex.SetTexture, tex, texPath)
+            end
+            if tex.SetVertexColor then pcall(tex.SetVertexColor, tex, r, g, b, a) end
+            if tex.SetTexCoord then pcall(tex.SetTexCoord, tex, sl[5], sl[6], sl[7], sl[8]) end
             drawn = drawn + 1
         end
     end

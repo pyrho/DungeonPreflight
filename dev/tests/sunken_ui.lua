@@ -8,6 +8,11 @@ end
 
 -- Nightglass accent token: the panel is self-styled (no EUI colour lookup).
 local AR, AG, AB = 111 / 255, 220 / 255, 240 / 255
+-- Tracking is emulated with hair spaces (U+200A); compare plain text.
+local function plain(t)
+    if type(t) ~= "string" then return t end
+    return (t:gsub("\226\128\138", ""))
+end
 
 local ns = { SunkenTemple = {} }
 local calls = {}
@@ -332,13 +337,13 @@ end
 local function allFontText()
     local parts = {}
     for _, fs in ipairs(fontStrings) do
-        if type(fs.text) == "string" and fs.text ~= "" then parts[#parts + 1] = fs.text end
+        if type(fs.text) == "string" and fs.text ~= "" then parts[#parts + 1] = plain(fs.text) end
     end
     return table.concat(parts, "\n")
 end
 local function hasExactFontText(wanted)
     for _, fs in ipairs(fontStrings) do
-        if fs.text == wanted then return true end
+        if plain(fs.text) == wanted then return true end
     end
     return false
 end
@@ -410,8 +415,10 @@ do
         "primary top edge slice is accent 30%")
     assert(botSlice and botSlice._vcolor and math.abs(botSlice._vcolor[4] - 0.16) < 0.01,
         "primary bottom edge slice is accent 16%")
-    assert(plates[1]._texturePath == "Interface\\AddOns\\DungeonPreflight\\Media\\df-round",
-        "button plates are the rounded 9-slice glass texture")
+    assert(plates[1]._texturePath == "Interface\\AddOns\\DungeonPreflight\\Media\\df-ring",
+        "button ring is the df-ring 9-slice outline")
+    assert(topSlice._texturePath == "Interface\\AddOns\\DungeonPreflight\\Media\\df-round",
+        "button fill is the df-round 9-slice glass texture")
     local glow = b._qrGlow
     assert(glow and glow._texturePath and tostring(glow._texturePath):find("df%-glow"),
         "primary button carries the accent glow behind it")
@@ -502,7 +509,7 @@ for _, fs in ipairs(fontStrings) do
 end
 local brandPadded, titlePadded = false, false
 for _, fs in ipairs(fontStrings) do
-    if type(fs.text) == "string" and fs.text == "DUNGEON PREFLIGHT"
+    if type(fs.text) == "string" and plain(fs.text) == "DUNGEON PREFLIGHT"
         and fs._point and fs._point[5] == -10 then
         brandPadded = true
     end
@@ -776,7 +783,7 @@ assert(not text:find("1 \194\183 ", 1, true) and not text:find("2 \194\183 ", 1,
 -- tinting skin multiplies down to grey).
 local function exactFont(textWanted)
     for _, fs in ipairs(fontStrings) do
-        if fs.text == textWanted then return fs end
+        if plain(fs.text) == textWanted then return fs end
     end
 end
 local function colorIs(fs, r, g, b)
@@ -789,7 +796,7 @@ assert(colorIs(exactFont("NEXT"), AR, AG, AB),
 do
     local dimPill = false
     for _, fs in ipairs(fontStrings) do
-        if fs.text == "2 stops" and colorIs(fs, 156/255, 150/255, 171/255) then
+        if plain(fs.text) == "2 stops" and colorIs(fs, 156/255, 150/255, 171/255) then
             dimPill = true
         end
     end
@@ -1253,7 +1260,7 @@ cursorX, cursorY = 200, 850
 mapCanvasFrame.scripts.OnMouseWheel(mapCanvasFrame, 1)
 local zc, panXc, panYc = ns.SunkenTemple.MapView()
 assert(math.abs(zc - 1.25) < 1e-9, "cursor zoom still zooms in")
-assert(math.abs(panXc - 0.474627) < 1e-3 and math.abs(panYc - 0.5) < 1e-3,
+assert(math.abs(panXc - 0.479882) < 1e-3 and math.abs(panYc - 0.488757) < 1e-3,
     "wheel zoom keeps the point under the cursor fixed (pan " .. tostring(panXc) .. ", " .. tostring(panYc) .. ")")
 mapCanvasFrame.scripts.OnMouseWheel(mapCanvasFrame, -1)
 local zo = ns.SunkenTemple.MapView()
@@ -1437,13 +1444,13 @@ local objectsAfter = descendants(panelFrame())
 -- A title once used as a centered chip must not retain that justification
 -- when reused as the left-aligned step title on the next render.
 local function checkVisibleTextGeometry(obj)
-    if obj.kind == "FontString" and obj.shown and obj._qrChip and obj.text == "1" then
+    if obj.kind == "FontString" and obj.shown and obj._qrChip and plain(obj.text) == "1" then
         assert(obj._justify == "CENTER", "reused route chip must stay centered")
-    elseif obj.kind == "FontString" and obj.shown and obj.text == "Ancient Egg" then
+    elseif obj.kind == "FontString" and obj.shown and plain(obj.text) == "Ancient Egg" then
         assert(obj._justify == "LEFT", "reused step title must be left aligned")
     end
     if obj.kind == "FontString" and obj.shown and obj._qrChip then
-        assert(obj.text == "1" or obj.text == "2", "reused non-chip text must not retain chip identity")
+        assert(plain(obj.text) == "1" or plain(obj.text) == "2", "reused non-chip text must not retain chip identity")
     end
     for _, child in ipairs(obj.children or {}) do checkVisibleTextGeometry(child) end
 end
@@ -1469,7 +1476,7 @@ print("ok   repeated zoom redraws plateau")
 -- role/ordinal they served on the previous render.
 local function currentFont(wanted)
     for _, fs in ipairs(fontStrings) do
-        if fs.text == wanted then return fs end
+        if plain(fs.text) == wanted then return fs end
     end
 end
 do

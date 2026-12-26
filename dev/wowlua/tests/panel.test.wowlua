@@ -46,7 +46,9 @@ end
 
 local function hasText(root, needle)
     for _, t in ipairs(shownFontTexts(root)) do
-        if t:find(needle, 1, true) then return true end
+        -- tracking is drawn with hair spaces (U+200A); compare plain text
+        local stripped = t:gsub("\226\128\138", "")
+        if stripped:find(needle, 1, true) or t:find(needle, 1, true) then return true end
     end
     return false
 end

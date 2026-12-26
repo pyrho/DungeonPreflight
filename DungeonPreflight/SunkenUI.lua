@@ -151,6 +151,8 @@ U.cornerPath = ADDON_TEXTURE_DIR .. "df-corner"
 U.shellPath = ADDON_TEXTURE_DIR .. "df-shell"
 U.mapVigPath = ADDON_TEXTURE_DIR .. "df-mapvig"
 U.youPath = ADDON_TEXTURE_DIR .. "df-you"
+U.ringPath = ADDON_TEXTURE_DIR .. "df-ring"
+U.haloPath = ADDON_TEXTURE_DIR .. "df-halo"
 -- Mockup geometry (CSS px == game UI px at the 960x560 shell).
 U.GEO = {
     W = 960, H = 560, HDR = 74,
@@ -361,6 +363,10 @@ U.surfaceGrad = function(parent, pool, layer, sublevel, role, x, y, w, h, corner
                     U.gradient(t, "VERTICAL", tr, tg, tb, ta, br, bg, bb, ba)
                 end
             end
+            for i = 7, 9 do
+                local t = slices[i]
+                if t and t.SetVertexColor then pcall(t.SetVertexColor, t, br, bg, bb, ba) end
+            end
             return mode
         end
     end
@@ -378,6 +384,28 @@ U.discGrad = function(parent, pool, layer, sub, role, cx, cy, d,
     local tex = U.disc(parent, pool, layer, sub, role, cx, cy, d, 1, 1, 1, 1)
     if tex then U.gradient(tex, "VERTICAL", tr, tg, tb, ta, br, bg, bb, ba) end
     return tex
+end
+
+-- 1px-ish rounded OUTLINE (df-ring.tga 9-slice): the ring sits on top of a
+-- fill without tinting the interior (a solid ring-coloured plate behind a
+-- translucent fill doubled every button/card brightness). Hides its slices
+-- when the texture or the rounded style is unavailable.
+U.ring = function(parent, pool, layer, sublevel, role, x, y, w, h, corner, r, g, b, a)
+    local function get(i)
+        local tex = U.texture(parent, layer or "BACKGROUND", sublevel or 0,
+            role .. ":ring:" .. tostring(i))
+        tex.qrSurface = role
+        pool[#pool + 1] = tex
+        return tex
+    end
+    if ns.Round and ns.Round.RectTex then
+        local mode = ns.Round.RectTex(U.ringPath, parent, get, x, y, w, h, corner, r, g, b, a)
+        if mode == "round" then return mode end
+    end
+    for _, t in ipairs(pool) do
+        if t.qrSurface == role and t.Hide then t:Hide() end
+    end
+    return nil
 end
 
 -- Small tinted df-disc circle centred on (cx, cy) in the parent's TOPLEFT
@@ -406,6 +434,7 @@ U.glow = function(parent, pool, layer, sub, role, x, y, w, h, r, g, b, a)
     if tex.SetTexture then ok, res = pcall(tex.SetTexture, tex, U.glowPath) end
     if ok and res ~= false then
         if tex.SetVertexColor then pcall(tex.SetVertexColor, tex, r, g, b, a or 1) end
+        tex._qrVertexColor = true
     else
         tex:SetColorTexture(r, g, b, (a or 1) * 0.25)
     end
@@ -426,10 +455,28 @@ end
 -- or a template can tint (that is what greyed the NEXT cards); setting the
 -- colour directly keeps the palette true in game. EUI's S.Font also takes a
 -- colour, so the same numbers go to skinFont.
+-- WoW FontStrings have no letter-spacing control (SetSpacing is LINE spacing),
+-- so CSS tracking is emulated with hair spaces (U+200A, ~0.08em) between
+-- glyphs: spacing .7-1.24 -> one hair, 1.25-1.99 -> two, >= 2 -> three.
+U.tracked = function(text, spacing)
+    if type(text) ~= "string" or #text < 2 or not spacing or spacing < 0.7 then return text end
+    local n = spacing >= 2.0 and 3 or (spacing >= 1.25 and 2 or 1)
+    local gap = string.rep("\226\128\138", n)
+    local out, i, len = {}, 1, #text
+    while i <= len do
+        local b = string.byte(text, i)
+        local step = 1
+        if b >= 240 then step = 4 elseif b >= 224 then step = 3
+        elseif b >= 192 then step = 2 end
+        out[#out + 1] = string.sub(text, i, i + step - 1)
+        i = i + step
+    end
+    return table.concat(out, gap)
+end
 U.paintText = function(fs, text, hex, size, weight, spacing, shadow)
     if not fs then return end
     local r, g, b = U.hexRGB(hex or C.text)
-    fs:SetText(text)
+    fs:SetText(U.tracked(text, spacing))
     skinFont(fs, size or 11, r, g, b)
     pcall(function()
         if fs.SetTextColor then fs:SetTextColor(r, g, b, 1)
@@ -463,18 +510,19 @@ local function flatButton(parent, label, point, relPoint, rx, ry, w, h, onClick,
     local plates = {}
     local plateKind
     local ringPlates, fillPlates = {}, {}
-    local function mkGet(dest)
+    local function mkGet(dest, sublevel)
         return function(i)
             local tex = dest[i]
             if not tex then
-                tex = b:CreateTexture(nil, "BACKGROUND", nil, 2)
+                tex = b:CreateTexture(nil, "BACKGROUND", nil, sublevel)
                 dest[i] = tex
                 plates[#plates + 1] = tex
             end
             return tex
         end
     end
-    local ringGet, fillGet = mkGet(ringPlates), mkGet(fillPlates)
+    local ringGet = mkGet(ringPlates, 2)   -- ring above the fill
+    local fillGet = mkGet(fillPlates, 1)
     -- Mockup .btn: 1px ring (inset box-shadow) around a translucent wash of
     -- the button colour over the dark footer.
     local function ringColors(hover, dim)
@@ -547,29 +595,35 @@ local function flatButton(parent, label, point, relPoint, rx, ry, w, h, onClick,
             end
         end
     end
+    local function paintRing(rr, rg, rb, ra)
+        local mode = nil
+        if ns.Round and ns.Round.RectTex then
+            mode = ns.Round.RectTex(U.ringPath, b, ringGet, 0, 0, w, h, 7, rr, rg, rb, ra)
+        end
+        if mode ~= "round" then
+            for _, t in ipairs(ringPlates) do
+                if t.Hide then t:Hide() end
+            end
+        end
+    end
     local function paint(hover)
         local dim = b._qrDisabled and true or false
         local rr, rg, rb, ra = ringColors(hover, dim)
         local tr, tg, tb, ta, br, bg, bb, ba, grad = colors(hover, dim)
         if not plateKind then
+            paintRing(rr, rg, rb, ra)
             if ns.Round and ns.Round.Rect then
-                ns.Round.Rect(b, ringGet, 0, 0, w, h, 7, rr, rg, rb, ra)
-                ns.Round.Rect(b, fillGet, 1, 1, w - 2, h - 2, 6, tr, tg, tb, ta)
-                plateKind = "round"
+                local mode = ns.Round.Rect(b, fillGet, 0, 0, w, h, 7, tr, tg, tb, ta)
+                plateKind = mode or "flat"
             else
-                local rT = ringGet(1)
-                rT:SetAllPoints(b)
-                rT:SetColorTexture(rr, rg, rb, ra)
                 local fT = fillGet(1)
-                fT:SetPoint("TOPLEFT", b, "TOPLEFT", 1, -1)
-                fT:SetSize(w - 2, h - 2)
+                fT:SetPoint("TOPLEFT", b, "TOPLEFT", 0, 0)
+                fT:SetSize(w, h)
                 fT:SetColorTexture(tr, tg, tb, ta)
                 plateKind = "flat"
             end
         else
-            for _, t in ipairs(ringPlates) do
-                if t and t.SetVertexColor then pcall(t.SetVertexColor, t, rr, rg, rb, ra) end
-            end
+            paintRing(rr, rg, rb, ra)
         end
         paintFill(tr, tg, tb, ta, br, bg, bb, ba, grad)
         if glowTex then
@@ -654,18 +708,18 @@ local function iconButton(parent, kind, point, relPoint, rx, ry, onClick)
     local plates = {}
     local ringPlates, fillPlates = {}, {}
     local plateKind
-    local function mkGet(dest)
+    local function mkGet(dest, sublevel)
         return function(i)
             local t = dest[i]
             if not t then
-                t = b:CreateTexture(nil, "BACKGROUND")
+                t = b:CreateTexture(nil, "BACKGROUND", nil, sublevel)
                 dest[i] = t
                 plates[#plates + 1] = t
             end
             return t
         end
     end
-    local ringGet, fillGet = mkGet(ringPlates), mkGet(fillPlates)
+    local ringGet, fillGet = mkGet(ringPlates, 2), mkGet(fillPlates, 1)
     local function plate(hover)
         local rr, rg, rb, ra
         local fr, fg, fb, fa
@@ -677,32 +731,32 @@ local function iconButton(parent, kind, point, relPoint, rx, ry, onClick)
             fr, fg, fb, fa = 0.105, 0.114, 0.134, 0.92
         end
         if not plateKind then
+            if ns.Round and ns.Round.RectTex then
+                ns.Round.RectTex(U.ringPath, b, ringGet, 0, 0, 26, 26, 7, rr, rg, rb, ra)
+            end
             if ns.Round and ns.Round.Rect then
-                ns.Round.Rect(b, ringGet, 0, 0, 26, 26, 7, rr, rg, rb, ra)
-                ns.Round.Rect(b, fillGet, 1, 1, 24, 24, 6, fr, fg, fb, fa)
-                plateKind = "round"
+                plateKind = ns.Round.Rect(b, fillGet, 0, 0, 26, 26, 7, fr, fg, fb, fa) or "flat"
             else
-                local t = ringGet(1)
-                t:SetAllPoints(b)
-                t:SetColorTexture(rr, rg, rb, ra)
                 local f = fillGet(1)
-                f:SetPoint("TOPLEFT", b, "TOPLEFT", 1, -1)
-                f:SetSize(24, 24)
+                f:SetPoint("TOPLEFT", b, "TOPLEFT", 0, 0)
+                f:SetSize(26, 26)
                 f:SetColorTexture(fr, fg, fb, fa)
                 plateKind = "flat"
             end
-        elseif plateKind == "round" then
-            for _, t in ipairs(ringPlates) do
-                if t and t.SetVertexColor then pcall(t.SetVertexColor, t, rr, rg, rb, ra) end
-            end
-            for _, t in ipairs(fillPlates) do
-                if t and t.SetVertexColor then pcall(t.SetVertexColor, t, fr, fg, fb, fa) end
-            end
         else
-            if ringPlates[1] then ringPlates[1]:SetColorTexture(rr, rg, rb, ra) end
-            if fillPlates[1] then fillPlates[1]:SetColorTexture(fr, fg, fb, fa) end
+            if ns.Round and ns.Round.RectTex then
+                ns.Round.RectTex(U.ringPath, b, ringGet, 0, 0, 26, 26, 7, rr, rg, rb, ra)
+            end
+            if plateKind == "round" then
+                for _, t in ipairs(fillPlates) do
+                    if t and t.SetVertexColor then pcall(t.SetVertexColor, t, fr, fg, fb, fa) end
+                end
+            else
+                if fillPlates[1] then fillPlates[1]:SetColorTexture(fr, fg, fb, fa) end
+            end
         end
     end
+    plate(false)
     plate(false)
     local function bar(w, h, ang, ox, oy)
         local t = b:CreateTexture(nil, "OVERLAY")
@@ -930,7 +984,9 @@ local function drawMapArt(mapID, plotW, plotH, zoom, panX, panY)
     local layer, textures, cols, rows = artLayer(mapID)
     if not layer then return nil end
     local lw, lh, tw, th = layer.layerWidth, layer.layerHeight, layer.tileWidth, layer.tileHeight
-    local scale = math.min(plotW / lw, plotH / lh) * (zoom or 1)
+    -- object-fit: cover — the art always fills the 536x338 card (a 'contain'
+    -- fit letterboxed dark gutters down both sides).
+    local scale = math.max(plotW / lw, plotH / lh) * (zoom or 1)
     local artW, artH = lw * scale, lh * scale
     local left = PLOT_X + plotW / 2 - (panX or 0.5) * artW
     local top = PLOT_Y + plotH / 2 - (panY or 0.5) * artH
@@ -1137,12 +1193,34 @@ end
 -- A route stop (.pbadge): 26px disc — live: accent fill with accent-ink
 -- numeral, 40px halo ring + white .5 ring; other: 24px #0b0e14 fill inside a
 -- white .22 ring and a 3px dark outer ring, #f0eef7 numeral.
+-- The live badge's .halo: 1.5px accent ring (df-halo annulus) drawn 40px.
+U.plotHalo = function(px, py, d, r, g, b, a, sub)
+    local tex = U.texture(mapCanvas, "ARTWORK", sub or 5, "badgehalo")
+    local ok, res = false, false
+    if tex.SetTexture then ok, res = pcall(tex.SetTexture, tex, U.haloPath) end
+    if not ok or res == false then
+        if tex.Hide then tex:Hide() end
+        mapPool[#mapPool + 1] = tex
+        return nil
+    end
+    if tex.ClearAllPoints then tex:ClearAllPoints() end
+    tex:SetPoint("CENTER", mapCanvas, "TOPLEFT", px, -py)
+    tex:SetSize(d, d)
+    if tex.SetVertexColor then pcall(tex.SetVertexColor, tex, r, g, b, a or 1) end
+    if tex.Show then tex:Show() end
+    mapPool[#mapPool + 1] = tex
+    return tex
+end
+
 U.plotBadge = function(px, py, label, accR, accG, accB, isCurrent)
     if isCurrent then
-        -- .pbadge.cur: linear-gradient(180deg,#9cebf7,#57c7db) + accent halo
-        local halo = U.plotDisc(px, py, 40, accR, accG, accB, 0.38, 5)
+        -- .pbadge.cur: gradient disc + 1px white .5 ring + .halo (1.5px accent
+        -- .55 ring at inset -7 with an 18px accent glow)
+        local haloGlow = U.glow(mapCanvas, mapPool, "ARTWORK", 4, "haloglow",
+            px - 23, py - 23, 46, 46, accR, accG, accB, 0.55)
         U.halos = U.halos or {}
-        U.halos[#U.halos + 1] = halo
+        U.halos[#U.halos + 1] = haloGlow
+        U.plotHalo(px, py, 40, accR, accG, accB, 0.55, 5)
         U.plotDisc(px, py, 28, 1, 1, 1, 0.50, 5)
         local g = U.plotDisc(px, py, 26, 1, 1, 1, 1, 6)
         if g then U.gradient(g, "VERTICAL", 156 / 255, 235 / 255, 247 / 255, 1,
@@ -1233,6 +1311,8 @@ U.plotPlayerMarker = function(px, py)
     local okD, resD = false, false
     if dot.SetTexture then okD, resD = pcall(dot.SetTexture, dot, U.youPath) end
     if okD and resD ~= false then
+        -- box-shadow 0 0 0 2px rgba(8,10,15,.55)
+        discLayer("_qrRing", 22, 0.031, 0.039, 0.059, 0.55, 2)
         dot:SetSize(18, 18)
         if dot.ClearAllPoints then dot:ClearAllPoints() end
         dot:SetPoint("CENTER", marker, "CENTER", 0, 0)
@@ -1258,8 +1338,13 @@ U.plotPlayerMarker = function(px, py)
     end
     U.paintText(yl, "YOU", "e6fbff", 9, "semibold", 1.0, false)
     local lw = math.floor(U.measure(yl, "YOU")) + 14
+    -- .you-label sits at (65%, 77.5%) with translate(-50%,-100%) against the
+    -- dot at (71.1%, 71.3%) of the 536x338 card: bottom-centre ~21px below
+    -- the dot centre and ~33px to its left (16px pill -> top = dot + 5).
+    local lx0 = 9 - 33 - lw / 2
+    local ly0 = 14
     yl:SetWidth(lw)
-    yl:SetPoint("BOTTOM", marker, "TOP", 0, 2)
+    U.place(yl, "LEFT", marker, "TOPLEFT", lx0, -(ly0 + 8))
     local pill = marker._qrYouPill
     if not pill then
         pill = {}
@@ -1269,14 +1354,26 @@ U.plotPlayerMarker = function(px, py)
         marker._qrYouPill = pill
     end
     if ns.Round and ns.Round.Rect then
-        ns.Round.Rect(marker, function(i) return pill[i] end, 9 - lw / 2, -18, lw, 16, 8,
-            0.027, 0.035, 0.055, 0.90)
+        ns.Round.Rect(marker, function(i) return pill[i] end, lx0, ly0, lw, 16, 8,
+            7 / 255, 9 / 255, 14 / 255, 0.78)
+        local ring = marker._qrYouRing
+        if not ring then
+            ring = {}
+            for i = 1, 9 do
+                ring[i] = marker:CreateTexture(nil, "OVERLAY", nil, 3)
+            end
+            marker._qrYouRing = ring
+        end
+        if ns.Round.RectTex then
+            ns.Round.RectTex(U.ringPath, marker, function(i) return ring[i] end,
+                lx0, ly0, lw, 16, 8, ar, ag, ab, 0.45)
+        end
     else
         local t = pill[1]
         if t.ClearAllPoints then t:ClearAllPoints() end
-        t:SetPoint("TOPLEFT", marker, "TOPLEFT", 9 - lw / 2, 18)
+        t:SetPoint("TOPLEFT", marker, "TOPLEFT", lx0, ly0)
         t:SetSize(lw, 16)
-        t:SetColorTexture(0.027, 0.035, 0.055, 0.90)
+        t:SetColorTexture(7 / 255, 9 / 255, 14 / 255, 0.78)
     end
     marker._qrArrow = nil
     marker._qrAim = nil
@@ -1379,6 +1476,7 @@ local function render()
     if not frame then return end
     hidePool(listPool)
     hidePool(mapPool)
+    if U.listFadeFrame and U.listFadeFrame.Hide then U.listFadeFrame:Hide() end
     listPool, mapPool = {}, {}
     U.renderUsed = {}
     if type(DungeonPreflightDB) == "table" and type(DungeonPreflightDB.ui) == "table"
@@ -1467,7 +1565,7 @@ local function render()
         -- .logo-wrap: 36x36 radius 9 at (16,13), accent ring .35, glow 18px,
         -- gradient fill (accent .16 -> .04) blended over the shell.
         U.glow(frame, mapPool, "BACKGROUND", -7, "logoglow", 5, 2, 58, 58, accR, accG, accB, 0.30)
-        U.surface(frame, mapPool, "BACKGROUND", -6, "logoting", 16, 13, 36, 36, 9,
+        U.ring(frame, mapPool, "BACKGROUND", -4, "logoting", 16, 13, 36, 36, 9,
             accR, accG, accB, 0.35)
         local lr, lg, lb = U.shellTint(30)
         U.surfaceGrad(frame, mapPool, "BACKGROUND", -5, "logoinner", 17, 14, 34, 34, 8,
@@ -1625,12 +1723,12 @@ local function render()
                     dotCol = chipDots.accent
                 end
                 local padL = dotCol and 19 or 8
-                local cw = math.max(30, math.floor(tw + 0.4 * #text + padL + 16))
+                local cw = math.max(30, math.floor(tw + padL + 10))
                 fs:SetWidth(cw - padL - 4)
                 fs:SetJustifyH("LEFT")
                 U.place(fs, "LEFT", frame, "TOPLEFT", chipX + padL, -60)
                 fs:Show()
-                U.surface(frame, mapPool, "BACKGROUND", 2, "chipring" .. i, chipX, 49, cw, 22, 11,
+                U.ring(frame, mapPool, "BACKGROUND", 5, "chipring" .. i, chipX, 49, cw, 22, 11,
                     st[5], st[6], st[7], st[8])
                 local fr = bR * (1 - st[4]) + st[1] * st[4]
                 local fg = bG * (1 - st[4]) + st[2] * st[4]
@@ -1707,7 +1805,7 @@ local function render()
         U.glow(frame, mapPool, "ARTWORK", 0, "heroglow", 398, 138, 164, 164, accR, accG, accB, 0.34)
         U.surface(frame, mapPool, "ARTWORK", 1, "heromotif", 440, 182, 80, 80, 20,
             accR, accG, accB, 0.05)
-        U.surface(frame, mapPool, "ARTWORK", 2, "herohalo", 448, 190, 64, 64, 16,
+        U.ring(frame, mapPool, "ARTWORK", 4, "herohalo", 448, 190, 64, 64, 16,
             accR, accG, accB, 0.40)
         U.surfaceGrad(frame, mapPool, "ARTWORK", 3, "herocrest", 450, 192, 60, 60, 14,
             accR, accG, accB, 0.20, accR, accG, accB, 0.05)
@@ -1760,6 +1858,16 @@ local function render()
         if U.listScroll then U.listScroll:Show() end
         if U.mapScroll then U.mapScroll:Show() end
         if U.mapHolder then U.mapHolder:Show() end
+        if U.listFadeFrame then
+            U.listFadeFrame:Show()
+            local fade = U.gradTex(U.listFadeFrame, "OVERLAY", 0, "listfade")
+            if fade.ClearAllPoints then fade:ClearAllPoints() end
+            fade:SetPoint("TOPLEFT", U.listFadeFrame, "TOPLEFT", 0, 0)
+            fade:SetSize(U.GEO.listW, 60)
+            U.gradient(fade, "VERTICAL", 10 / 255, 12 / 255, 18 / 255, 0.0,
+                10 / 255, 12 / 255, 18 / 255, 0.92)
+            mapPool[#mapPool + 1] = fade
+        end
         -- .vdiv: 1px vertical divider between the list column and the map
         -- column (x=397, y 80..510) = accent .22 -> white .05 at 30% -> white
         -- .03. Drawn from the map pool on every render so it can never be
@@ -1871,41 +1979,30 @@ local function render()
             U.paintText(cnt, cntText, C.dim, 9.5, "semibold", 0.4, 0.2)
             listPool[#listPool + 1] = cnt
             local countW = math.floor(U.measure(cnt, cntText))
-            local pw = countW + 20
+            local pw = countW + 16
             local px = x + labelW + 7
-            U.surface(listHolder, listPool, "BACKGROUND", 0, "countring",
-                px - 1, y - 1, pw + 2, 18, 9, 1, 1, 1, 0.06)
             U.surface(listHolder, listPool, "BACKGROUND", 1, "countpill",
                 px, y, pw, 16, 8, 0.155, 0.162, 0.19, 0.97)
+            U.ring(listHolder, listPool, "BACKGROUND", 2, "countring",
+                px, y, pw, 16, 8, 1, 1, 1, 0.06)
             cnt:SetWidth(pw)
             U.place(cnt, "LEFT", listHolder, "TOPLEFT", px, -(y + rowH / 2))
             ruleX = px + pw + 8
         end
         local trailFs, trailW, trailIsPill
         if trail then
+            -- .sec .save is an unstyled span in the mockup markup: plain bold
+            -- light text right-aligned on the heading row (no pill, no ring).
             trailIsPill = string.find(trail, "SAVES", 1, true) ~= nil
             trailFs = U.fontString(listHolder)
             U.paintText(trailFs, trail, trailIsPill and "e6fbff" or C.dim,
-                trailIsPill and 9.5 or 11, "semibold", trailIsPill and 0.5 or 0, 0.3)
+                trailIsPill and 11.5 or 11, "semibold", trailIsPill and 0.4 or 0, 0.3)
             listPool[#listPool + 1] = trailFs
-            local tw = math.floor(U.measure(trailFs, trail) + 0.6 * #trail + 2)
-            trailW = trailIsPill and (tw + 20) or 12
-            if trailIsPill then
-                local px = U.GEO.listW - trailW
-                U.surface(listHolder, listPool, "BACKGROUND", 0, "savepill", px, y, trailW, 16, 8,
-                    accR, accG, accB, 0.40)
-                local sbR, sbG, sbB = U.shellTint(y + 8)
-                U.surface(listHolder, listPool, "BACKGROUND", 1, "savefill", px + 1, y + 1,
-                    trailW - 2, 14, 7,
-                    sbR * 0.86 + accR * 0.14, sbG * 0.86 + accG * 0.14, sbB * 0.86 + accB * 0.14, 0.97)
-                trailFs:SetJustifyH("CENTER")
-                trailFs:SetWidth(trailW)
-                U.place(trailFs, "LEFT", listHolder, "TOPLEFT", px, -(y + rowH / 2))
-            else
-                trailFs:SetJustifyH("RIGHT")
-                trailFs:SetWidth(trailW)
-                U.place(trailFs, "RIGHT", listHolder, "TOPLEFT", U.GEO.listW, -(y + rowH / 2))
-            end
+            local tw = math.floor(U.measure(trailFs, trail))
+            trailW = trailIsPill and tw or 12
+            trailFs:SetJustifyH("RIGHT")
+            trailFs:SetWidth(math.max(tw + 2, trailW))
+            U.place(trailFs, "RIGHT", listHolder, "TOPLEFT", U.GEO.listW, -(y + rowH / 2))
         end
         local ruleEnd = U.GEO.listW - (trail and (trailW + 8) or 0)
         local ul = U.gradTex(listHolder, "ARTWORK", nil, "secrule")
@@ -2195,7 +2292,7 @@ local function render()
         -- white 6.5% normal, white 4% muted.
         local eg = card._qrMuted and { 1, 1, 1, 0.04 }
             or (card._qrCurrent and { accR, accG, accB, 0.45 } or { 1, 1, 1, 0.065 })
-        U.surface(listHolder, listPool, "BACKGROUND", -2, "cardedge" .. seq,
+        U.ring(listHolder, listPool, "BACKGROUND", 0, "cardedge" .. seq,
             CARD_X, topY, CARD_W, h, 8, eg[1], eg[2], eg[3], eg[4])
         local kind = U.surfaceGrad(listHolder, listPool, "BACKGROUND", -1, "cardbg" .. seq,
             CARD_X + 1, topY + 1, CARD_W - 2, h - 2, 7,
@@ -2276,7 +2373,7 @@ local function render()
         local seq = group.seq
         if group.amber then
             local wr, wg, wb = U.hexRGB(C.warn)
-            U.surface(listHolder, listPool, "BACKGROUND", 1, "insetRingA" .. seq,
+            U.ring(listHolder, listPool, "BACKGROUND", 3, "insetRingA" .. seq,
                 CARD_X, group.top, CARD_W, h, 8, wr, wg, wb, 0.22)
             -- .inset.warn linear-gradient(180deg, rgba(60,44,18,.32), rgba(24,18,10,.40))
             U.surfaceGrad(listHolder, listPool, "BACKGROUND", 2, "insetA" .. seq,
@@ -2284,7 +2381,7 @@ local function render()
                 60 / 255, 44 / 255, 18 / 255, 0.32, 24 / 255, 18 / 255, 10 / 255, 0.40)
             U.stats.insetsAmber = U.stats.insetsAmber + 1
         else
-            U.surface(listHolder, listPool, "BACKGROUND", 1, "insetRingS" .. seq,
+            U.ring(listHolder, listPool, "BACKGROUND", 3, "insetRingS" .. seq,
                 CARD_X, group.top, CARD_W, h, 8, 1, 1, 1, 0.045)
             -- .inset flat rgba(6,8,12,.55)
             U.surface(listHolder, listPool, "BACKGROUND", 2, "insetS" .. seq,
@@ -2343,7 +2440,7 @@ local function render()
                 local tipH = y - tipTop + 10
                 -- .tip: inset accent .24 ring (plate = tip rect) + gradient fill
                 -- 1px inside: rgba(46,60,72,.62) -> rgba(18,24,32,.86)
-                U.surface(listHolder, listPool, "BACKGROUND", 1, "hearthtipe", CARD_X, tipTop,
+                U.ring(listHolder, listPool, "BACKGROUND", 5, "hearthtipe", CARD_X, tipTop,
                     CARD_W, tipH, 8, accR, accG, accB, 0.24)
                 U.surfaceGrad(listHolder, listPool, "BACKGROUND", 2, "hearthtip",
                     CARD_X + 1, tipTop + 1, CARD_W - 2, tipH - 2, 7,
@@ -2407,7 +2504,7 @@ local function render()
                     local nfs = U.fontString(listHolder)
                     U.paintText(nfs, "NOW", U.GLASS.ink, 9, "semibold", 1.0, false)
                     listPool[#listPool + 1] = nfs
-                    local nowW = math.floor(U.measure(nfs, "NOW") + 24)
+                    local nowW = math.floor(U.measure(nfs, "NOW") + 14)
                     local nx = CARD_X + CARD_W - 12 - nowW
                     local ny = cardTop + CARD_PADT + 3
                     U.glow(listHolder, listPool, "ARTWORK", 1, "nowglow" .. i,
@@ -2438,7 +2535,7 @@ local function render()
                             local dfs = U.fontString(listHolder)
                             U.paintText(dfs, dur, C.muted, 9.5, "semibold", 0, 0.25)
                             listPool[#listPool + 1] = dfs
-                            local dw = math.floor(U.measure(dfs, dur) + 22)
+                            local dw = math.floor(U.measure(dfs, dur) + 12)
                             U.surface(listHolder, listPool, "ARTWORK", 1, "durpill" .. cardSeq .. "_" .. li,
                                 CARD_X + CARD_W - 12 - dw, lt + 1, dw, 14, 7, 0.165, 0.175, 0.21, 0.96)
                             dfs:SetJustifyH("CENTER")
@@ -2620,10 +2717,11 @@ local function render()
         -- bg rgba(7,9,14,.72), 5px accent dot with glow, 9.5/700 +1.25 accent.
         local mapTitleText = string.upper(esc(topName)) .. " \194\183 ROUTE OVERVIEW"
         U.paintText(mapCanvasTitle, mapTitleText, accHex, 9.5, "semibold", 1.25, 0.35)
-        local tw = math.floor(U.measure(mapCanvasTitle, mapTitleText) + 0.5 * #mapTitleText + 2)
-        local pw = 9 + 5 + 6 + tw + 9 + 20
-        U.surface(mapCanvas, mapPool, "ARTWORK", 2, "mapringpill", 9, 9, pw + 2, 23, 7, 1, 1, 1, 0.09)
-        U.surface(mapCanvas, mapPool, "ARTWORK", 3, "mappill", 10, 10, pw, 21, 6, 0.028, 0.036, 0.05, 0.96)
+        local tw = math.floor(U.measure(mapCanvasTitle, mapTitleText) + 2)
+        local pw = 9 + 5 + 6 + tw + 9
+        U.surface(mapCanvas, mapPool, "ARTWORK", 3, "mappill", 10, 10, pw, 21, 6,
+            7 / 255, 9 / 255, 14 / 255, 0.72)
+        U.ring(mapCanvas, mapPool, "ARTWORK", 5, "mapringpill", 10, 10, pw, 21, 6, 1, 1, 1, 0.09)
         U.place(mapCanvasTitle, "LEFT", mapCanvas, "TOPLEFT", 30, -20.5)
         U.glow(mapCanvas, mapPool, "ARTWORK", 3, "mapdotglow", 11, 10, 22, 22, accR, accG, accB, 0.55)
         U.disc(mapCanvas, mapPool, "ARTWORK", 4, "mapdot", 21.5, 20.5, 5, accR, accG, accB, 1)
@@ -3030,15 +3128,15 @@ local function render()
                 mapPool[#mapPool + 1] = t
             end
             if item.kind == "walk" then
-                swTex("s", 0, 22, 1, accR, accG, accB, 0.55)
+                swTex("s", 0, 22, 1.5, accR, accG, accB, 0.55)
             elseif item.kind == "flight" then
-                swTex("s", 0, 22, 2, accR, accG, accB, 1)
+                swTex("s", 0, 22, 3, accR, accG, accB, 1)
             elseif item.kind == "vehicle" then
-                swTex("s1", 0, 5, 2, 1.0, 0.78, 0.30, 0.95)
-                swTex("s2", 8, 5, 2, 1.0, 0.78, 0.30, 0.95)
-                swTex("s3", 16, 5, 2, 1.0, 0.78, 0.30, 0.95)
+                swTex("s1", 0, 5, 2.5, 1.0, 0.78, 0.30, 0.95)
+                swTex("s2", 8, 5, 2.5, 1.0, 0.78, 0.30, 0.95)
+                swTex("s3", 16, 5, 2.5, 1.0, 0.78, 0.30, 0.95)
             elseif item.kind == "portal" then
-                for d = 0, 3 do swTex("s" .. d, d * 6, 2, 2, 0.78, 0.62, 1.0, 0.95) end
+                for d = 0, 3 do swTex("s" .. d, d * 6, 2, 2.5, 0.78, 0.62, 1.0, 0.95) end
             else
                 swTex("s", 0, 22, 2, 1, 1, 1, 0.28)
             end
@@ -3299,12 +3397,21 @@ function Sunken.Open()
 
         listScroll, listHolder = makeScroll(frame, U.GEO.listX, U.GEO.listY, U.GEO.listW, U.GEO.listH)
         -- .list-fade: 60px fade to the panel dark at the bottom of the list.
-        local listFade = listScroll:CreateTexture(nil, "OVERLAY", nil, 6)
-        listFade:SetPoint("BOTTOMLEFT", listScroll, "BOTTOMLEFT", 0, 0)
-        listFade:SetSize(U.GEO.listW, 60)
-        listFade:SetColorTexture(1, 1, 1, 1)
-        U.gradient(listFade, "VERTICAL", 0.039, 0.047, 0.07, 0.0, 0.039, 0.047, 0.07, 0.92)
-        U.listFade = listFade
+        -- .list-fade: 60px fade over the bottom of the list. It lives on its
+        -- own frame ABOVE the scroll frame (a ScrollFrame's scroll child is a
+        -- child frame and paints over the scroll frame's own textures, which
+        -- kept the old fade invisible).
+        local fadeFrame = CreateFrame("Frame", nil, frame)
+        fadeFrame:SetPoint("TOPLEFT", frame, "TOPLEFT", U.GEO.listX,
+            -(U.GEO.listY + U.GEO.listH - 60))
+        fadeFrame:SetSize(U.GEO.listW, 60)
+        local lvl = 1
+        if listScroll.GetFrameLevel then
+            local okL, lv = pcall(listScroll.GetFrameLevel, listScroll)
+            if okL and type(lv) == "number" then lvl = lv end
+        end
+        if fadeFrame.SetFrameLevel then fadeFrame:SetFrameLevel(lvl + 5) end
+        U.listFadeFrame = fadeFrame
         U.listScroll, U.mapHolder, U.mapScroll = listScroll, nil, nil
         mapScroll, mapHolder = makeScroll(frame, U.GEO.mapX, U.GEO.mapY, U.GEO.mapW, U.GEO.mapScrollH, false)
         U.mapScroll, U.mapHolder = mapScroll, mapHolder
@@ -3466,16 +3573,20 @@ function Sunken.Open()
             end
             local outerGet, innerGet = bGet(bOuter), bGet(bInner)
             if ns.Round and ns.Round.Rect then
-                ns.Round.Rect(barFrame, outerGet, 0, 0, barW, 24, 7, 1, 1, 1, 0.10)
-                ns.Round.Rect(barFrame, innerGet, 1, 1, barW - 2, 22, 6, 0.028, 0.036, 0.052, 0.96)
+                ns.Round.Rect(barFrame, innerGet, 0, 0, barW, 24, 7,
+                    7 / 255, 9 / 255, 14 / 255, 0.76)
+                local ringed = nil
+                if ns.Round.RectTex then
+                    ringed = ns.Round.RectTex(U.ringPath, barFrame, outerGet,
+                        0, 0, barW, 24, 7, 1, 1, 1, 0.10)
+                end
+                if ringed ~= "round" then
+                    for _, t in ipairs(bOuter) do if t.Hide then t:Hide() end end
+                end
             else
-                local t = outerGet(1)
-                t:SetAllPoints(barFrame)
-                t:SetColorTexture(1, 1, 1, 0.10)
                 local f = innerGet(1)
-                f:SetPoint("TOPLEFT", barFrame, "TOPLEFT", 1, -1)
-                f:SetSize(barW - 2, 22)
-                f:SetColorTexture(0.028, 0.036, 0.052, 0.96)
+                f:SetAllPoints(barFrame)
+                f:SetColorTexture(7 / 255, 9 / 255, 14 / 255, 0.76)
             end
             local function zoomButton(kindName, ox, onClick)
                 local b = CreateFrame("Button", nil, barFrame)
