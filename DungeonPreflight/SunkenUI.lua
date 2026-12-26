@@ -815,6 +815,8 @@ local function makeScroll(parent, x, y, width, height, showBar)
     thumbTex:SetColorTexture(1, 1, 1, 1)
     U.gradient(thumbTex, "VERTICAL", ar, ag, ab, 0.55, ar, ag, ab, 0.12)
     local thumbH = 40
+    local THUMB_INSET = 6
+    local thumbTopOff = THUMB_INSET
     U.listThumb = thumb
     local function scrollRangeOf()
         if scroll.GetVerticalScrollRange then
@@ -844,31 +846,62 @@ local function makeScroll(parent, x, y, width, height, showBar)
             thumbH = viewH
             thumb:Hide()
         end
+        -- The thumb lives inside a 6px top inset; its travel is the same
+        -- inset-adjusted distance the drag handler uses, so the bottom edge
+        -- lands exactly on the list bottom (viewH) instead of past it.
+        local travel = math.max(0, viewH - THUMB_INSET - thumbH)
         local off = 0
-        if range > 0 and viewH > thumbH then
-            off = math.floor(v / range * (viewH - thumbH))
+        if range > 0 and travel > 0 then
+            off = math.floor(v / range * travel)
         end
+        thumbTopOff = THUMB_INSET + off
         thumb:SetSize(3, thumbH)
         if thumb.ClearAllPoints then thumb:ClearAllPoints() end
         local tw = type(width) == "number" and width or 374
-        thumb:SetPoint("TOPLEFT", scroll, "TOPLEFT", tw - 5, -(6 + off))
+        thumb:SetPoint("TOPLEFT", scroll, "TOPLEFT", tw - 5, -thumbTopOff)
+    end
+    local function thumbScale(self)
+        if self and self.GetEffectiveScale then
+            local okS, s = pcall(self.GetEffectiveScale, self)
+            if okS and type(s) == "number" and s > 0 then return s end
+        end
+        return 1
     end
     thumb:SetScript("OnMouseDown", function(self, button)
         if button ~= "LeftButton" then return end
         self._qrDrag = true
+        -- Grab offset inside the thumb from the click point; without it a
+        -- click away from the centre (or at a UI scale != 1, since cursor
+        -- coordinates are physical pixels) jumps the scroll position.
+        local grabDy = thumbH / 2
+        if scroll.GetTop and GetCursorPosition then
+            local top = scroll:GetTop()
+            local _, cy = GetCursorPosition()
+            if type(top) == "number" and type(cy) == "number" then
+                local px = top - cy / thumbScale(self)
+                grabDy = px - thumbTopOff
+                if grabDy < 0 then grabDy = 0 elseif grabDy > thumbH then grabDy = thumbH end
+            end
+        end
+        self._qrGrabDy = grabDy
         self:SetScript("OnUpdate", function()
             if not (scroll.GetTop and scroll.GetBottom and GetCursorPosition) then return end
             local top, bottom = scroll:GetTop(), scroll:GetBottom()
             if type(top) ~= "number" or type(bottom) ~= "number" or top <= bottom then return end
             local _, cy = GetCursorPosition()
             if type(cy) ~= "number" then return end
-            local px = top - cy
+            local px = top - cy / thumbScale(self)
             local range = scrollRangeOf()
             if type(range) ~= "number" or range <= 0 then return end
-            local travel = (top - bottom) - thumbH
+            -- Same inset-adjusted travel as updateThumb: 6px top inset, and
+            -- the thumb's bottom stops at the list bottom.
+            local travel = (top - bottom) - THUMB_INSET - thumbH
             if travel <= 0 then return end
-            local frac = math.min(1, math.max(0, (px - thumbH / 2) / travel))
-            scroll:SetVerticalScroll(frac * range)
+            local grab = self._qrGrabDy or (thumbH / 2)
+            local target = px - grab - THUMB_INSET
+            if target < 0 then target = 0 elseif target > travel then target = travel end
+            scroll:SetVerticalScroll(target / travel * range)
+            updateThumb()
         end)
     end)
     thumb:SetScript("OnMouseUp", function(self)

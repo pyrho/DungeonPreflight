@@ -903,13 +903,58 @@ assert(listThumb._w == 3, "thumb is the mockup's 3px accent pill")
 assert(listThumb._point and listThumb._point[4] == 374 - 5,
     "thumb sits at the list's right edge (x = width - 5)")
 local th = listThumb._h
-assert(th and th > 24 and th < 440, "thumb height follows the scroll range")
-cursorX, cursorY = 0, 100 - (th / 2 + (440 - th))
+assert(th == 120, "thumb height caps at the mockup's 120px .list-thumb (got " .. tostring(th) .. ")")
+listThumb.GetEffectiveScale = function(self) return self._qrScale or 1 end
+local function thumbTopOff() return -(listThumb._point[5]) end
+local function pressAt(px)
+    -- pointer px below the scroll top in UI units; the cursor reports
+    -- physical pixels, so multiply by the effective scale
+    cursorX, cursorY = 0, (listScrollFrame._qrTop - px) * (listThumb._qrScale or 1)
+end
+local function dragTo(px)
+    pressAt(px)
+    listThumb.scripts.OnUpdate(listThumb)
+end
+-- centre click at scale 1 does not jump (grab offset preserved)
+pressAt(thumbTopOff() + 60)
 listThumb.scripts.OnMouseDown(listThumb, "LeftButton")
 listThumb.scripts.OnUpdate(listThumb)
+assert(math.abs(listScrollFrame._qrV) < 1e-6,
+    "centre grab at scale 1 does not jump (got " .. tostring(listScrollFrame._qrV) .. ")")
+-- same click at effective scale 0.8 (cursor in physical pixels) does not jump
+listScrollFrame._qrV = 0
+ns.SunkenUI.Refresh()
+listThumb._qrScale = 0.8
+pressAt(thumbTopOff() + 60)
+listThumb.scripts.OnMouseDown(listThumb, "LeftButton")
+listThumb.scripts.OnUpdate(listThumb)
+assert(math.abs(listScrollFrame._qrV) < 1e-6,
+    "centre grab at scale 0.8 does not jump (got " .. tostring(listScrollFrame._qrV) .. ")")
+-- off-centre grab near the bottom (grabDy 110), then move 50 UI px down:
+-- scroll moves by the pointer delta only, not by click position
+listThumb._qrScale = 1
+listScrollFrame._qrV = 0
+ns.SunkenUI.Refresh()
+pressAt(thumbTopOff() + 110)
+listThumb.scripts.OnMouseDown(listThumb, "LeftButton")
+pressAt(thumbTopOff() + 110 + 50)
+listThumb.scripts.OnUpdate(listThumb)
+assert(math.abs(listScrollFrame._qrV - 50 / 314 * 440) < 0.5,
+    "off-centre grab moves by the pointer delta only (got " .. tostring(listScrollFrame._qrV) .. ")")
+-- bottom endpoint: travel = 440 - 6 - 120 = 314, thumb bottom on list bottom
+pressAt(thumbTopOff() + 60)
+listThumb.scripts.OnMouseDown(listThumb, "LeftButton")
+dragTo(2000)
+assert(math.abs(listScrollFrame._qrV - 440) < 0.5,
+    "drag past the bottom clamps to the full range (got " .. tostring(listScrollFrame._qrV) .. ")")
+assert(thumbTopOff() == 6 + 314,
+    "thumb top stops at 6 + travel (got " .. tostring(thumbTopOff()) .. ")")
+assert(thumbTopOff() + th == 440, "thumb bottom lands exactly on the list bottom")
+dragTo(-2000)
+assert(math.abs(listScrollFrame._qrV) < 0.5,
+    "drag past the top clamps to zero (got " .. tostring(listScrollFrame._qrV) .. ")")
+assert(thumbTopOff() == 6, "thumb returns to its 6px top inset")
 listThumb.scripts.OnMouseUp(listThumb, "LeftButton")
-assert(listScrollFrame._qrV == 440,
-    "dragging the thumb to the end scrolls the full range (got " .. tostring(listScrollFrame._qrV) .. ")")
 listScrollFrame._qrRange = 0
 listScrollFrame._qrV = 0
 ns.SunkenUI.Refresh()
