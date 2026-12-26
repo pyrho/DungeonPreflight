@@ -2,7 +2,10 @@ local addonName, ns = ...
 
 -- DungeonPreflight / JournalData.lua
 --
--- Read-only adapter for Exehn's DungeonJournal (ForeverDungeonJournal) 3.0.x.
+-- Read-only adapter for Exehn's DungeonJournal (ForeverDungeonJournal) 3.0.x and
+-- 4.0.x. DJ 4.0.1 added its own quest route (arrow + map path) but kept the
+-- tables this adapter reads unchanged (verified 2026-12-26: identical snapshot
+-- sweep over all 38 dungeons with 3.0.15 and 4.0.1).
 -- It builds detached snapshots from the installed journal's live tables. It never
 -- writes to FDJ, never requires QuestieDB, Shortest Path Forever, the quest log,
 -- Unit* state or any frame.
@@ -56,7 +59,9 @@ ns.JournalData = JournalData
 JournalData.SCHEMA = 1
 JournalData.MODULE_VERSION = "1.0.0"
 
-local SUPPORTED_MAJOR = 3
+-- Major versions whose data layout this adapter reads: 3.0.x (tested 3.0.14,
+-- 3.0.15) and 4.0.x (tested 4.0.1 — same DB/QUEST_* tables, improved pins).
+local SUPPORTED_MAJORS = { [3] = true, [4] = true }
 local MAX_PREREQ_NODES = 512
 local EMDASH = "\226\128\148"
 
@@ -1228,9 +1233,9 @@ function JournalData.Read(dungeonName)
     if versionText ~= nil and version == nil then
         return nil, "JournalData: unrecognised DungeonJournal version '" .. versionText .. "'"
     end
-    if version and version.major ~= SUPPORTED_MAJOR then
+    if version and not SUPPORTED_MAJORS[version.major] then
         return nil, string.format(
-            "JournalData: DungeonJournal %s is not supported (requires 3.x; tested 3.0.14)",
+            "JournalData: DungeonJournal %s is not supported (requires 3.x or 4.x; tested 3.0.15 and 4.0.1)",
             versionText)
     end
     if not version then
@@ -1572,7 +1577,7 @@ function JournalData.Read(dungeonName)
         versionKnown = version ~= nil,
         versionSource = versionSource,
         supported = true,
-        layout = "DungeonJournal 3.0.x",
+        layout = (version and version.major == 4) and "DungeonJournal 4.0.x" or "DungeonJournal 3.0.x",
         hasStartMaps = type(fdj.QUEST_START_MAPS) == "table",
         hasPrereqChains = type(fdj.QUEST_PREREQ_CHAINS) == "table",
         hasPrereqDetails = type(fdj.QUEST_PREREQ_DETAILS) == "table",

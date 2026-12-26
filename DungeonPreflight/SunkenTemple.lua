@@ -10,6 +10,23 @@ ns.SunkenTemple = Sunken
 Sunken.currentDungeon = nil
 Sunken.candidates = { 1445, 1446, 1475, 3373, 3380, 3444, 3445, 3446, 3447, 3528, 4143, 4146, 8257, 8733 }
 
+-- DungeonJournal 4.0.x ships its own quest route (questRouteButton in the
+-- Quests panel: arrow + map path, FDJ.IsRouteOn(name)). Reading its state is
+-- read-only; we only warn once per dungeon when a manual Go starts while DJ's
+-- route is still on, because two guidance arrows would overlap.
+local djRouteNoted = {}
+local function noteDJRouteConflict(name)
+    local fdj = _G.ForeverDungeonJournal_NS
+    if type(fdj) ~= "table" or type(fdj.IsRouteOn) ~= "function" then return end
+    if type(name) ~= "string" or name == "" then return end
+    local ok, on = pcall(fdj.IsRouteOn, name)
+    if ok and on and not djRouteNoted[name] then
+        djRouteNoted[name] = true
+        ns.Print("Note: DungeonJournal's own route is on for %s — its arrow and PathLab's goal will both show. "
+            .. "Turn the route button in DungeonJournal's Quests panel off to keep one guide.", name)
+    end
+end
+
 local function contains(mask, flag)
     if type(mask) ~= "number" or mask == 0 then return true end
     if type(flag) ~= "number" or flag <= 0 then return nil end
@@ -861,6 +878,7 @@ function Sunken.Send(automatic, reuse)
         if st.handins and #st.handins > 0 then target.handins = st.handins end
         stops[#stops + 1] = target
     end
+    if not automatic then noteDJRouteConflict(Sunken.currentDungeon) end
     local ok, reason = api.NavigateRoute("DungeonPreflight", stops)
     if ok then
         local nav = ns.Nav
@@ -915,6 +933,13 @@ function Sunken.Probe()
     end
     if not pathlab then
         ns.Print("QR PROBE PathLab not detected: journeys use native map pins (auto-advance nearby)")
+    end
+    do
+        local fdj = _G.ForeverDungeonJournal_NS
+        if type(fdj) == "table" and type(fdj.IsRouteOn) == "function" then
+            local okR, on = pcall(fdj.IsRouteOn, Sunken.currentDungeon or "")
+            if okR then ns.Print("QR PROBE djRoute=%s", tostring(on == true)) end
+        end
     end
     if ns.Travel and type(ns.Travel.Context) == "function" then
         local okCtx, ctx = pcall(ns.Travel.Context)

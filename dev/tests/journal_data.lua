@@ -1,4 +1,4 @@
--- Read-only DungeonJournal 3.0.x adapter: synthetic fixture, no installed addon needed.
+-- Read-only DungeonJournal 3.0.x / 4.0.x adapter: synthetic fixture, no installed addon needed.
 -- Run from the repo root:  lua5.1 dev/tests/journal_data.lua
 --
 -- The fixture mirrors the real DJ table layout (DB[dungeon].quests, QUEST_PREREQ_CHAINS,
@@ -154,9 +154,17 @@ local snap, err = read("Sunken Temple")
 check(snap == nil and type(err) == "string" and err:find("3.x", 1, true),
     "a 2.x DungeonJournal must be refused with a visible version error")
 
-VERSION_TEXT = "4.0.0"
+VERSION_TEXT = "4.0.1"
 snap, err = read("Sunken Temple")
-check(snap == nil and type(err) == "string" and err:find("4.0.0", 1, true),
+check(snap ~= nil and err == nil and snap.capabilities.version == "4.0.1"
+    and snap.capabilities.major == 4 and snap.capabilities.supported == true,
+    "DungeonJournal 4.0.x must be accepted (same DB/QUEST_* tables as 3.x)")
+check(snap.capabilities.layout == "DungeonJournal 4.0.x",
+    "a 4.x snapshot must report its own layout label")
+
+VERSION_TEXT = "5.0.0"
+snap, err = read("Sunken Temple")
+check(snap == nil and type(err) == "string" and err:find("5.0.0", 1, true),
     "an unknown major version must be refused, not guessed")
 
 VERSION_TEXT = "3.0.14"

@@ -27,6 +27,8 @@ _G.ForeverDungeonJournal_NS={DB={['Sunken Temple']={entrance={mapID=103,x=.4,y=.
 }}},QUEST_PREREQ_CHAINS={[1001]={{id=1000,name='First'}}},
  QUEST_PREREQ_DETAILS={[1000]={name='First',requires=40,pickup='Starter, Zone',turnin='Starter, Zone'}},
  QUEST_START_MAPS={[1000]={mapID=102,x=.3,y=.4,label='Starter',targetName='Starter'},[1001]={mapID=104,x=.6,y=.7,label='Giver',targetName='Giver'}},MAP_QUEST_PINS={}}
+-- DungeonJournal 4.0.x exposes its own quest route state (route button active)
+_G.ForeverDungeonJournal_NS.IsRouteOn=function(name) return name == 'Sunken Temple' end
 local toc=assert(io.open('DungeonPreflight/DungeonPreflight.toc','r'))
 for line in toc:lines() do
     line=line:match('^%s*(.-)%s*$')
@@ -52,7 +54,15 @@ assert(first and first.npc=='Starter' and first.questIDs[1]==1000, 'route must u
 assert(#ns.SunkenTemple.lastPlan.stops==1, 'do not append the entrance before prerequisites are completed')
 SlashCmdList.DUNGEONPREFLIGHT('go')
 assert(sent and sent.owner=='DungeonPreflight' and #sent.stops==1 and sent.stops[1].map==102, 'send journal action to SPF')
+assert(table.concat(messages,'\n'):find("DungeonJournal's own route is on",1,true),
+    'a manual Go must note that DungeonJournal 4.x own route is also active')
 print('ok   live DJ chain frontier is sent to SPF from the player')
+
+messages={}
+SlashCmdList.DUNGEONPREFLIGHT('probe')
+assert(table.concat(messages,'\n'):find('QR PROBE djRoute=true',1,true),
+    'probe must report whether DungeonJournal own route is on for the selected dungeon')
+print('ok   probe reports DungeonJournal 4.x route state')
 
 done[1000] = true
 active = {}

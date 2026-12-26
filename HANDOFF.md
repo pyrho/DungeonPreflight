@@ -1,5 +1,33 @@
 # Dungeon Preflight — handoff (was Quest Route until 0.8.61-dev)
 
+> **DungeonJournal 4.0.x compatibility — 2026-12-26 (0.8.79-dev; checked against real DJ 4.0.1 data):**
+> Cause: DungeonJournal updated to 4.0.1 (Forever zip `DungeonJournal4.0.1-forever.zip`, mirror release
+> 2026.12.26.00.56). `JournalData` refused any major other than 3 (`SUPPORTED_MAJOR = 3`), so every Read failed
+> with "DungeonJournal 4.0.1 is not supported (requires 3.x)".
+> - `JournalData.lua`: accepts majors 3 and 4 (`SUPPORTED_MAJORS`), error text "requires 3.x or 4.x; tested
+>   3.0.15 and 4.0.1", `capabilities.layout` = `DungeonJournal 4.0.x` on 4.x. Offline sweep of all 38 dungeons
+>   with the real 3.0.15 and 4.0.1 zips: the tables the adapter reads (DB, QUEST_PREREQ_CHAINS,
+>   QUEST_PREREQ_DETAILS, QUEST_START_MAPS, QUEST_BREADCRUMBS, MAP_QUEST_PINS, QUEST_DONE_BY*) are unchanged in
+>   shape — 955 quest rows / 404 dungeon candidates on both, identical stop kinds and quests; 4.0.1 only brings
+>   improved pins (47 previously unknown objectives now have outside maps, 16 pinned positions moved; e.g.
+>   Deadmines 142 Defias Messenger Westfall 45.1,69.3 and 92744 Longshore murlocs 25.5,48.4).
+> - DJ 4.0.x now ships its own quest route (`questRouteButton` in the Quests panel, `FDJ.IsRouteOn(name)`):
+>   `SunkenTemple.Send` warns ONCE per dungeon on a manual Go while DJ's route is on (its arrow and PathLab's
+>   goal would both show), and `/dp probe` prints `QR PROBE djRoute=true|false`. Read-only — this addon never
+>   starts or stops DJ's route; automatic replans stay silent.
+> - Tests: `journal_data.lua` 140 checks (2.x refused, 4.0.1 accepted with its layout label, 5.0.0 refused);
+>   `journal_flow.lua` adds the DJ-route Go note and probe line. Gate: 20 Lua suites, Lua 5.1 parse,
+>   foreverrules OK, wowlua PASS=5 FAIL=0 SKIPPED=2. Zip `DungeonPreflight-0.8.79-dev.zip` 298,414 bytes,
+>   SHA-256 `abc7a96acd3f560cfbaa61167f79a85bef5a7950fd1ea96f61020d3ba0bff271`.
+> **Probe owed:** install 0.8.79-dev over DJ 4.0.1, `/reload`, `/dp probe` must print `DungeonJournal=4.0.1`
+> and a `djRoute=false` line while DJ's route is off. In the journal Quests panel for Deadmines confirm the
+> Dungeon Preflight button still sits right of Track and does not overlap DJ's new route-arrow button.
+> `Plan pickups` on Deadmines: an in-progress Defias Brotherhood (142) should now route to the Defias Messenger
+> at Westfall 45,69 (DJ 4.0.1 pins it; 3.x left the objective unknown). Optional: turn DJ's route on, press
+> `Go pickups`, expect the one-line note about two arrows.
+> Cross-session: the unmerged `ui-improvements` worktree draft also says 0.8.79-dev — on rebase it must bump
+> to 0.8.80-dev.
+
 > **Probes dismissed, 2026-12-26:** the player dismissed the owed in-game probes for 0.8.75 / 0.8.76 / 0.8.77 /
 > 0.8.78-dev. Treat them as closed (not verified in game) — do not re-ask for them; a future build needs its own
 > probe against that build only.
