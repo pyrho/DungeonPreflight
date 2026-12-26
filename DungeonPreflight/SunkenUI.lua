@@ -835,7 +835,10 @@ local function makeScroll(parent, x, y, width, height, showBar)
             if ok and type(cur) == "number" then v = cur end
         end
         if range > 0 then
-            thumbH = math.max(24, math.floor(viewH * viewH / (viewH + range)))
+            -- Mockup .list-thumb is a fixed 120px pill: cap the proportional
+            -- height at 120 so the thumb matches (and still shrinks for
+            -- very long lists).
+            thumbH = math.min(120, math.max(24, math.floor(viewH * viewH / (viewH + range))))
             thumb:Show()
         else
             thumbH = viewH
