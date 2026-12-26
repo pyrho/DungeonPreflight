@@ -815,12 +815,20 @@ local function makeScroll(parent, x, y, width, height, showBar)
     thumbTex:SetColorTexture(1, 1, 1, 1)
     U.gradient(thumbTex, "VERTICAL", ar, ag, ab, 0.55, ar, ag, ab, 0.12)
     local thumbH = 40
-    local function updateThumb()
-        local range = 0
+    U.listThumb = thumb
+    local function scrollRangeOf()
+        if scroll.GetVerticalScrollRange then
+            local ok, r = pcall(scroll.GetVerticalScrollRange, scroll)
+            if ok and type(r) == "number" and r > 0 then return r end
+        end
         if scroll.GetScrollRange then
             local ok, r = pcall(scroll.GetScrollRange, scroll)
-            if ok and type(r) == "number" and r > 0 then range = r end
+            if ok and type(r) == "number" and r > 0 then return r end
         end
+        return 0
+    end
+    local function updateThumb()
+        local range = scrollRangeOf()
         local v = 0
         if scroll.GetVerticalScroll then
             local ok, cur = pcall(scroll.GetVerticalScroll, scroll)
@@ -852,7 +860,7 @@ local function makeScroll(parent, x, y, width, height, showBar)
             local _, cy = GetCursorPosition()
             if type(cy) ~= "number" then return end
             local px = top - cy
-            local range = scroll.GetScrollRange and scroll:GetScrollRange() or 0
+            local range = scrollRangeOf()
             if type(range) ~= "number" or range <= 0 then return end
             local travel = (top - bottom) - thumbH
             if travel <= 0 then return end
@@ -1322,7 +1330,7 @@ U.plotPlayerMarker = function(px, py)
         dot:SetPoint("CENTER", marker, "CENTER", 0, 0)
         if dot.SetVertexColor then pcall(dot.SetVertexColor, dot, 1, 1, 1, 1) end
         if dot.Show then dot:Show() end
-        for _, key in ipairs({ "_qrRing", "_qrA", "_qrB", "_qrC" }) do
+        for _, key in ipairs({ "_qrA", "_qrB", "_qrC" }) do
             local old = marker[key]
             if old and old.Hide then old:Hide() end
         end
@@ -2466,8 +2474,8 @@ local function render()
                 -- .tip .hs background rgba(accent,.12) + inset accent .35 ring
                 U.surface(listHolder, listPool, "BACKGROUND", 4, "hearstattile", tx, ty, 26, 26, 8,
                     accR, accG, accB, 0.12)
-                U.ring(listHolder, listPool, "BACKGROUND", 5, "hearstri", tx - 1, ty - 1,
-                    28, 28, 9, accR, accG, accB, 0.35)
+                U.ring(listHolder, listPool, "BACKGROUND", 5, "hearstri", tx, ty,
+                    26, 26, 8, accR, accG, accB, 0.35)
                 U.glow(listHolder, listPool, "ARTWORK", 1, "hearthtileglow", tx + 2, ty + 2,
                     22, 22, accR, accG, accB, 0.24)
                 local fl = U.texture(listHolder, "ARTWORK", 3, "hearthflame")
@@ -2777,7 +2785,7 @@ local function render()
     curPlotW, curPlotH = plotW, plotH
     -- .mapcard box-shadow: 0 14px 34px rgba(0,0,0,.5), on the panel frame so
     -- it renders above the shell background and below the map scroll child.
-    U.glow(frame, mapPool, "BACKGROUND", 0, "mapshadow", 396, 86, 564, 368, 0, 0, 0, 0.65)
+    U.glow(frame, mapPool, "BACKGROUND", 0, "mapshadow", 398, 88, 560, 364, 0, 0, 0, 0.78)
     -- .mapcard::after: baked radial + top/bottom linear vignette (df-mapvig.tga)
     -- stretched over the 536x338 card.
     do
@@ -3166,7 +3174,7 @@ local function render()
                 swTex("s2", 8, 5, 2.5, 1.0, 0.78, 0.30, 0.95)
                 swTex("s3", 16, 5, 2.5, 1.0, 0.78, 0.30, 0.95)
             elseif item.kind == "portal" then
-                for d = 0, 3 do swTex("s" .. d, d * 6, 2, 2.5, 0.78, 0.62, 1.0, 0.95) end
+                for d = 0, 4 do swTex("s" .. d, d * 4.5, 2.5, 2.5, 0.78, 0.62, 1.0, 0.95) end
             else
                 swTex("s", 0, 22, 2, 1, 1, 1, 0.28)
             end
@@ -3175,7 +3183,7 @@ local function render()
             U.place(lfs, "LEFT", mapHolder, "TOPLEFT", lx + 28, -(mapY + 5))
             U.paintText(lfs, item.label, C.dim, 10.5, "regular", 0, 0.35)
             mapPool[#mapPool + 1] = lfs
-            lx = lx + 28 + math.floor(U.measure(lfs, item.label) * 0.84) + 14
+            lx = lx + 28 + math.floor(U.measure(lfs, item.label) * 0.82) + 14
         end
         local hint = U.fontString(mapHolder)
         U.place(hint, "LEFT", mapHolder, "TOPLEFT", 0, -(mapY + 14 + 8 + 6))
@@ -3634,10 +3642,10 @@ function Sunken.Open()
                 end
                 local c = { 0.835, 0.847, 0.886 }
                 if kindName == "in" then
-                    bar(10, 1.5, 0, 0, c)
-                    bar(1.5, 10, 0, 0, c)
+                    bar(7, 1.5, 0, 0, c)
+                    bar(1.5, 7, 0, 0, c)
                 elseif kindName == "out" then
-                    bar(10, 1.5, 0, 0, c)
+                    bar(7, 1.5, 0, 0, c)
                 else
                     -- Four corner brackets = "fit to view" (reset zoom).
                     bar(3.6, 1, -3.2, 3.2, c)
@@ -3807,6 +3815,7 @@ ns.SunkenUI = {
     end,
     Skin = function() return nil end,
     Stats = function() return U.stats end,
+    ScrollThumb = function() return U.listThumb end,
     -- The world map with the numbered steps (minimized panel mode), toggled
     -- from the HUD: closed -> open map-only; full panel -> map-only; map-only
     -- -> closed. It never switches a different dungeon's stale plan in.

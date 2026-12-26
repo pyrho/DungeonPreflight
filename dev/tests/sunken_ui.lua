@@ -255,8 +255,11 @@ local function newObject(kind, template)
         return true
     end
     f.SetScrollChild = function() end
-    f.SetVerticalScroll = function() end
-    f.GetVerticalScroll = function() return 0 end
+    f.SetVerticalScroll = function(self, v) self._qrV = v end
+    f.GetVerticalScroll = function(self) return self._qrV or 0 end
+    f.GetVerticalScrollRange = function(self) return self._qrRange or 0 end
+    f.GetTop = function(self) return self._qrTop or 100 end
+    f.GetBottom = function(self) return self._qrBottom or -340 end
     f.GetNumChildren = function() return #f.children end
     f.GetChild = function(_, i) return f.children[i] end
     f.Show = function() f.shown = true end
@@ -877,6 +880,43 @@ assert(hasExactFontText("Wheel to zoom \194\183 drag to pan \194\183 double-clic
     "map wheel/drag hint sits under the legend")
 assert(ns.SunkenUI.Stats().legend == 5, "five legend chips rendered")
 assert(hasExactFontText("100%"), "zoom readout shows the current zoom percentage")
+-- Scroll thumb: the ScrollFrame range comes from GetVerticalScrollRange; an
+-- overflowing list shows the 3px accent thumb at the right edge and dragging
+-- it to the bottom scrolls the full range.
+local savedTexCounts = { setTextureCount, textureCount, maskCount, atlasSets,
+    stringSetCount, hearthSets, markerSets }
+local listScrollFrame
+for _, f in ipairs(frames) do
+    if f.kind == "ScrollFrame" and f._w == 374 then listScrollFrame = f end
+end
+assert(listScrollFrame, "list scroll frame (374 wide) exists")
+ns.SunkenUI.Refresh()
+local deadThumb = ns.SunkenUI.ScrollThumb()
+assert(deadThumb and deadThumb.shown == false, "no thumb while the list fits")
+listScrollFrame._qrRange = 440
+listScrollFrame._qrTop = 100
+listScrollFrame._qrBottom = -340
+ns.SunkenUI.Refresh()
+local listThumb = ns.SunkenUI.ScrollThumb()
+assert(listThumb and listThumb.shown, "overflowing list shows the scroll thumb")
+assert(listThumb._w == 3, "thumb is the mockup's 3px accent pill")
+assert(listThumb._point and listThumb._point[4] == 374 - 5,
+    "thumb sits at the list's right edge (x = width - 5)")
+local th = listThumb._h
+assert(th and th > 24 and th < 440, "thumb height follows the scroll range")
+cursorX, cursorY = 0, 100 - (th / 2 + (440 - th))
+listThumb.scripts.OnMouseDown(listThumb, "LeftButton")
+listThumb.scripts.OnUpdate(listThumb)
+listThumb.scripts.OnMouseUp(listThumb, "LeftButton")
+assert(listScrollFrame._qrV == 440,
+    "dragging the thumb to the end scrolls the full range (got " .. tostring(listScrollFrame._qrV) .. ")")
+listScrollFrame._qrRange = 0
+listScrollFrame._qrV = 0
+ns.SunkenUI.Refresh()
+assert(listThumb.shown == false, "thumb hides again when the list fits")
+setTextureCount, textureCount, maskCount, atlasSets, stringSetCount, hearthSets, markerSets =
+    savedTexCounts[1], savedTexCounts[2], savedTexCounts[3], savedTexCounts[4],
+    savedTexCounts[5], savedTexCounts[6], savedTexCounts[7]
 assert(not text:find("ROUTE ORDER", 1, true), "route order chips removed")
 assert(setTextureCount - tilesBefore == 8, "world art drawn as 8 layer tiles")
 local canvasSized, canvasBorderCleared = false, false
