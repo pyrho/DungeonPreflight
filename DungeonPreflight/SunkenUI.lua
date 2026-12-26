@@ -1749,7 +1749,27 @@ local function render()
         if U.listScroll then U.listScroll:Show() end
         if U.mapScroll then U.mapScroll:Show() end
         if U.mapHolder then U.mapHolder:Show() end
-        if U.dividerTex then U.dividerTex:Show() end
+        -- .vdiv: 1px vertical divider between the list column and the map
+        -- column (x=397, y 80..510) = accent .22 -> white .05 at 30% -> white
+        -- .03. Drawn from the map pool on every render so it can never be
+        -- lost to a stale frame-level texture.
+        if not U.state.minimized then
+            local dr, dg, db = accR, accG, accB
+            local segTop = math.floor(U.GEO.divH * 0.30)
+            local function vdiv(role, yoff, hh, r1, g1, b1, a1, r2, g2, b2, a2)
+                local t = U.texture(frame, "ARTWORK", 0, role)
+                if t.ClearAllPoints then t:ClearAllPoints() end
+                t:SetPoint("TOPLEFT", frame, "TOPLEFT", U.GEO.divX, -(U.GEO.divY + yoff))
+                t:SetSize(1, hh)
+                U.gradient(t, "VERTICAL", r1, g1, b1, a1, r2, g2, b2, a2)
+                mapPool[#mapPool + 1] = t
+                return t
+            end
+            U.dividerTex = vdiv("vdivA", 0, segTop, dr, dg, db, 0.22, 1, 1, 1, 0.05)
+            vdiv("vdivB", segTop, U.GEO.divH - segTop, 1, 1, 1, 0.05, 1, 1, 1, 0.03)
+        else
+            U.dividerTex = nil
+        end
         -- Footer band (mockup .footer): full-width gradient rise with a
         -- 1px top hairline behind the action buttons.
         local dock = U.texture(frame, "BACKGROUND", 0, "dock")
@@ -2158,13 +2178,16 @@ local function render()
             U.glow(listHolder, listPool, "BACKGROUND", -3, "cardshadow" .. seq,
                 CARD_X - 8, topY - 2, CARD_W + 16, h + 16, 0, 0, 0, 0.40)
         end
-        -- 1px inset ring: accent 45% on the live card, white 6.5% otherwise
+        -- 1px INSET ring (mockup box-shadow inset 0 0 0 1px): the ring plate
+        -- fills the whole card rect and the gradient fill sits 1px inside it,
+        -- so the border is never clipped by the list viewport. accent 45% live,
+        -- white 6.5% normal, white 4% muted.
         local eg = card._qrMuted and { 1, 1, 1, 0.04 }
             or (card._qrCurrent and { accR, accG, accB, 0.45 } or { 1, 1, 1, 0.065 })
         U.surface(listHolder, listPool, "BACKGROUND", -2, "cardedge" .. seq,
-            CARD_X - 1, topY - 1, CARD_W + 2, h + 2, 9, eg[1], eg[2], eg[3], eg[4])
+            CARD_X, topY, CARD_W, h, 8, eg[1], eg[2], eg[3], eg[4])
         local kind = U.surfaceGrad(listHolder, listPool, "BACKGROUND", -1, "cardbg" .. seq,
-            CARD_X, topY, CARD_W, h, 8,
+            CARD_X + 1, topY + 1, CARD_W - 2, h - 2, 7,
             wash[1], wash[2], wash[3], wash[4], wash[5], wash[6], wash[7], wash[8], made)
         if not card._qrMuted then
             local hl = U.texture(listHolder, "ARTWORK", 0, "cardhl" .. seq)
@@ -2243,18 +2266,18 @@ local function render()
         if group.amber then
             local wr, wg, wb = U.hexRGB(C.warn)
             U.surface(listHolder, listPool, "BACKGROUND", 1, "insetRingA" .. seq,
-                CARD_X - 1, group.top - 1, CARD_W + 2, h + 2, 9, wr, wg, wb, 0.22)
+                CARD_X, group.top, CARD_W, h, 8, wr, wg, wb, 0.22)
             -- .inset.warn linear-gradient(180deg, rgba(60,44,18,.32), rgba(24,18,10,.40))
             U.surfaceGrad(listHolder, listPool, "BACKGROUND", 2, "insetA" .. seq,
-                CARD_X, group.top, CARD_W, h, 8,
+                CARD_X + 1, group.top + 1, CARD_W - 2, h - 2, 7,
                 60 / 255, 44 / 255, 18 / 255, 0.32, 24 / 255, 18 / 255, 10 / 255, 0.40)
             U.stats.insetsAmber = U.stats.insetsAmber + 1
         else
             U.surface(listHolder, listPool, "BACKGROUND", 1, "insetRingS" .. seq,
-                CARD_X - 1, group.top - 1, CARD_W + 2, h + 2, 9, 1, 1, 1, 0.045)
+                CARD_X, group.top, CARD_W, h, 8, 1, 1, 1, 0.045)
             -- .inset flat rgba(6,8,12,.55)
             U.surface(listHolder, listPool, "BACKGROUND", 2, "insetS" .. seq,
-                CARD_X, group.top, CARD_W, h, 8, 6 / 255, 8 / 255, 12 / 255, 0.55)
+                CARD_X + 1, group.top + 1, CARD_W - 2, h - 2, 7, 6 / 255, 8 / 255, 12 / 255, 0.55)
             U.stats.insetsSlate = U.stats.insetsSlate + 1
         end
         y = group.top + h + 10
@@ -2293,12 +2316,12 @@ local function render()
                     end
                 end
                 local tipH = y - tipTop + 10
-                -- .tip: accent .24 ring + dark slate fill, icon tile 26 radius 8
-                U.surface(listHolder, listPool, "BACKGROUND", 1, "hearthtipe", CARD_X - 1, tipTop - 1,
-                    CARD_W + 2, tipH + 2, 9, accR, accG, accB, 0.24)
-                -- .tip linear-gradient(180deg, rgba(46,60,72,.62), rgba(18,24,32,.86))
-                U.surfaceGrad(listHolder, listPool, "BACKGROUND", 2, "hearthtip", CARD_X, tipTop,
-                    CARD_W, tipH, 8,
+                -- .tip: inset accent .24 ring (plate = tip rect) + gradient fill
+                -- 1px inside: rgba(46,60,72,.62) -> rgba(18,24,32,.86)
+                U.surface(listHolder, listPool, "BACKGROUND", 1, "hearthtipe", CARD_X, tipTop,
+                    CARD_W, tipH, 8, accR, accG, accB, 0.24)
+                U.surfaceGrad(listHolder, listPool, "BACKGROUND", 2, "hearthtip",
+                    CARD_X + 1, tipTop + 1, CARD_W - 2, tipH - 2, 7,
                     46 / 255, 60 / 255, 72 / 255, 0.62, 18 / 255, 24 / 255, 32 / 255, 0.86)
                 local tx, ty = CARD_X + 12, tipTop + 10
                 U.surface(listHolder, listPool, "BACKGROUND", 3, "hearstri", tx - 1, ty - 1,
@@ -3057,7 +3080,7 @@ local function setMinimized(on)
     show(listScroll, not mini)
     show(mapScroll, true)
     if mapHolder then show(mapHolder, true) end
-    show(dividerTex, not mini)
+    show(U.dividerTex, not mini)
     show(closeButton, not mini)
     show(minimizeBtn, not mini)
     show(maximizeBtn, mini)
@@ -3474,12 +3497,7 @@ function Sunken.Open()
             U.zoomPct = pct
         end
 
-        dividerTex = frame:CreateTexture(nil, "ARTWORK")
-        dividerTex:SetSize(1, U.GEO.divH)
-        dividerTex:SetPoint("TOPLEFT", frame, "TOPLEFT", U.GEO.divX, -U.GEO.divY)
-        local dr, dg, db = accent()
-        U.gradient(dividerTex, "VERTICAL", dr, dg, db, 0.22, 1, 1, 1, 0.04)
-        U.dividerTex = dividerTex
+        U.dividerTex = nil
 
         -- Action bar: left cluster aligned with the list column (x=12) with
         -- the primary action accent-filled, secondary outlined and third
