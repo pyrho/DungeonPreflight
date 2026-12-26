@@ -1063,7 +1063,7 @@ local function travelIconKind(mode, text)
     return mode
 end
 local function plotModeIcon(px, py, kind)
-    local tex = overlayTex(mapCanvas, 7, "icon")
+    local tex = overlayTex(mapCanvas, 4, "icon")
     tex:SetPoint("CENTER", mapCanvas, "TOPLEFT", px, -py)
     local function tryAtlas(name)
         if not tex.SetAtlas or not C_Texture or type(C_Texture.GetAtlasInfo) ~= "function" then
@@ -2160,7 +2160,9 @@ local function render()
     local showLegend = hasDun and #stops > 0
     local legendH = showLegend and 46 or 0
     if showLegend and not U.state.minimized then
-        local maxCanvasH = 454 - legendH
+        -- The map scroll is 430 px tall when opened (74..504) and 454 after a
+        -- minimize round-trip; keep the legend inside the shorter viewport.
+        local maxCanvasH = 430 - legendH
         if PLOT_Y + plotH + 26 > maxCanvasH then
             plotH = math.max(150, plotH - ((PLOT_Y + plotH + 26) - maxCanvasH))
         end
@@ -2317,13 +2319,21 @@ local function render()
     do
         local iconSeen = {}
         local function iconAt(px, py, kind)
-            -- Keep the number on a stop badge readable: when the icon lands on
-            -- a plotted stop, nest it just outside the badge rim.
+            -- Keep stop badges readable: when the icon lands on or right next
+            -- to a plotted stop, push it out past the 15 px badge rim.
             for i = 1, #drawStops do
                 local p = plotted[i]
-                if p and math.abs(p.x - px) <= 1.5 and math.abs(p.y - py) <= 1.5 then
-                    px, py = px + 17, py - 15
-                    break
+                if p then
+                    local dx, dy = px - p.x, py - p.y
+                    local d = math.sqrt(dx * dx + dy * dy)
+                    if d <= 20 then
+                        if d < 0.5 then
+                            px, py = p.x + 17, p.y - 15
+                        else
+                            px, py = p.x + dx * (22 / d), p.y + dy * (22 / d)
+                        end
+                        break
+                    end
                 end
             end
             local key = kind .. "@" .. math.floor(px + 0.5) .. "," .. math.floor(py + 0.5)
