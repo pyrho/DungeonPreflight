@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Dungeon Preflight — before / after</title>
+<style>
+  :root{ --accent:#6fdcf0; --text-3:#9c96ab; }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{background:#0a0c11;color:#fff;font-family:"Liberation Sans",Arial,Helvetica,sans-serif;
+    -webkit-font-smoothing:antialiased;padding:22px;width:1020px}
+  .cap{display:flex;align-items:baseline;gap:10px;width:960px;margin:0 0 12px 4px}
+  .cap .n{font-size:11px;font-weight:700;letter-spacing:1.6px;color:var(--accent)}
+  .cap .t{font-size:12.5px;font-weight:700;color:#e9e7f0}
+  .cap .s{font-size:11px;color:var(--text-3);margin-left:auto}
+  .row{display:grid;grid-template-columns:1fr 1fr;gap:16px;width:960px}
+  .cell .lbl{display:flex;align-items:center;gap:7px;font-size:9.5px;font-weight:700;letter-spacing:1.4px;
+    text-transform:uppercase;color:var(--text-3);margin-bottom:7px}
+  .cell.now .lbl{color:var(--accent)}
+  .cell .lbl .dot{width:6px;height:6px;border-radius:50%;background:currentColor}
+  .cell img{width:100%;display:block;border-radius:10px;
+    box-shadow:0 14px 34px rgba(0,0,0,.55), 0 0 0 1px rgba(255,255,255,.06)}
+  .gap{height:22px}
+  .hudrow{display:grid;grid-template-columns:1fr 1fr;gap:16px;width:960px}
+  .hudbox{background:linear-gradient(160deg,#141a18,#101521 55%,#0b0d16);border-radius:10px;padding:18px;
+    box-shadow:inset 0 0 0 1px rgba(255,255,255,.05)}
+  .hudbox img{width:100%;display:block}
+  .foot{margin-top:14px;font-size:10.5px;color:#6e6980;width:960px}
+</style>
+</head>
+<body>
+  <div class="cap"><span class="n">08</span><span class="t">Before / after</span><span class="s">left: live 0.8.82-dev screenshots · right: Nightglass mockup</span></div>
+
+  <div class="row">
+    <div class="cell">
+      <div class="lbl"><span class="dot"></span>Current — main panel (0.8.82-dev)</div>
+      <img src="img/ba-old-panel.png" alt="">
+    </div>
+    <div class="cell now">
+      <div class="lbl"><span class="dot"></span>Proposed — Nightglass</div>
+      <img src="screens/ba-new-panel.png" alt="">
+    </div>
+  </div>
+
+  <div class="gap"></div>
+
+  <div class="hudrow">
+    <div class="cell">
+      <div class="lbl"><span class="dot"></span>Current HUD</div>
+      <div class="hudbox"><img src="img/old-hud.png" alt=""></div>
+    </div>
+    <div class="cell now">
+      <div class="lbl"><span class="dot"></span>Proposed HUD</div>
+      <div class="hudbox"><img src="screens/ba-new-hud-preview.png" alt=""></div>
+    </div>
+  </div>
+
+  <div class="gap"></div>
+
+  <div class="hudrow">
+    <div class="cell">
+      <div class="lbl"><span class="dot"></span>Current HUD — map expanded</div>
+      <div class="hudbox"><img src="img/old-hud-map.png" alt=""></div>
+    </div>
+    <div class="cell now">
+      <div class="lbl"><span class="dot"></span>Proposed HUD — map expanded</div>
+      <div class="hudbox"><img src="screens/ba-new-hud-map.png" alt=""></div>
+    </div>
+  </div>
+
+  <div class="foot">Mockup artboards are HTML/CSS drawn to the addon's real pixel sizes (panel 960×560, HUD 290 wide). Colours use the EUI accent sampled from the live screenshot (#6FDCF0); in game every accent follows EllesmereUI.</div>
+</body>
+</html>

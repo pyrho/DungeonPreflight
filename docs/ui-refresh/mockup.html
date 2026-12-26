@@ -1,0 +1,962 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Dungeon Preflight — UI refresh proposal (Nightglass)</title>
+<style>
+  :root{
+    --accent:#6fdcf0;
+    --accent-hi:#b9f2fb;
+    --accent-ink:#06222a;
+    --good:#8cc47a;
+    --warn:#e8ae5c;
+    --bad:#e8796c;
+    --violet:#b79cff;
+    --gold:#ffe878;
+    --text:#ffffff;
+    --text-2:#dcd9e6;
+    --text-3:#9c96ab;
+    --text-4:#6e6980;
+    --page:#0a0c11;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{
+    background:#0a0c11;
+    color:var(--text);
+    font-family:"Liberation Sans",Arial,Helvetica,sans-serif;
+    -webkit-font-smoothing:antialiased;
+    padding:22px;
+    display:flex;flex-direction:column;gap:34px;align-items:flex-start;
+  }
+  .artboard{width:1020px}
+  .cap{display:flex;align-items:baseline;gap:10px;margin:0 0 10px 4px;width:960px}
+  .cap .n{font-size:11px;font-weight:700;letter-spacing:1.6px;color:var(--accent);opacity:.9}
+  .cap .t{font-size:12.5px;font-weight:700;letter-spacing:.4px;color:#e9e7f0}
+  .cap .s{font-size:11px;color:var(--text-3);margin-left:auto;letter-spacing:.2px}
+  .frame{width:960px;position:relative}
+
+  /* ============================== PANEL SHELL ============================== */
+  .panel{
+    position:relative;width:960px;height:560px;border-radius:12px;overflow:hidden;
+    background:
+      radial-gradient(900px 380px at 82% 8%, rgba(111,220,240,.07), rgba(111,220,240,0) 60%),
+      linear-gradient(180deg,#181c25 0%,#11141c 46%,#0a0c12 100%);
+    box-shadow:
+      0 26px 60px rgba(0,0,0,.62),
+      0 2px 0 rgba(255,255,255,.05) inset,
+      0 0 0 1px rgba(255,255,255,.07) inset;
+  }
+  .panel::before{
+    content:"";position:absolute;left:0;right:0;top:0;height:2px;z-index:5;
+    background:linear-gradient(90deg, var(--accent) 0%, rgba(111,220,240,.55) 22%, rgba(111,220,240,0) 72%);
+    opacity:.9;
+  }
+  .panel::after{
+    content:"";position:absolute;inset:0;border-radius:12px;pointer-events:none;z-index:6;
+    box-shadow:inset 0 0 0 1px rgba(255,255,255,.05);
+  }
+
+  /* header */
+  .hdr{position:absolute;left:0;top:0;right:0;height:74px;z-index:4}
+  .logo-wrap{position:absolute;left:16px;top:13px;width:36px;height:36px;border-radius:9px;
+    background:linear-gradient(180deg, rgba(111,220,240,.16), rgba(111,220,240,.04));
+    box-shadow: 0 0 0 1px rgba(111,220,240,.35), 0 0 18px rgba(111,220,240,.14);}
+  .logo-wrap img{position:absolute;left:4px;top:4px;width:28px;height:28px;border-radius:6px;display:block}
+  .kicker{position:absolute;left:62px;top:10px;font-size:9.5px;font-weight:700;letter-spacing:1.5px;
+    text-transform:uppercase;color:var(--accent);opacity:.92}
+  .title{position:absolute;left:62px;top:21px;font-size:21px;font-weight:700;letter-spacing:.2px;color:#fff;
+    text-shadow:0 1px 2px rgba(0,0,0,.5)}
+  .chips{position:absolute;left:16px;top:49px;display:flex;gap:6px;align-items:center}
+  .chip{height:22px;padding:0 9px 0 8px;border-radius:999px;display:inline-flex;align-items:center;gap:5px;
+    font-size:10.5px;font-weight:700;letter-spacing:.3px;white-space:nowrap}
+  .chip.accent{color:#e6fbff;background:rgba(111,220,240,.12);
+    box-shadow:inset 0 0 0 1px rgba(111,220,240,.42), 0 0 14px rgba(111,220,240,.10)}
+  .chip.neutral{color:#d2d6e0;background:rgba(255,255,255,.05);box-shadow:inset 0 0 0 1px rgba(255,255,255,.08)}
+  .chip.good{color:#c4e8b6;background:rgba(140,196,122,.12);box-shadow:inset 0 0 0 1px rgba(140,196,122,.34)}
+  .chip.faint{color:#938da4;background:rgba(255,255,255,.03);box-shadow:inset 0 0 0 1px rgba(255,255,255,.05);font-weight:500}
+  .chip .d{width:6px;height:6px;border-radius:50%;display:inline-block}
+  .chip .d.acc{background:var(--accent);box-shadow:0 0 8px rgba(111,220,240,.9)}
+  .chip .d.good{background:var(--good);box-shadow:0 0 8px rgba(140,196,122,.7)}
+  .chip .g{width:11px;height:11px;display:inline-block;flex:0 0 auto}
+  .chip .g svg{display:block;width:11px;height:11px}
+
+  .hair{position:absolute;left:16px;right:16px;top:73px;height:1px;z-index:4;
+    background:linear-gradient(90deg, rgba(111,220,240,.55), rgba(111,220,240,.12) 60%, rgba(111,220,240,0))}
+  .pbar-wrap{position:absolute;left:16px;right:16px;top:71px;height:3px;z-index:5;display:none}
+  .pbar-wrap.on{display:block}
+  .pbar{position:absolute;left:0;right:0;top:1px;height:2px;background:rgba(255,255,255,.07);border-radius:2px}
+  .pbar i{position:absolute;left:0;top:0;bottom:0;border-radius:2px;
+    background:linear-gradient(90deg, rgba(111,220,240,.55), var(--accent));
+    box-shadow:0 0 10px rgba(111,220,240,.55)}
+  .pbar b{position:absolute;top:-2px;width:1px;height:6px;background:rgba(255,255,255,.22)}
+
+  .winbtns{position:absolute;right:12px;top:12px;display:flex;gap:5px;z-index:7}
+  .wbtn{width:26px;height:26px;border-radius:7px;background:rgba(255,255,255,.045);
+    box-shadow:inset 0 0 0 1px rgba(255,255,255,.08);display:grid;place-items:center;color:#c9c6d4}
+  .wbtn svg{display:block;width:12px;height:12px}
+
+  /* ============================== BODY COLUMNS ============================== */
+  .body{position:absolute;left:0;top:74px;width:960px;height:446px}
+  .list{position:absolute;left:16px;top:0;width:374px;height:440px;overflow:hidden}
+  .list-fade{position:absolute;left:16px;top:380px;width:374px;height:60px;z-index:3;pointer-events:none;
+    background:linear-gradient(180deg, rgba(10,12,18,0), rgba(10,12,18,.92) 88%)}
+  .list-thumb{position:absolute;right:2px;top:6px;width:3px;height:120px;border-radius:2px;
+    background:linear-gradient(180deg, rgba(111,220,240,.55), rgba(111,220,240,.12));z-index:4}
+  .vdiv{position:absolute;left:397px;top:6px;bottom:10px;width:1px;
+    background:linear-gradient(180deg, rgba(111,220,240,.22), rgba(255,255,255,.05) 30%, rgba(255,255,255,.03))}
+
+  .sec{display:flex;align-items:center;gap:7px;margin:0 0 7px 0;height:16px}
+  .sec .g{width:11px;height:11px;flex:0 0 auto}
+  .sec .g svg{display:block;width:11px;height:11px}
+  .sec .lbl{font-size:10px;font-weight:700;letter-spacing:1.35px;color:var(--accent);text-transform:uppercase}
+  .sec.good .lbl{color:var(--good)} .sec.warn .lbl{color:var(--warn)} .sec.muted .lbl{color:var(--text-3)}
+  .sec .cnt{font-size:9.5px;font-weight:700;letter-spacing:.4px;color:var(--text-3);
+    background:rgba(255,255,255,.055);border-radius:999px;padding:2px 7px;box-shadow:inset 0 0 0 1px rgba(255,255,255,.06)}
+  .sec .rule{flex:1;height:1px;background:linear-gradient(90deg, rgba(111,220,240,.32), rgba(111,220,240,0))}
+  .sec.muted .rule{background:linear-gradient(90deg, rgba(255,255,255,.14), rgba(255,255,255,0))}
+  .sec.good .rule{background:linear-gradient(90deg, rgba(140,196,122,.34), rgba(140,196,122,0))}
+  .sec .right{margin-left:auto;display:flex;align-items:center;gap:6px}
+
+  /* rail behind cards */
+  .rail{position:absolute;left:22px;top:96px;width:2px;height:330px;z-index:0;border-radius:2px;
+    background:linear-gradient(180deg, rgba(111,220,240,.55), rgba(111,220,240,.16) 70%, rgba(111,220,240,.02))}
+
+  /* route card */
+  .card{position:relative;border-radius:8px;padding:9px 12px 10px 11px;margin:0 0 8px 0;
+    background:linear-gradient(180deg, rgba(36,41,56,.86), rgba(20,23,32,.90));
+    box-shadow:0 2px 9px rgba(0,0,0,.32), inset 0 1px 0 rgba(255,255,255,.05), inset 0 0 0 1px rgba(255,255,255,.065);
+  }
+  .card.cur{
+    background:linear-gradient(180deg, rgba(58,82,92,.66), rgba(18,24,32,.93));
+    box-shadow:0 3px 18px rgba(111,220,240,.16), inset 0 1px 0 rgba(255,255,255,.09), inset 0 0 0 1px rgba(111,220,240,.45);
+  }
+  .card.cur::before{content:"";position:absolute;left:0;top:7px;bottom:7px;width:3px;border-radius:0 2px 2px 0;
+    background:var(--accent);box-shadow:0 0 12px rgba(111,220,240,.85)}
+  .card.muted{background:linear-gradient(180deg, rgba(26,29,40,.62), rgba(16,18,26,.7));
+    box-shadow:inset 0 0 0 1px rgba(255,255,255,.04)}
+  .st-head{display:flex;align-items:center;gap:9px}
+  .med{width:24px;height:24px;border-radius:50%;flex:0 0 auto;display:grid;place-items:center;
+    font-size:11.5px;font-weight:700;background:#0b0e14;color:#e9e7f2;
+    box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.16), 0 0 0 3px rgba(10,12,18,.65)}
+  .card.cur .med{background:linear-gradient(180deg,#9cebf7,#5ccbde);color:var(--accent-ink);
+    box-shadow:0 0 0 3px rgba(111,220,240,.16), 0 0 16px rgba(111,220,240,.6)}
+  .med.done{background:#0d1510;color:var(--good);box-shadow:inset 0 0 0 1.5px rgba(140,196,122,.45)}
+  .st-text{min-width:0;flex:1}
+  .st-title{font-size:13.5px;font-weight:700;line-height:1.18;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .st-meta{font-size:10.5px;color:var(--text-3);margin-top:2px;display:flex;align-items:center;gap:5px}
+  .st-meta .pin{width:8px;height:8px;border-radius:50%;box-shadow:inset 0 0 0 1.5px rgba(156,150,171,.8);flex:0 0 auto}
+  .now{font-size:9px;font-weight:700;letter-spacing:1px;color:var(--accent-ink);background:var(--accent);
+    border-radius:999px;padding:2px 7px;box-shadow:0 0 12px rgba(111,220,240,.5);flex:0 0 auto}
+  .rows{margin-top:6px;padding-left:33px}
+  .leg{display:flex;align-items:center;gap:7px;font-size:11px;color:var(--text-3);line-height:1.45;margin-top:2px}
+  .leg .mode{width:16px;height:16px;border-radius:5px;background:rgba(255,255,255,.055);
+    box-shadow:inset 0 0 0 1px rgba(255,255,255,.06);display:grid;place-items:center;flex:0 0 auto;color:#cfd3df}
+  .leg .mode svg{display:block;width:9px;height:9px}
+  .leg .dur{margin-left:auto;font-size:9.5px;font-weight:700;color:var(--text-2);background:rgba(255,255,255,.06);
+    border-radius:999px;padding:1px 6px;box-shadow:inset 0 0 0 1px rgba(255,255,255,.05)}
+  .obj{display:flex;gap:8px;margin-top:4px;font-size:12px;line-height:1.35;color:#fff}
+  .obj .b{width:6px;height:6px;margin-top:5px;border-radius:50%;background:var(--accent);flex:0 0 auto;
+    box-shadow:0 0 7px rgba(111,220,240,.85)}
+  .obj.dim{color:var(--text-3)} .obj.dim .b{background:rgba(255,255,255,.25);box-shadow:none}
+
+  /* hearthstone tip */
+  .tip{border-radius:8px;padding:10px 12px 10px 12px;margin-bottom:12px;position:relative;
+    background:linear-gradient(180deg, rgba(46,60,72,.62), rgba(18,24,32,.86));
+    box-shadow:0 3px 14px rgba(0,0,0,.28), inset 0 1px 0 rgba(255,255,255,.06), inset 0 0 0 1px rgba(111,220,240,.24)}
+  .tip .row{display:flex;gap:10px;align-items:flex-start}
+  .tip .hs{width:26px;height:26px;border-radius:8px;flex:0 0 auto;display:grid;place-items:center;color:var(--accent);
+    background:rgba(111,220,240,.12);box-shadow:inset 0 0 0 1px rgba(111,220,240,.35)}
+  .tip .hs svg{display:block;width:14px;height:14px}
+  .tip .t1{font-size:12px;line-height:1.4;color:#fff;font-weight:700}
+  .tip .t2{font-size:11px;line-height:1.45;color:var(--text-2);margin-top:3px}
+  .tip .t3{font-size:10px;color:var(--text-3);margin-top:5px}
+  .tip .save{font-size:9.5px;font-weight:700;letter-spacing:.5px;color:#e6fbff;background:rgba(111,220,240,.14);
+    border-radius:999px;padding:2px 8px;box-shadow:inset 0 0 0 1px rgba(111,220,240,.4);white-space:nowrap}
+
+  .inset{border-radius:8px;padding:8px 11px;margin-bottom:10px;background:rgba(6,8,12,.55);
+    box-shadow:inset 0 0 0 1px rgba(255,255,255,.045)}
+  .inset.warn{background:linear-gradient(180deg, rgba(60,44,18,.32), rgba(24,18,10,.4));
+    box-shadow:inset 0 0 0 1px rgba(232,174,92,.22)}
+  .inset .ln{font-size:11.5px;line-height:1.5;color:var(--text-2)}
+  .inset.warn .ln{color:#f0cf9c}
+
+  /* ============================== MAP COLUMN ============================== */
+  .mapcol{position:absolute;left:412px;top:2px;width:536px;height:438px}
+  .mapcard{position:relative;width:536px;height:338px;border-radius:10px;overflow:hidden;
+    box-shadow:inset 0 0 0 1px rgba(111,220,240,.22), 0 10px 26px rgba(0,0,0,.45)}
+  .mapcard img.bg{width:100%;height:100%;object-fit:cover;display:block;filter:saturate(.9) contrast(1.03) brightness(.96)}
+  .vig{position:absolute;inset:0;pointer-events:none;
+    background:
+      radial-gradient(120% 96% at 50% 46%, rgba(0,0,0,0) 52%, rgba(3,5,9,.58) 100%),
+      linear-gradient(180deg, rgba(4,6,10,.55), rgba(4,6,10,0) 20%, rgba(4,6,10,0) 76%, rgba(4,6,10,.6))}
+  .map-pill{position:absolute;left:10px;top:10px;display:flex;align-items:center;gap:6px;
+    padding:5px 9px;border-radius:6px;background:rgba(7,9,14,.72);
+    box-shadow:inset 0 0 0 1px rgba(255,255,255,.09), 0 2px 10px rgba(0,0,0,.35);
+    font-size:9.5px;font-weight:700;letter-spacing:1.25px;text-transform:uppercase;color:var(--accent)}
+  .map-pill .dot{width:5px;height:5px;border-radius:50%;background:var(--accent);box-shadow:0 0 8px rgba(111,220,240,.9)}
+  .map-pill .sep{color:var(--text-3);font-weight:400;letter-spacing:1px}
+  .zoombar{position:absolute;right:10px;bottom:10px;display:flex;align-items:center;gap:1px;
+    border-radius:7px;overflow:hidden;background:rgba(7,9,14,.76);
+    box-shadow:inset 0 0 0 1px rgba(255,255,255,.1), 0 2px 10px rgba(0,0,0,.4)}
+  .zbtn{width:26px;height:24px;display:grid;place-items:center;color:#d5d8e2}
+  .zbtn svg{display:block;width:11px;height:11px}
+  .zpct{font-size:9.5px;font-weight:700;color:var(--text-2);padding:0 8px 0 6px;letter-spacing:.3px}
+  .mapzoom{position:absolute;inset:0;width:100%;height:100%}
+  .pbadge{position:absolute;width:26px;height:26px;border-radius:50%;transform:translate(-50%,-50%);
+    display:grid;place-items:center;font-size:11px;font-weight:700;background:#0b0e14;color:#f0eef7;
+    box-shadow:0 0 0 1px rgba(255,255,255,.22), 0 3px 8px rgba(0,0,0,.55), 0 0 0 3px rgba(8,10,15,.45)}
+  .pbadge.cur{background:linear-gradient(180deg,#9cebf7,#57c7db);color:var(--accent-ink);
+    box-shadow:0 0 0 1px rgba(255,255,255,.5), 0 3px 10px rgba(0,0,0,.5), 0 0 18px rgba(111,220,240,.7)}
+  .pbadge.cur .halo{position:absolute;inset:-7px;border-radius:50%;box-shadow:0 0 0 1.5px rgba(111,220,240,.55), 0 0 18px rgba(111,220,240,.5)}
+  .pbadge.dim{opacity:.8;background:#0e1118;box-shadow:0 0 0 1px rgba(255,255,255,.14), 0 2px 6px rgba(0,0,0,.5)}
+  .you{position:absolute;width:18px;height:18px;border-radius:50%;transform:translate(-50%,-50%);
+    background:radial-gradient(circle at 50% 50%, #ffffff 0 34%, var(--accent) 36% 58%, rgba(111,220,240,.25) 60% 100%);
+    box-shadow:0 0 0 2px rgba(8,10,15,.55), 0 0 16px rgba(111,220,240,.75)}
+  .you-label{position:absolute;transform:translate(-50%,-100%);padding:2px 7px;border-radius:999px;
+    font-size:9px;font-weight:700;letter-spacing:1px;color:#e6fbff;background:rgba(7,9,14,.78);
+    box-shadow:inset 0 0 0 1px rgba(111,220,240,.45);white-space:nowrap}
+  .map-tag{position:absolute;transform:translate(-50%,0);padding:2px 7px;border-radius:999px;
+    font-size:8.5px;font-weight:700;letter-spacing:1px;color:var(--accent-ink);background:var(--accent);
+    box-shadow:0 2px 8px rgba(0,0,0,.4), 0 0 12px rgba(111,220,240,.5);white-space:nowrap}
+
+  .legend{display:flex;align-items:center;gap:14px;margin-top:11px;font-size:10.5px;color:var(--text-3)}
+  .legend .lg{display:flex;align-items:center;gap:6px}
+  .legend .sw{width:22px;height:0;border-top:2px solid var(--accent)}
+  .legend .sw.walk{border-top:1.5px solid rgba(111,220,240,.55)}
+  .legend .sw.flight{border-top:3px solid var(--accent);border-radius:2px}
+  .legend .sw.vehicle{border-top:2.5px dashed #ffc74d}
+  .legend .sw.portal{border-top:2.5px dotted var(--violet)}
+  .legend .sw.locked{border-top:2px solid rgba(255,255,255,.28)}
+  .mapnote{margin-top:8px;font-size:10.5px;color:var(--text-4)}
+
+  /* ============================== FOOTER ============================== */
+  .footer{position:absolute;left:0;right:0;bottom:0;height:40px;z-index:5;padding:0 16px;
+    display:flex;align-items:center;gap:8px;
+    background:linear-gradient(180deg, rgba(8,10,14,.15), rgba(5,7,10,.72));
+    border-top:1px solid rgba(255,255,255,.06)}
+  .btn{height:30px;padding:0 14px;border-radius:7px;display:inline-flex;align-items:center;gap:6px;
+    font-size:11.5px;font-weight:700;letter-spacing:.2px;white-space:nowrap}
+  .btn svg{display:block;width:10px;height:10px}
+  .btn.outline{color:var(--accent);background:rgba(111,220,240,.07);
+    box-shadow:inset 0 0 0 1px rgba(111,220,240,.45)}
+  .btn.primary{color:#fff;background:linear-gradient(180deg, rgba(111,220,240,.30), rgba(111,220,240,.16));
+    box-shadow:inset 0 0 0 1px rgba(111,220,240,.62), 0 0 20px rgba(111,220,240,.22)}
+  .btn.quiet{color:#fff;background:rgba(255,255,255,.06);box-shadow:inset 0 0 0 1px rgba(255,255,255,.09)}
+  .btn.danger{margin-left:auto;color:#ffa69b;background:rgba(232,121,108,.10);
+    box-shadow:inset 0 0 0 1px rgba(232,121,108,.42)}
+  .btn.disabled{opacity:.38}
+
+  /* ============================== HERO ============================== */
+  .hero{position:absolute;left:0;top:74px;width:960px;height:486px;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;text-align:center;overflow:hidden}
+  .hero svg.motif{position:absolute;left:0;top:0;width:960px;height:486px;opacity:.5;pointer-events:none}
+  .hero .crest{position:relative;width:64px;height:64px;border-radius:16px;margin-bottom:16px;
+    background:linear-gradient(180deg, rgba(111,220,240,.2), rgba(111,220,240,.05));
+    box-shadow:0 0 0 1px rgba(111,220,240,.4), 0 0 34px rgba(111,220,240,.28), 0 0 0 8px rgba(111,220,240,.05)}
+  .hero .crest img{position:absolute;left:8px;top:8px;width:48px;height:48px;border-radius:9px}
+  .hero .kick{font-size:10px;font-weight:700;letter-spacing:2.2px;text-transform:uppercase;color:var(--accent);margin-bottom:9px}
+  .hero h1{margin:0 0 11px 0;font-size:26px;font-weight:700;letter-spacing:.2px;color:#fff;text-shadow:0 2px 10px rgba(0,0,0,.5)}
+  .hero p{margin:0;max-width:520px;font-size:12.5px;line-height:1.62;color:var(--text-2)}
+  .hero .cta{margin-top:24px;height:36px;padding:0 22px;border-radius:9px;display:inline-flex;align-items:center;gap:8px;
+    font-size:12.5px;font-weight:700;color:#fff;
+    background:linear-gradient(180deg, rgba(111,220,240,.30), rgba(111,220,240,.16));
+    box-shadow:inset 0 0 0 1px rgba(111,220,240,.65), 0 0 26px rgba(111,220,240,.25), 0 6px 18px rgba(0,0,0,.4)}
+
+  /* ============================== HUD ============================== */
+  .gamebg{position:relative;width:960px;height:418px;border-radius:12px;overflow:hidden;
+    background:
+      radial-gradient(620px 340px at 22% 18%, rgba(58,84,72,.85), rgba(18,26,24,0) 70%),
+      radial-gradient(700px 420px at 82% 80%, rgba(36,40,78,.9), rgba(10,12,26,0) 72%),
+      linear-gradient(160deg, #141a18 0%, #101521 55%, #0b0d16 100%);
+    box-shadow:inset 0 0 0 1px rgba(255,255,255,.05)}
+  .gamebg::after{content:"";position:absolute;inset:0;
+    background:radial-gradient(120% 100% at 50% 50%, rgba(0,0,0,0) 55%, rgba(0,0,0,.55) 100%)}
+  .hud{position:relative;width:290px;border-radius:9px;overflow:hidden;z-index:2;
+    background:linear-gradient(180deg, rgba(17,20,27,.88), rgba(9,11,15,.93));
+    box-shadow:0 10px 28px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.07), inset 0 0 0 1px rgba(255,255,255,.075)}
+  .hud .rail{position:absolute;left:0;top:0;bottom:0;width:3px;z-index:3;
+    background:linear-gradient(180deg, var(--accent), rgba(111,220,240,.12))}
+  .hud .hh{height:28px;display:flex;align-items:center;gap:5px;padding:0 7px 0 10px}
+  .hud .step{font-size:12px;font-weight:700;letter-spacing:.7px;color:var(--accent);white-space:nowrap}
+  .hud .eta{margin-left:auto;font-size:10px;font-weight:700;color:#e3e1ec;background:rgba(255,255,255,.06);
+    border-radius:999px;padding:2px 7px;white-space:nowrap;box-shadow:inset 0 0 0 1px rgba(255,255,255,.06)}
+  .hud .ib{width:20px;height:20px;border-radius:6px;display:grid;place-items:center;color:#d6d9e4;flex:0 0 auto;
+    background:rgba(255,255,255,.055);box-shadow:inset 0 0 0 1px rgba(255,255,255,.1)}
+  .hud .ib.hot{color:var(--accent);background:rgba(111,220,240,.12);box-shadow:inset 0 0 0 1px rgba(111,220,240,.4)}
+  .hud .ib svg{display:block;width:11px;height:11px}
+  .hud .pg{position:relative;height:2px;background:rgba(255,255,255,.07)}
+  .hud .pg i{position:absolute;left:0;top:0;bottom:0;background:linear-gradient(90deg, rgba(111,220,240,.45), var(--accent));
+    box-shadow:0 0 10px rgba(111,220,240,.6)}
+  .hud .hb{padding:7px 9px 9px 10px}
+  .hud .ht{font-size:13px;font-weight:700;line-height:1.25;color:var(--gold);text-shadow:0 1px 2px rgba(0,0,0,.6)}
+  .hud .o1{font-size:12px;line-height:1.4;color:#fff;margin-top:3px}
+  .hud .o2{font-size:11px;line-height:1.4;color:var(--text-3);margin-top:2px;display:flex;align-items:center;gap:5px}
+  .hud .o2 svg{display:block;width:9px;height:9px;flex:0 0 auto}
+  .hud .hmap{position:relative;margin:7px 8px 8px 8px;width:274px;height:170px;border-radius:7px;overflow:hidden;
+    box-shadow:inset 0 0 0 1px rgba(111,220,240,.22), 0 4px 14px rgba(0,0,0,.45)}
+  .hud .hmap img{width:100%;height:100%;object-fit:cover;display:block;filter:saturate(.92) brightness(.95)}
+  .hud .hmap .vig{position:absolute;inset:0;background:radial-gradient(110% 100% at 50% 50%, rgba(0,0,0,0) 52%, rgba(3,5,9,.55) 100%)}
+  .hud .hdot{position:absolute;width:14px;height:14px;border-radius:50%;transform:translate(-50%,-50%);
+    background:radial-gradient(circle at 50% 50%, #fff 0 36%, var(--accent) 38% 60%, rgba(111,220,240,.25) 62% 100%);
+    box-shadow:0 0 0 2px rgba(8,10,15,.55), 0 0 14px rgba(111,220,240,.8)}
+  .hud .hgoal{position:absolute;width:22px;height:22px;border-radius:50%;transform:translate(-50%,-50%);
+    border:2px solid var(--accent);box-shadow:0 0 14px rgba(111,220,240,.7), inset 0 0 10px rgba(111,220,240,.35)}
+  .hud .hgoal::after{content:"";position:absolute;inset:5px;border-radius:50%;background:var(--accent)}
+  .hudcap{font-size:10.5px;color:var(--text-3);margin-top:10px;letter-spacing:.3px}
+
+  /* ============================== DESIGN KIT ============================== */
+  .kit{width:960px;border-radius:12px;padding:24px 26px 26px 26px;
+    background:linear-gradient(180deg,#151820,#0c0e14 80%);
+    box-shadow:0 20px 50px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.05), inset 0 0 0 1px rgba(255,255,255,.06)}
+  .kit h2{margin:0 0 2px 0;font-size:16px;font-weight:700;letter-spacing:.2px}
+  .kit .sub{font-size:11px;color:var(--text-3);margin-bottom:18px}
+  .kit h3{margin:16px 0 8px 0;font-size:9.5px;font-weight:700;letter-spacing:1.5px;text-transform:uppercase;color:var(--accent)}
+  .swatches{display:flex;flex-wrap:wrap;gap:8px}
+  .sw{width:104px;border-radius:8px;overflow:hidden;background:rgba(255,255,255,.03);
+    box-shadow:inset 0 0 0 1px rgba(255,255,255,.06)}
+  .sw .c{height:38px}
+  .sw .m{padding:5px 7px 6px 7px}
+  .sw .nm{font-size:10px;font-weight:700;color:#e7e5ef}
+  .sw .hx{font-size:9.5px;color:var(--text-3);font-family:"DejaVu Sans Mono",monospace;letter-spacing:.2px}
+  .type-row{display:flex;align-items:baseline;gap:14px;padding:5px 0;border-bottom:1px dashed rgba(255,255,255,.06)}
+  .type-row .spec{width:120px;flex:0 0 auto;font-size:9.5px;color:var(--text-3);font-family:"DejaVu Sans Mono",monospace}
+  .comp-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  .comp{border-radius:8px;padding:12px;background:rgba(255,255,255,.025);box-shadow:inset 0 0 0 1px rgba(255,255,255,.055)}
+  .comp .cn{font-size:9px;font-weight:700;letter-spacing:1.3px;text-transform:uppercase;color:var(--text-3);margin-bottom:9px}
+  .comp .note{font-size:10px;line-height:1.5;color:var(--text-4);margin-top:9px}
+  .btnrow{display:flex;gap:7px;flex-wrap:wrap}
+  .mrow{display:flex;gap:10px;align-items:center}
+  .flow{display:flex;gap:20px}
+  .flow .step{flex:1}
+  .flow .step .k{font-size:9px;font-weight:700;letter-spacing:1.3px;color:var(--accent);margin-bottom:4px}
+  .flow .step .v{font-size:11px;line-height:1.5;color:var(--text-2)}
+  .pulse{display:inline-block;width:26px;height:26px;border-radius:50%;position:relative;
+    background:linear-gradient(180deg,#9cebf7,#57c7db);color:var(--accent-ink);
+    font-size:11px;font-weight:700;display:grid;place-items:center}
+  .pulse::after{content:"";position:absolute;inset:-8px;border-radius:50%;box-shadow:0 0 0 1.5px rgba(111,220,240,.5), 0 0 20px rgba(111,220,240,.45)}
+
+  /* before/after */
+  .ba{display:grid;grid-template-columns:1fr 1fr;gap:18px;width:960px}
+  .ba .col .l{font-size:10px;font-weight:700;letter-spacing:1.4px;text-transform:uppercase;color:var(--text-3);margin-bottom:7px}
+  .ba .col .l.now{color:var(--accent)}
+  .ba .col img{width:100%;display:block;border-radius:10px;box-shadow:0 12px 30px rgba(0,0,0,.5), inset 0 0 0 1px rgba(255,255,255,.06)}
+  .ba .gap{height:20px}
+  .ba-note{font-size:11px;color:var(--text-3);margin-top:14px}
+</style>
+</head>
+<body>
+
+<!-- ============================================================ 01 ============ -->
+<section class="artboard" id="s01" data-h="640">
+  <div class="cap"><span class="n">01</span><span class="t">Panel — planned route</span><span class="s">proposed · 960 × 560 · EUI accent sampled #6FDCF0</span></div>
+  <div class="frame">
+    <div class="panel">
+      <div class="hdr">
+        <div class="logo-wrap"><img src="img/logo.png" alt=""></div>
+        <div class="kicker">Dungeon Preflight</div>
+        <div class="title">The Deadmines</div>
+        <div class="chips">
+          <span class="chip accent"><span class="g"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="6" cy="6" r="4.6"/><path d="M6 3.4V6l1.8 1.2"/></svg></span>13m 56s</span>
+          <span class="chip neutral"><span class="d acc"></span>4 stops</span>
+          <span class="chip neutral">14 locked</span>
+          <span class="chip good"><span class="d good"></span>2 done</span>
+          <span class="chip faint">3 unavailable</span>
+        </div>
+        <div class="winbtns">
+          <div class="wbtn"><svg viewBox="0 0 12 12" stroke="currentColor" stroke-width="1.4"><path d="M2.5 8.5h7"/></svg></div>
+          <div class="wbtn"><svg viewBox="0 0 12 12" stroke="currentColor" stroke-width="1.4"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7"/></svg></div>
+        </div>
+      </div>
+      <div class="hair"></div>
+
+      <div class="body">
+        <div class="list">
+          <div class="rail"></div>
+          <!-- hearthstone -->
+          <div class="sec" style="margin-top:2px">
+            <span class="g" style="color:var(--accent)"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M6 1.6c1.4 1.5 2.6 2.9 2.6 4.6A2.6 2.6 0 0 1 6 8.8a2.6 2.6 0 0 1-2.6-2.6C3.4 4.5 4.6 3.1 6 1.6Z"/><path d="M2 10.6h8"/></svg></span>
+            <span class="lbl">Hearthstone</span>
+            <span class="rule"></span>
+            <span class="save">SAVES 6m 55s</span>
+          </div>
+          <div class="tip">
+            <div class="row">
+              <div class="hs"><svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M7 2c1.8 2 3.2 3.6 3.2 5.6a3.2 3.2 0 0 1-6.4 0C3.8 5.6 5.2 4 7 2Z"/><path d="M2.4 12.4h9.2"/></svg></div>
+              <div>
+                <div class="t1">Bind at stop 4 (Wiley the Black) — Innkeeper Brianna, Redridge Mountains 21.9, 44.8</div>
+                <div class="t2">Outside hand-ins are in Redridge too — the hearth lands you there. Your last stop before The Deadmines.</div>
+                <div class="t3">Hearthstone now bound to Stormwind City</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- done collapsed -->
+          <div class="sec good">
+            <span class="g"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 6.4l2.6 2.6L10 3.2"/></svg></span>
+            <span class="lbl">Done</span><span class="cnt">2</span>
+            <span class="rule"></span>
+            <svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="#9c96ab" stroke-width="1.6"><path d="M4 2.5L8 6l-4 3.5"/></svg>
+          </div>
+
+          <!-- NEXT -->
+          <div class="sec">
+            <span class="g"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2.5 6h7M6.6 3l3 3-3 3"/></svg></span>
+            <span class="lbl">Next</span><span class="cnt">4 stops</span>
+            <span class="rule"></span>
+          </div>
+
+          <div class="card cur">
+            <div class="st-head">
+              <div class="med">1</div>
+              <div class="st-text">
+                <div class="st-title">Quest stop</div>
+                <div class="st-meta"><span class="pin"></span>Stormwind City · 70.3, 40.8</div>
+              </div>
+            </div>
+            <div class="rows">
+              <div class="leg"><span class="mode"><svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2 8l3.2-6L8 8"/><path d="M2 8h6"/></svg></span>Walk to Stormwind City<span class="dur">52s</span></div>
+              <div class="obj"><span class="b"></span>Take Oh Brother...</div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="st-head">
+              <div class="med">2</div>
+              <div class="st-text">
+                <div class="st-title">Shoni the Silent</div>
+                <div class="st-meta"><span class="pin"></span>Stormwind City · 63.0, 34.0</div>
+              </div>
+            </div>
+            <div class="rows">
+              <div class="leg"><span class="mode"><svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2 8l3.2-6L8 8"/><path d="M2 8h6"/></svg></span>Walk to Stormwind City<span class="dur">21s</span></div>
+              <div class="obj"><span class="b"></span>Take Underground Assault</div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="st-head">
+              <div class="med">3</div>
+              <div class="st-text">
+                <div class="st-title">Gnoarn</div>
+                <div class="st-meta"><span class="pin"></span>Ironforge · 69.2, 50.5</div>
+              </div>
+            </div>
+            <div class="rows">
+              <div class="leg"><span class="mode"><svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2 8l3.2-6L8 8"/><path d="M2 8h6"/></svg></span>Walk to Passage to Deeprun Tram<span class="dur">17s</span></div>
+              <div class="leg"><span class="mode"><svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1.6" y="2.4" width="6.8" height="5.2" rx="1.2"/><path d="M1.6 5.2h6.8"/></svg></span>Passage to Deeprun Tram (Stormwind)<span class="dur">5s</span></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="st-head">
+              <div class="med">4</div>
+              <div class="st-text">
+                <div class="st-title">Wiley the Black</div>
+                <div class="st-meta"><span class="pin"></span>Redridge Mountains · 21.9, 44.8</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="list-fade"></div>
+          <div class="list-thumb"></div>
+        </div>
+
+        <div class="vdiv"></div>
+
+        <div class="mapcol">
+          <div class="mapcard">
+            <img class="bg" src="img/map-azeroth-clean.jpg" alt="">
+            <svg class="mapzoom" viewBox="0 0 703 443" preserveAspectRatio="none">
+              <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M500 316 C 493 308 489 300 492 292" stroke="rgba(3,5,9,.65)" stroke-width="7"/>
+                <path d="M492 292 C 506 303 522 304 536 300" stroke="rgba(3,5,9,.65)" stroke-width="8"/>
+                <path d="M536 300 C 534 282 529 264 524 248" stroke="rgba(3,5,9,.65)" stroke-width="10"/>
+                <path d="M500 316 C 493 308 489 300 492 292" stroke="rgba(111,220,240,.55)" stroke-width="2.4"/>
+                <path d="M492 292 C 506 303 522 304 536 300" stroke="rgba(111,220,240,.8)" stroke-width="2.8"/>
+                <path d="M536 300 C 534 282 529 264 524 248" stroke="#6fdcf0" stroke-width="3.6"/>
+              </g>
+            </svg>
+            <div class="vig"></div>
+            <div class="map-pill"><span class="dot"></span>Eastern Kingdoms<span class="sep">·</span><span style="color:#9fe9f6">Route overview</span></div>
+            <div class="zoombar">
+              <div class="zbtn"><svg viewBox="0 0 12 12" stroke="currentColor" stroke-width="1.6"><path d="M2.5 6h7"/></svg></div>
+              <div class="zbtn"><svg viewBox="0 0 12 12" stroke="currentColor" stroke-width="1.4" fill="none"><path d="M2 4.2V2h2.2M10 4.2V2H7.8M2 7.8V10h2.2M10 7.8V10H7.8"/></svg></div>
+              <div class="zbtn"><svg viewBox="0 0 12 12" stroke="currentColor" stroke-width="1.6"><path d="M2.5 6h7M6 2.5v7"/></svg></div>
+              <div class="zpct">100%</div>
+            </div>
+            <div class="pbadge cur" style="left:70%;top:65.9%"><span class="halo"></span>1</div>
+            <div class="pbadge" style="left:76.2%;top:67.7%">2</div>
+            <div class="pbadge" style="left:74.5%;top:56%">3</div>
+            <div class="you" style="left:71.1%;top:71.3%"></div>
+            <div class="you-label" style="left:65%;top:77.5%">YOU</div>
+          </div>
+          <div class="legend">
+            <span class="lg"><span class="sw walk"></span>walk</span>
+            <span class="lg"><span class="sw flight"></span>flight</span>
+            <span class="lg"><span class="sw vehicle"></span>boat / tram</span>
+            <span class="lg"><span class="sw portal"></span>portal</span>
+            <span class="lg"><span class="sw locked"></span>locked</span>
+          </div>
+          <div class="mapnote">Wheel to zoom · drag to pan · double-click to reset</div>
+        </div>
+      </div>
+
+      <div class="footer">
+        <div class="btn outline">Plan pickups</div>
+        <div class="btn primary"><svg viewBox="0 0 10 10" fill="currentColor"><path d="M2.6 1.4l6 3.6-6 3.6z"/></svg>Go pickups</div>
+        <div class="btn quiet">Go hand-ins</div>
+        <div class="btn danger">Cancel journey</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ 02 ============ -->
+<section class="artboard" id="s02" data-h="640">
+  <div class="cap"><span class="n">02</span><span class="t">Panel — journey running</span><span class="s">current stop card, header progress + stop ticks</span></div>
+  <div class="frame">
+    <div class="panel">
+      <div class="hdr">
+        <div class="logo-wrap"><img src="img/logo.png" alt=""></div>
+        <div class="kicker">Dungeon Preflight</div>
+        <div class="title">The Deadmines</div>
+        <div class="chips">
+          <span class="chip accent"><span class="d acc"></span>Current · Stop 2 — Shoni the Silent</span>
+          <span class="chip accent"><span class="g"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="6" cy="6" r="4.6"/><path d="M6 3.4V6l1.8 1.2"/></svg></span>ETA 4m 12s</span>
+          <span class="chip neutral">2 of 4 stops</span>
+          <span class="chip good"><span class="d good"></span>2 done</span>
+        </div>
+        <div class="winbtns">
+          <div class="wbtn"><svg viewBox="0 0 12 12" stroke="currentColor" stroke-width="1.4"><path d="M2.5 8.5h7"/></svg></div>
+          <div class="wbtn"><svg viewBox="0 0 12 12" stroke="currentColor" stroke-width="1.4"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7"/></svg></div>
+        </div>
+      </div>
+      <div class="hair" style="opacity:.35"></div>
+      <div class="pbar-wrap on" style="left:16px;right:16px;top:69px;width:904px;height:3px;position:absolute">
+        <div class="pbar"><i style="width:50%"></i><b style="left:25%"></b><b style="left:50%"></b><b style="left:75%"></b></div>
+      </div>
+
+      <div class="body">
+        <div class="list">
+          <div class="rail"></div>
+          <div class="sec good">
+            <span class="g"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 6.4l2.6 2.6L10 3.2"/></svg></span>
+            <span class="lbl">Done</span><span class="cnt">2</span>
+            <span class="rule"></span>
+            <svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="#9c96ab" stroke-width="1.6"><path d="M2.5 4l3.5 4 3.5-4"/></svg>
+          </div>
+          <div class="inset" style="padding:4px 11px 6px 11px">
+            <div class="ln" style="display:flex;align-items:center;gap:8px"><span style="width:6px;height:6px;border-radius:50%;background:var(--good);box-shadow:0 0 7px rgba(140,196,122,.7);flex:0 0 auto"></span>Muigin and Larion</div>
+            <div class="ln" style="display:flex;align-items:center;gap:8px;margin-top:2px"><span style="width:6px;height:6px;border-radius:50%;background:var(--good);box-shadow:0 0 7px rgba(140,196,122,.7);flex:0 0 auto"></span>The Ancient Egg — objective complete</div>
+          </div>
+
+          <div class="sec">
+            <span class="g"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2.5 6h7M6.6 3l3 3-3 3"/></svg></span>
+            <span class="lbl">Next</span><span class="cnt">4 stops</span>
+            <span class="rule"></span>
+          </div>
+
+          <div class="card" style="opacity:.82">
+            <div class="st-head">
+              <div class="med">1</div>
+              <div class="st-text">
+                <div class="st-title" style="color:#d6d2e2">Quest stop</div>
+                <div class="st-meta"><span class="pin"></span>Stormwind City · 70.3, 40.8</div>
+              </div>
+            </div>
+            <div class="rows">
+              <div class="obj dim"><span class="b"></span>Take Oh Brother...</div>
+            </div>
+          </div>
+
+          <div class="card cur">
+            <div class="st-head">
+              <div class="med">2</div>
+              <div class="st-text">
+                <div class="st-title">Shoni the Silent</div>
+                <div class="st-meta"><span class="pin"></span>Stormwind City · 63.0, 34.0</div>
+              </div>
+              <span class="now">NOW</span>
+            </div>
+            <div class="rows">
+              <div class="leg"><span class="mode"><svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2 8l3.2-6L8 8"/><path d="M2 8h6"/></svg></span>Walk to Stormwind City<span class="dur">21s</span></div>
+              <div class="obj"><span class="b"></span>Take Underground Assault</div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="st-head">
+              <div class="med">3</div>
+              <div class="st-text">
+                <div class="st-title">Gnoarn</div>
+                <div class="st-meta"><span class="pin"></span>Ironforge · 69.2, 50.5</div>
+              </div>
+            </div>
+            <div class="rows">
+              <div class="leg"><span class="mode"><svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2 8l3.2-6L8 8"/><path d="M2 8h6"/></svg></span>Walk to Passage to Deeprun Tram<span class="dur">17s</span></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="st-head">
+              <div class="med">4</div>
+              <div class="st-text">
+                <div class="st-title">Wiley the Black</div>
+                <div class="st-meta"><span class="pin"></span>Redridge Mountains · 21.9, 44.8</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="list-fade"></div>
+          <div class="list-thumb" style="height:84px"></div>
+        </div>
+
+        <div class="vdiv"></div>
+
+        <div class="mapcol">
+          <div class="mapcard">
+            <img class="bg" src="img/map-azeroth-clean.jpg" alt="">
+            <svg class="mapzoom" viewBox="0 0 703 443" preserveAspectRatio="none">
+              <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M500 316 C 493 308 489 300 492 292" stroke="rgba(3,5,9,.55)" stroke-width="7"/>
+                <path d="M492 292 C 506 303 522 304 536 300" stroke="rgba(3,5,9,.65)" stroke-width="8"/>
+                <path d="M536 300 C 534 282 529 264 524 248" stroke="rgba(3,5,9,.65)" stroke-width="10"/>
+                <path d="M500 316 C 493 308 489 300 492 292" stroke="rgba(140,196,122,.55)" stroke-width="2.6" stroke-dasharray="5 6"/>
+                <path d="M492 292 C 506 303 522 304 536 300" stroke="rgba(140,196,122,.6)" stroke-width="2.6" stroke-dasharray="5 6"/>
+                <path d="M536 300 C 534 282 529 264 524 248" stroke="#6fdcf0" stroke-width="3.6"/>
+              </g>
+            </svg>
+            <div class="vig"></div>
+            <div class="map-pill"><span class="dot"></span>Eastern Kingdoms<span class="sep">·</span><span style="color:#9fe9f6">Route overview</span></div>
+            <div class="zoombar">
+              <div class="zbtn"><svg viewBox="0 0 12 12" stroke="currentColor" stroke-width="1.6"><path d="M2.5 6h7"/></svg></div>
+              <div class="zbtn"><svg viewBox="0 0 12 12" stroke="currentColor" stroke-width="1.4" fill="none"><path d="M2 4.2V2h2.2M10 4.2V2H7.8M2 7.8V10h2.2M10 7.8V10H7.8"/></svg></div>
+              <div class="zbtn"><svg viewBox="0 0 12 12" stroke="currentColor" stroke-width="1.6"><path d="M2.5 6h7M6 2.5v7"/></svg></div>
+              <div class="zpct">100%</div>
+            </div>
+            <div class="pbadge dim" style="left:70%;top:65.9%">1</div>
+            <div class="pbadge cur" style="left:76.2%;top:67.7%"><span class="halo"></span>2</div>
+            <div class="map-tag" style="left:76.2%;top:73.4%">NOW</div>
+            <div class="pbadge" style="left:74.5%;top:56%">3</div>
+            <div class="you" style="left:71.1%;top:71.3%"></div>
+            <div class="you-label" style="left:65%;top:77.5%">YOU</div>
+          </div>
+          <div class="legend">
+            <span class="lg"><span class="sw walk"></span>walk</span>
+            <span class="lg"><span class="sw flight"></span>flight</span>
+            <span class="lg"><span class="sw vehicle"></span>boat / tram</span>
+            <span class="lg"><span class="sw portal"></span>portal</span>
+            <span class="lg"><span class="sw locked"></span>locked</span>
+          </div>
+          <div class="mapnote">Wheel to zoom · drag to pan · double-click to reset</div>
+        </div>
+      </div>
+
+      <div class="footer">
+        <div class="btn outline">Plan pickups</div>
+        <div class="btn primary"><svg viewBox="0 0 10 10" fill="currentColor"><path d="M2.6 1.4l6 3.6-6 3.6z"/></svg>Go pickups</div>
+        <div class="btn quiet">Go hand-ins</div>
+        <div class="btn danger">Cancel journey</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ 03 ============ -->
+<section class="artboard" id="s03" data-h="640">
+  <div class="cap"><span class="n">03</span><span class="t">Panel — empty state: no dungeon</span><span class="s">same copy as 0.8.82 · new crest + route motif</span></div>
+  <div class="frame">
+    <div class="panel">
+      <div class="hdr">
+        <div class="logo-wrap"><img src="img/logo.png" alt=""></div>
+        <div class="kicker">Dungeon Preflight</div>
+        <div class="title">No dungeon selected</div>
+        <div class="winbtns">
+          <div class="wbtn"><svg viewBox="0 0 12 12" stroke="currentColor" stroke-width="1.4"><path d="M2.5 8.5h7"/></svg></div>
+          <div class="wbtn"><svg viewBox="0 0 12 12" stroke="currentColor" stroke-width="1.4"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7"/></svg></div>
+        </div>
+      </div>
+      <div class="hair" style="opacity:.3"></div>
+      <div class="hero">
+        <svg class="motif" viewBox="0 0 960 486" fill="none">
+          <path d="M40 360 C 240 300 300 180 500 150 C 660 128 790 190 930 120" stroke="rgba(111,220,240,.14)" stroke-width="2" stroke-dasharray="2 9" stroke-linecap="round"/>
+          <circle cx="180" cy="331" r="4" fill="rgba(111,220,240,.16)"/>
+          <circle cx="500" cy="150" r="5" fill="rgba(111,220,240,.22)"/>
+          <circle cx="760" cy="164" r="4" fill="rgba(111,220,240,.16)"/>
+        </svg>
+        <div class="crest"><img src="img/logo.png" alt=""></div>
+        <div class="kick">Dungeon Preflight</div>
+        <h1>Pick a dungeon</h1>
+        <p>Open the Dungeon Journal, choose a dungeon, then press the gold Dungeon Preflight button in its header to plan and preview its route here.</p>
+        <div class="cta"><svg viewBox="0 0 10 10" fill="currentColor" width="9" height="9"><path d="M2.6 1.4l6 3.6-6 3.6z"/></svg>Open Dungeon Journal</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ 04 ============ -->
+<section class="artboard" id="s04" data-h="640">
+  <div class="cap"><span class="n">04</span><span class="t">Panel — empty state: dungeon picked, no plan yet</span><span class="s">same copy as 0.8.82 · single CTA</span></div>
+  <div class="frame">
+    <div class="panel">
+      <div class="hdr">
+        <div class="logo-wrap"><img src="img/logo.png" alt=""></div>
+        <div class="kicker">Dungeon Preflight</div>
+        <div class="title">The Deadmines</div>
+        <div class="winbtns">
+          <div class="wbtn"><svg viewBox="0 0 12 12" stroke="currentColor" stroke-width="1.4"><path d="M2.5 8.5h7"/></svg></div>
+          <div class="wbtn"><svg viewBox="0 0 12 12" stroke="currentColor" stroke-width="1.4"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7"/></svg></div>
+        </div>
+      </div>
+      <div class="hair" style="opacity:.3"></div>
+      <div class="hero">
+        <svg class="motif" viewBox="0 0 960 486" fill="none">
+          <path d="M90 120 C 260 180 320 300 520 340 C 660 366 800 330 900 372" stroke="rgba(111,220,240,.12)" stroke-width="2" stroke-dasharray="2 9" stroke-linecap="round"/>
+          <circle cx="300" cy="214" r="4" fill="rgba(111,220,240,.16)"/>
+          <circle cx="520" cy="340" r="5" fill="rgba(111,220,240,.2)"/>
+          <circle cx="760" cy="350" r="4" fill="rgba(111,220,240,.16)"/>
+        </svg>
+        <div class="crest"><img src="img/logo.png" alt=""></div>
+        <div class="kick">Dungeon Preflight</div>
+        <h1>No plan yet</h1>
+        <p>Press Plan pickups to route this dungeon's quests and price the travel order; full notes still print in chat.</p>
+        <div class="cta"><svg viewBox="0 0 10 10" fill="currentColor" width="9" height="9"><path d="M2.6 1.4l6 3.6-6 3.6z"/></svg>Plan pickups</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ 05 ============ -->
+<section class="artboard" id="s05" data-h="470">
+  <div class="cap"><span class="n">05</span><span class="t">HUD — collapsed (preview + journey) and map-expanded</span><span class="s">290 px wide · EUI tracker palette kept</span></div>
+  <div class="frame">
+    <div class="gamebg" style="padding:34px;display:flex;gap:34px;align-items:flex-start">
+      <div>
+        <div style="display:flex;flex-direction:column;gap:22px">
+          <div>
+            <div class="hud">
+              <div class="rail"></div>
+              <div class="hh">
+                <span class="step">NEXT 1/4</span>
+                <span class="eta">ETA 1m 13s</span>
+                <span class="ib hot"><svg viewBox="0 0 12 12" fill="currentColor"><path d="M6 .9l1.6 3.3 3.6.5-2.6 2.5.6 3.6L6 9.1 2.8 10.8l.6-3.6L.8 4.7l3.6-.5z"/></svg></span>
+                <span class="ib hot"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M6 10.6s4-3.2 4-5.6a4 4 0 1 0-8 0c0 2.4 4 5.6 4 5.6Z"/><circle cx="6" cy="5" r="1.4"/></svg></span>
+                <span class="ib"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2.4" y="1.8" width="7.2" height="8.4" rx="1"/><path d="M4 4.2h4M4 6.2h4M4 8.2h2.6"/></svg></span>
+              </div>
+              <div class="pg"><i style="width:25%"></i></div>
+              <div class="hb">
+                <div class="ht">Quest stop — Stormwind City 70.3, 40.8</div>
+                <div class="o1">Take Oh Brother...</div>
+                <div class="o2"><svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2 8l3.2-6L8 8"/><path d="M2 8h6"/></svg>Walk to Stormwind City · 52s</div>
+              </div>
+            </div>
+            <div class="hudcap">Collapsed · preview (NEXT)</div>
+          </div>
+          <div>
+            <div class="hud">
+              <div class="rail"></div>
+              <div class="hh">
+                <span class="step">STEP 2/4</span>
+                <span class="eta">ETA 4m 12s</span>
+                <span class="ib hot"><svg viewBox="0 0 12 12" fill="currentColor"><path d="M6 .9l1.6 3.3 3.6.5-2.6 2.5.6 3.6L6 9.1 2.8 10.8l.6-3.6L.8 4.7l3.6-.5z"/></svg></span>
+                <span class="ib"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M6 10.6s4-3.2 4-5.6a4 4 0 1 0-8 0c0 2.4 4 5.6 4 5.6Z"/><circle cx="6" cy="5" r="1.4"/></svg></span>
+                <span class="ib"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2.4" y="1.8" width="7.2" height="8.4" rx="1"/><path d="M4 4.2h4M4 6.2h4M4 8.2h2.6"/></svg></span>
+              </div>
+              <div class="pg"><i style="width:50%"></i></div>
+              <div class="hb">
+                <div class="ht">Shoni the Silent — Stormwind City 63.0, 34.0</div>
+                <div class="o1">Take Underground Assault</div>
+                <div class="o2">Then: Gnoarn · Ironforge</div>
+              </div>
+            </div>
+            <div class="hudcap">Collapsed · journey (STEP)</div>
+          </div>
+        </div>
+      </div>
+      <div>
+        <div class="hud">
+          <div class="rail"></div>
+          <div class="hh">
+            <span class="step">STEP 2/4</span>
+            <span class="eta">ETA 4m 12s</span>
+            <span class="ib hot"><svg viewBox="0 0 12 12" fill="currentColor"><path d="M6 .9l1.6 3.3 3.6.5-2.6 2.5.6 3.6L6 9.1 2.8 10.8l.6-3.6L.8 4.7l3.6-.5z"/></svg></span>
+            <span class="ib hot"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M6 10.6s4-3.2 4-5.6a4 4 0 1 0-8 0c0 2.4 4 5.6 4 5.6Z"/><circle cx="6" cy="5" r="1.4"/></svg></span>
+            <span class="ib"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2.4" y="1.8" width="7.2" height="8.4" rx="1"/><path d="M4 4.2h4M4 6.2h4M4 8.2h2.6"/></svg></span>
+          </div>
+          <div class="pg"><i style="width:50%"></i></div>
+          <div class="hb">
+            <div class="ht">Shoni the Silent — Stormwind City 63.0, 34.0</div>
+            <div class="o1">Take Underground Assault</div>
+          </div>
+          <div class="hmap">
+            <img src="img/map-stormwind-clean.jpg" alt="">
+            <div class="vig"></div>
+            <span class="hgoal" style="left:51.5%;top:37%"></span>
+            <span class="hdot" style="left:47.5%;top:44.5%"></span>
+          </div>
+        </div>
+        <div class="hudcap">Map expanded · rounded inset, goal halo, player dot</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ 06 ============ -->
+<section class="artboard" id="s06" data-h="560">
+  <div class="cap"><span class="n">06</span><span class="t">Map-only (minimized)</span><span class="s">554 px wide · drag strip + zoom toolbar kept</span></div>
+  <div class="frame" style="display:flex;justify-content:center">
+    <div class="panel" style="width:554px;height:404px">
+      <div class="hdr" style="height:32px">
+        <div style="position:absolute;left:12px;top:9px;display:flex;gap:3px;align-items:center">
+          <span style="width:3px;height:3px;border-radius:50%;background:rgba(255,255,255,.35);display:inline-block"></span>
+          <span style="width:3px;height:3px;border-radius:50%;background:rgba(255,255,255,.22);display:inline-block"></span>
+          <span style="width:3px;height:3px;border-radius:50%;background:rgba(255,255,255,.22);display:inline-block"></span>
+        </div>
+        <div class="kicker" style="left:30px;top:9px;font-size:9.5px;letter-spacing:1.4px">Dungeon Preflight — The Deadmines</div>
+        <div class="winbtns" style="right:8px;top:4px">
+          <div class="wbtn"><svg viewBox="0 0 12 12" stroke="currentColor" stroke-width="1.4" fill="none"><path d="M2 4.2V2h2.2M10 4.2V2H7.8M2 7.8V10h2.2M10 7.8V10H7.8"/></svg></div>
+          <div class="wbtn"><svg viewBox="0 0 12 12" stroke="currentColor" stroke-width="1.4"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7"/></svg></div>
+        </div>
+      </div>
+      <div style="position:absolute;left:10px;top:38px;width:534px;height:356px;border-radius:10px;overflow:hidden;box-shadow:inset 0 0 0 1px rgba(111,220,240,.2)">
+        <img class="bg" src="img/map-azeroth-clean.jpg" style="width:100%;height:100%;object-fit:cover;display:block;filter:saturate(.9) brightness(.96)" alt="">
+        <svg class="mapzoom" viewBox="0 0 703 443" preserveAspectRatio="none">
+          <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M500 316 C 493 308 489 300 492 292" stroke="rgba(3,5,9,.65)" stroke-width="7"/>
+            <path d="M492 292 C 506 303 522 304 536 300" stroke="rgba(3,5,9,.65)" stroke-width="8"/>
+            <path d="M536 300 C 534 282 529 264 524 248" stroke="rgba(3,5,9,.65)" stroke-width="10"/>
+            <path d="M500 316 C 493 308 489 300 492 292" stroke="rgba(111,220,240,.55)" stroke-width="2.4"/>
+            <path d="M492 292 C 506 303 522 304 536 300" stroke="rgba(111,220,240,.8)" stroke-width="2.8"/>
+            <path d="M536 300 C 534 282 529 264 524 248" stroke="#6fdcf0" stroke-width="3.6"/>
+          </g>
+        </svg>
+        <div class="vig"></div>
+        <div class="map-pill"><span class="dot"></span>Eastern Kingdoms<span class="sep">·</span><span style="color:#9fe9f6">Route overview</span></div>
+        <div class="zoombar">
+          <div class="zbtn"><svg viewBox="0 0 12 12" stroke="currentColor" stroke-width="1.6"><path d="M2.5 6h7"/></svg></div>
+          <div class="zbtn"><svg viewBox="0 0 12 12" stroke="currentColor" stroke-width="1.4" fill="none"><path d="M2 4.2V2h2.2M10 4.2V2H7.8M2 7.8V10h2.2M10 7.8V10H7.8"/></svg></div>
+          <div class="zbtn"><svg viewBox="0 0 12 12" stroke="currentColor" stroke-width="1.6"><path d="M2.5 6h7M6 2.5v7"/></svg></div>
+          <div class="zpct">100%</div>
+        </div>
+        <div class="pbadge cur" style="left:70%;top:65.9%"><span class="halo"></span>1</div>
+        <div class="pbadge" style="left:76.2%;top:67.7%">2</div>
+        <div class="pbadge" style="left:74.5%;top:56%">3</div>
+        <div class="you" style="left:71.1%;top:71.3%"></div>
+        <div class="you-label" style="left:65%;top:77.5%">YOU</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ 07 ============ -->
+<section class="artboard" id="s07" data-h="980">
+  <div class="cap"><span class="n">07</span><span class="t">Design kit — tokens, type, components, motion</span><span class="s">everything here is drawable with SetColorTexture / masks / 2 small TGAs</span></div>
+  <div class="kit">
+    <h2>Nightglass — design kit</h2>
+    <div class="sub">Deep glass surfaces, one accent from EUI, quiet colour only for meaning. Rounded 9-slice shapes replace flat rectangles.</div>
+
+    <h3>Palette</h3>
+    <div class="swatches">
+      <div class="sw"><div class="c" style="background:linear-gradient(180deg,#9cebf7,#57c7db)"></div><div class="m"><div class="nm">Accent</div><div class="hx">#6FDCF0 (EUI)</div></div></div>
+      <div class="sw"><div class="c" style="background:#e6fbff"></div><div class="m"><div class="nm">Accent ink</div><div class="hx">#06222A</div></div></div>
+      <div class="sw"><div class="c" style="background:linear-gradient(180deg,#181c25,#0a0c12)"></div><div class="m"><div class="nm">Panel</div><div class="hx">#181C25 → #0A0C12</div></div></div>
+      <div class="sw"><div class="c" style="background:linear-gradient(180deg,#242938,#141720)"></div><div class="m"><div class="nm">Card</div><div class="hx">#242938 → #141720</div></div></div>
+      <div class="sw"><div class="c" style="background:#06080c"></div><div class="m"><div class="nm">Inset</div><div class="hx">#06080C 55%</div></div></div>
+      <div class="sw"><div class="c" style="background:#ffffff"></div><div class="m"><div class="nm">Text hi</div><div class="hx">#FFFFFF</div></div></div>
+      <div class="sw"><div class="c" style="background:#dcd9e6"></div><div class="m"><div class="nm">Text mid</div><div class="hx">#DCD9E6</div></div></div>
+      <div class="sw"><div class="c" style="background:#9c96ab"></div><div class="m"><div class="nm">Text lo</div><div class="hx">#9C96AB</div></div></div>
+      <div class="sw"><div class="c" style="background:#8cc47a"></div><div class="m"><div class="nm">Good</div><div class="hx">#8CC47A</div></div></div>
+      <div class="sw"><div class="c" style="background:#e8ae5c"></div><div class="m"><div class="nm">Warn</div><div class="hx">#E8AE5C</div></div></div>
+      <div class="sw"><div class="c" style="background:#e8796c"></div><div class="m"><div class="nm">Danger</div><div class="hx">#E8796C</div></div></div>
+      <div class="sw"><div class="c" style="background:#b79cff"></div><div class="m"><div class="nm">Portal</div><div class="hx">#B79CFF</div></div></div>
+      <div class="sw"><div class="c" style="background:#ffe878"></div><div class="m"><div class="nm">Tracker title</div><div class="hx">#FFE878 (EUI)</div></div></div>
+    </div>
+
+    <h3>Type</h3>
+    <div class="type-row"><span class="spec">21 / bold / 0</span><span style="font-size:21px;font-weight:700">The Deadmines</span></div>
+    <div class="type-row"><span class="spec">13.5 / bold / 12</span><span style="font-size:13.5px;font-weight:700">Shoni the Silent</span><span style="font-size:13.5px;font-weight:700;color:#ffe878">Quest stop — Stormwind City</span></div>
+    <div class="type-row"><span class="spec">12 / regular</span><span style="font-size:12px">Take Underground Assault</span></div>
+    <div class="type-row"><span class="spec">11 / regular</span><span style="font-size:11px;color:#9c96ab">Walk to Stormwind City · 21s</span></div>
+    <div class="type-row" style="border-bottom:none"><span class="spec">10 / bold / +1.35</span><span style="font-size:10px;font-weight:700;letter-spacing:1.35px;color:#6fdcf0">NEXT · 4 STOPS</span></div>
+
+    <h3>Components</h3>
+    <div class="comp-grid">
+      <div class="comp">
+        <div class="cn">Buttons</div>
+        <div class="btnrow">
+          <div class="btn primary">Go pickups</div>
+          <div class="btn outline">Plan pickups</div>
+          <div class="btn quiet">Go hand-ins</div>
+          <div class="btn danger" style="margin-left:0">Cancel journey</div>
+          <div class="btn primary disabled">Pricing…</div>
+        </div>
+        <div class="note">Primary stays the approved dark accent-wash plate with a white label. 30 px tall, 7 px radius, 1 px accent edge.</div>
+      </div>
+      <div class="comp">
+        <div class="cn">Chips &amp; status</div>
+        <div class="btnrow" style="align-items:center">
+          <span class="chip accent"><span class="d acc"></span>Current · Stop 2 — Shoni the Silent</span>
+          <span class="chip accent">ETA 4m 12s</span>
+          <span class="chip neutral">4 stops</span>
+          <span class="chip faint">3 unavailable</span>
+        </div>
+        <div class="note">Replaces the "·"-joined status line. Drops zero counts, singular "1 stop", "Planning…" while pricing.</div>
+      </div>
+      <div class="comp">
+        <div class="cn">Stop medallions</div>
+        <div class="mrow">
+          <div class="med cur" style="background:linear-gradient(180deg,#9cebf7,#5ccbde);color:#06222a;box-shadow:0 0 0 3px rgba(111,220,240,.16),0 0 16px rgba(111,220,240,.6)">1</div>
+          <div class="med">2</div>
+          <div class="med done">✓</div>
+          <div style="opacity:.55"><div class="med" style="box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.1)">4</div></div>
+        </div>
+        <div class="note">Turned with the portrait alpha mask, as today. Number in accent ink on the live stop; no bitmap rings.</div>
+      </div>
+      <div class="comp">
+        <div class="cn">Map pieces</div>
+        <div style="display:flex;align-items:center;gap:12px">
+          <div class="pbadge cur" style="position:relative;transform:none;left:auto;top:auto"><span class="halo"></span>1</div>
+          <div class="pbadge" style="position:relative;transform:none">2</div>
+          <span class="you" style="position:relative;transform:none;left:auto;top:auto;width:14px;height:14px"></span>
+          <div class="zoombar" style="position:relative;transform:none;left:auto;top:auto;right:auto;bottom:auto">
+            <div class="zbtn"><svg viewBox="0 0 12 12" stroke="currentColor" stroke-width="1.6"><path d="M2.5 6h7"/></svg></div>
+            <div class="zbtn"><svg viewBox="0 0 12 12" stroke="currentColor" stroke-width="1.4" fill="none"><path d="M2 4.2V2h2.2M10 4.2V2H7.8M2 7.8V10h2.2M10 7.8V10H7.8"/></svg></div>
+            <div class="zbtn"><svg viewBox="0 0 12 12" stroke="currentColor" stroke-width="1.6"><path d="M2.5 6h7M6 2.5v7"/></svg></div>
+            <div class="zpct">100%</div>
+          </div>
+        </div>
+        <div class="note">Every leg gets a dark under-stroke so the accent route reads on bright parchment. Hover still rings the hop.</div>
+      </div>
+      <div class="comp">
+        <div class="cn">Motion</div>
+        <div class="flow">
+          <div class="step"><div class="k">PULSE · 1.6 S</div><div class="v">Halo on the live stop (list, map, HUD goal) — alpha 0.35→0.8</div></div>
+          <div class="step"><div class="k">HOVER · 120 MS</div><div class="v">Card border + 1 px lift; map hop highlight; button glow</div></div>
+        </div>
+        <div class="note">Driven by the existing 0.5 s ticker and C_Timer — no per-frame OnUpdate work.</div>
+      </div>
+      <div class="comp">
+        <div class="cn">Build cost</div>
+        <div class="note" style="margin-top:0;font-size:10.5px;line-height:1.6;color:var(--text-2)">
+          Shell + cards + chips + footer: one 64×64 rounded 9-slice TGA in <b>Media/</b> (baked by <code>dev/tools</code>), tinted with SetVertexColor. Everything else is SetColorTexture, masks and atlas icons already available.<br>
+          Fallback: if the TGA is missing the code draws today's square plates.
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<script>
+  (function(){
+    var p = new URLSearchParams(location.search);
+    var only = p.get("only");
+    if (only) {
+      document.querySelectorAll(".artboard").forEach(function(s){
+        if (s.id !== only) s.parentNode.removeChild(s);
+      });
+    }
+  })();
+</script>
+</body>
+</html>
