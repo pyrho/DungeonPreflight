@@ -44,6 +44,12 @@ df-corner.tga
     drawn at the four map corners (texcoord-flipped) so the map card reads with
     rounded corners like the mockup.
 
+df-motif-a.tga / df-motif-b.tga
+    960x486 32-bit uncompressed TGAs, the mockup empty-state `.hero svg.motif`
+    decorations at their CSS opacity (.5): a 2px dashed route curve (dash 2,
+    gap 9, round caps) and three node circles, baked per artboard (a = no
+    dungeon selected, b = dungeon selected with no plan yet).
+
 df-dot.tga
     32x32 32-bit uncompressed TGA, white filled disc (radius 42% of the box,
     4x4 supersampled). Used for the 5px map-pill dot: df-disc's near-full-box
@@ -503,6 +509,119 @@ def flame_tga_bytes(size=64, stroke=1.3, ss=3):
     return header + bytes(body)
 
 
+MOTIF_W, MOTIF_H = 960, 486
+
+
+def _motif_cubic(p0, c1, c2, p1, n=180):
+    pts = []
+    for i in range(n + 1):
+        t = i / n
+        u = 1 - t
+        pts.append((
+            u * u * u * p0[0] + 3 * u * u * t * c1[0] + 3 * u * t * t * c2[0] + t * t * t * p1[0],
+            u * u * u * p0[1] + 3 * u * u * t * c1[1] + 3 * u * t * t * c2[1] + t * t * t * p1[1]))
+    return pts
+
+
+def _stamp_disc(grid, gw, gh, ss, cx, cy, r):
+    r2 = r * r
+    x0 = max(0, int((cx - r - 1) * ss))
+    x1 = min(gw - 1, int((cx + r + 1) * ss) + 1)
+    y0 = max(0, int((cy - r - 1) * ss))
+    y1 = min(gh - 1, int((cy + r + 1) * ss) + 1)
+    for py in range(y0, y1 + 1):
+        dy = (py + 0.5) / ss - cy
+        dy2 = dy * dy
+        row = py * gw
+        for px in range(x0, x1 + 1):
+            dx = (px + 0.5) / ss - cx
+            if dx * dx + dy2 <= r2:
+                grid[row + px] = 1
+
+
+def _downsample(grid, w, h, ss):
+    """2x2 (ss x ss) box filter -> per-pixel coverage 0..1 as float list."""
+    out = [0.0] * (w * h)
+    inv = 1.0 / (ss * ss)
+    gw = w * ss
+    i = 0
+    for y in range(h):
+        for x in range(w):
+            acc = 0
+            for sy in range(ss):
+                row = (y * ss + sy) * gw + x * ss
+                for sx in range(ss):
+                    acc += grid[row + sx]
+            out[i] = acc * inv
+            i += 1
+    return out
+
+
+def _dash_path_coverage(width, height, pts_list, on=2.0, off=9.0, radius=1.0, ss=2):
+    gw, gh = width * ss, height * ss
+    grid = bytearray(gw * gh)
+    period = on + off
+    for pts in pts_list:
+        acc = 0.0
+        prev = pts[0]
+        for cur in pts[1:]:
+            seg = math.hypot(cur[0] - prev[0], cur[1] - prev[1])
+            steps = max(1, int(seg / 0.25))
+            for k in range(steps):
+                t = (k + 0.5) / steps
+                d = acc + seg * t
+                if (d % period) <= on:
+                    _stamp_disc(grid, gw, gh, ss,
+                                prev[0] + (cur[0] - prev[0]) * t,
+                                prev[1] + (cur[1] - prev[1]) * t, radius)
+            acc += seg
+            prev = cur
+    return _downsample(grid, width, height, ss)
+
+
+def _circle_coverage(width, height, cx, cy, r, ss=2):
+    gw, gh = width * ss, height * ss
+    grid = bytearray(gw * gh)
+    _stamp_disc(grid, gw, gh, ss, cx, cy, r)
+    return _downsample(grid, width, height, ss)
+
+
+def _blend(a, b):
+    return 1.0 - (1.0 - a) * (1.0 - b)
+
+
+def motif_tga_bytes(kind):
+    """Empty-state hero motif (dashed route + 3 nodes) with final CSS alpha."""
+    W, H = MOTIF_W, MOTIF_H
+    if kind == "a":
+        paths = [_motif_cubic((40, 360), (240, 300), (300, 180), (500, 150))
+                 + _motif_cubic((500, 150), (660, 128), (790, 190), (930, 120))[1:]]
+        path_a = 0.14 * 0.5
+        nodes = [(180, 331, 4, 0.16 * 0.5), (500, 150, 5, 0.22 * 0.5), (760, 164, 4, 0.16 * 0.5)]
+    else:
+        paths = [_motif_cubic((90, 120), (260, 180), (320, 300), (520, 340))
+                 + _motif_cubic((520, 340), (660, 366), (800, 330), (900, 372))[1:]]
+        path_a = 0.12 * 0.5
+        nodes = [(300, 214, 4, 0.16 * 0.5), (520, 340, 5, 0.20 * 0.5), (760, 350, 4, 0.16 * 0.5)]
+    cov = _dash_path_coverage(W, H, paths)
+    alpha = [c * path_a for c in cov]
+    for cx, cy, r, na in nodes:
+        cc = _circle_coverage(W, H, cx, cy, r)
+        for i in range(len(alpha)):
+            if cc[i] > 0:
+                alpha[i] = _blend(alpha[i], cc[i] * na)
+    header = struct.pack("<BBBHHBHHHHBB", 0, 0, 2, 0, 0, 0, 0, 0, W, H, 32, 0x28)
+    body = bytearray(W * H * 4)
+    i = 0
+    for a in alpha:
+        body[i] = 255
+        body[i + 1] = 255
+        body[i + 2] = 255
+        body[i + 3] = int(round(min(1.0, a) * 255.0))
+        i += 4
+    return header + bytes(body)
+
+
 def dot_tga_bytes(size=32, radius_frac=0.42, ss=4):
     header = struct.pack("<BBBHHBHHHHBB", 0, 0, 2, 0, 0, 0, 0, 0, size, size, 32, 0x28)
     body = bytearray(size * size * 4)
@@ -701,7 +820,9 @@ def main(argv):
         for fname, data in (("df-mapvig.tga", mapvig_tga_bytes()), ("df-you.tga", you_tga_bytes()),
                             ("df-ring.tga", ring_tga_bytes()), ("df-halo.tga", halo_tga_bytes()),
                             ("df-flame.tga", flame_tga_bytes()),
-                            ("df-dot.tga", dot_tga_bytes())):
+                            ("df-dot.tga", dot_tga_bytes()),
+                            ("df-motif-a.tga", motif_tga_bytes("a")),
+                            ("df-motif-b.tga", motif_tga_bytes("b"))):
             fpath = os.path.join(MEDIA, fname)
             try:
                 with open(fpath, "rb") as fh:
@@ -733,7 +854,9 @@ def main(argv):
                        ("df-mapvig.tga", mapvig_tga_bytes()), ("df-you.tga", you_tga_bytes()),
                        ("df-ring.tga", ring_tga_bytes()), ("df-halo.tga", halo_tga_bytes()),
                        ("df-flame.tga", flame_tga_bytes()),
-                       ("df-dot.tga", dot_tga_bytes())):
+                       ("df-dot.tga", dot_tga_bytes()),
+                       ("df-motif-a.tga", motif_tga_bytes("a")),
+                       ("df-motif-b.tga", motif_tga_bytes("b"))):
         apath = os.path.join(MEDIA, name)
         with open(apath, "wb") as fh:
             fh.write(data)

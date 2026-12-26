@@ -154,6 +154,8 @@ U.youPath = ADDON_TEXTURE_DIR .. "df-you"
 U.ringPath = ADDON_TEXTURE_DIR .. "df-ring"
 U.haloPath = ADDON_TEXTURE_DIR .. "df-halo"
 U.flamePath = ADDON_TEXTURE_DIR .. "df-flame"
+U.motifAPath = ADDON_TEXTURE_DIR .. "df-motif-a"
+U.motifBPath = ADDON_TEXTURE_DIR .. "df-motif-b"
 U.dotPath = ADDON_TEXTURE_DIR .. "df-dot"
 -- Mockup geometry (CSS px == game UI px at the 960x560 shell).
 U.GEO = {
@@ -1863,18 +1865,35 @@ local function render()
         if U.dividerTex then U.dividerTex:Hide() end
         -- Crest: soft halo plate, accent-washed rounded tile, the addon logo.
         U.stats.heroCrest = true
+        -- .hero svg.motif: 960x486 baked dashed route + nodes (opacity .5
+        -- baked into df-motif-a / df-motif-b; a = no dungeon, b = no plan).
+        local motif = U.texture(frame, "ARTWORK", 0, "heromotif")
+        local okM, resM = false, false
+        if motif.SetTexture then
+            okM, resM = pcall(motif.SetTexture, motif, hasDun and U.motifBPath or U.motifAPath)
+        end
+        if okM and resM ~= false then
+            if motif.ClearAllPoints then motif:ClearAllPoints() end
+            motif:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, -74)
+            motif:SetSize(960, 486)
+            if motif.SetVertexColor then pcall(motif.SetVertexColor, motif, accR, accG, accB, 1) end
+            if motif.Show then motif:Show() end
+        elseif motif.Hide then
+            motif:Hide()
+        end
+        mapPool[#mapPool + 1] = motif
         -- .hero .crest: 64x64 radius 16 at centre, accent ring .40, glow 34px,
         -- 8px accent .05 outer ring, 48x48 logo at +8.
-        U.glow(frame, mapPool, "ARTWORK", 0, "heroglow", 398, 138, 164, 164, accR, accG, accB, 0.34)
-        U.surface(frame, mapPool, "ARTWORK", 1, "heromotif", 440, 182, 80, 80, 20,
+        U.glow(frame, mapPool, "ARTWORK", 0, "heroglow", 398, 144, 164, 164, accR, accG, accB, 0.34)
+        U.surface(frame, mapPool, "ARTWORK", 1, "heromotif", 440, 188, 80, 80, 20,
             accR, accG, accB, 0.05)
-        U.ring(frame, mapPool, "ARTWORK", 4, "herohalo", 448, 190, 64, 64, 16,
+        U.ring(frame, mapPool, "ARTWORK", 4, "herohalo", 448, 196, 64, 64, 16,
             accR, accG, accB, 0.40)
-        U.surfaceGrad(frame, mapPool, "ARTWORK", 3, "herocrest", 450, 192, 60, 60, 14,
+        U.surfaceGrad(frame, mapPool, "ARTWORK", 3, "herocrest", 450, 198, 60, 60, 14,
             accR, accG, accB, 0.20, accR, accG, accB, 0.05)
         local crestLogo = U.texture(frame, "ARTWORK", 4, "icon")
         crestLogo:SetSize(48, 48)
-        crestLogo:SetPoint("TOPLEFT", frame, "TOPLEFT", 456, -198)
+        crestLogo:SetPoint("TOPLEFT", frame, "TOPLEFT", 456, -204)
         if crestLogo.SetTexture then pcall(crestLogo.SetTexture, crestLogo, U.logoPath) end
         mapPool[#mapPool + 1] = crestLogo
         local function heroText(text, hex, size, top, width, weight, spacing, shadow)
@@ -1898,19 +1917,26 @@ local function render()
             ctaLabel = "Plan pickups"
             ctaOnClick = function() Sunken.Begin("before", false) end
         end
-        heroText("DUNGEON PREFLIGHT", accHex, 10, 270, 720, "semibold", 2.2, 0.4)
-        heroText(heroTitle, C.text, 26, 291, 720, "semibold", 0.2, 0.55)
-        heroText(heroBody, C.muted, 12.5, 333, 520, "regular", 0, 0.4)
+        heroText("DUNGEON PREFLIGHT", accHex, 10, 277, 720, "semibold", 2.2, 0.4)
+        heroText(heroTitle, C.text, 26, 300, 720, "semibold", 0.2, 0.55)
+        -- Hero copy: line-height 1.62 (SetSpacing 0.44*size on top of the
+        -- ~1.18 base) and 556px max-width: CSS says 520px, but Inter runs
+        -- wider than the mockup's Liberation Sans and 520 broke both bodies
+        -- one word early; 556 reproduces the mockup's exact line breaks.
+        local heroBodyFs = heroText(heroBody, C.muted, 12.5, 340, 556, "regular", 0, 0.4)
+        if heroBodyFs and heroBodyFs.SetSpacing then
+            pcall(heroBodyFs.SetSpacing, heroBodyFs, 12.5 * 0.44)
+        end
         local PLAY = "\226\150\182 "
         local mfs = U.fontString(frame)
         U.paintText(mfs, PLAY .. ctaLabel, C.text, 12.5, "semibold", 0.2)
         local ctaW = math.max(120, math.floor(U.measure(mfs, PLAY .. ctaLabel)) + 44)
         mapPool[#mapPool + 1] = mfs
         local cta = U.acquire(tostring(frame) .. ":hero:" .. ctaLabel, function()
-            return U.flatButton(frame, PLAY .. ctaLabel, "TOPLEFT", "TOPLEFT", 480 - ctaW / 2, -397, ctaW, 36,
+            return U.flatButton(frame, PLAY .. ctaLabel, "TOPLEFT", "TOPLEFT", 480 - ctaW / 2, -401, ctaW, 36,
                 ctaOnClick, nil, "primary", true)
         end)
-        cta:SetPoint("TOPLEFT", frame, "TOPLEFT", 480 - ctaW / 2, -397)
+        cta:SetPoint("TOPLEFT", frame, "TOPLEFT", 480 - ctaW / 2, -401)
         cta.qrText = "hero:" .. ctaLabel
         if cta.Show then cta:Show() end
         mapPool[#mapPool + 1] = cta

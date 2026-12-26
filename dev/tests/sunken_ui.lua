@@ -633,7 +633,7 @@ do
     end
     assert(hits == 1, "no duplicated status line under the title (hits " .. hits .. ")")
     assert(heroTitleFs, "centred hero title rendered")
-    assert(heroTitleFs._point and heroTitleFs._point[1] == "TOPLEFT" and heroTitleFs._point[5] == -291,
+    assert(heroTitleFs._point and heroTitleFs._point[1] == "TOPLEFT" and heroTitleFs._point[5] == -300,
         "hero title sits centred in the panel body")
     assert(heroTitleFs._color and heroTitleFs._color[1] > 0.95 and heroTitleFs._color[2] > 0.95
         and heroTitleFs._color[3] > 0.95, "hero title is white over the crest")
@@ -652,7 +652,7 @@ local heroCta = emptyButtons["hero:Open Dungeon Journal"]
 assert(heroCta and heroCta.shown == true,
     "single centred hero CTA shown when no dungeon is selected")
 assert(heroCta._qrStyle == "primary" and heroCta._point[1] == "TOPLEFT"
-    and math.abs(heroCta._point[4] - (480 - heroCta._w / 2)) < 0.01 and heroCta._point[5] == -397,
+    and math.abs(heroCta._point[4] - (480 - heroCta._w / 2)) < 0.01 and heroCta._point[5] == -401,
     "hero CTA is one centred primary button")
 assert(heroCta._qrLabel and heroCta._qrLabel._color and heroCta._qrLabel._color[1] > 0.9,
     "hero CTA label is white, not black text")
