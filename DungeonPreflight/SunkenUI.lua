@@ -3981,18 +3981,19 @@ local function buildDJIconButton(parent)
     glow:SetSize(51, 51)
 
     local fillPlates, ringPlates = {}, {}
-    local function mkGet(dest, sub)
+    local function mkGet(dest, sub, layer)
         return function(i)
             local t = dest[i]
             if not t then
-                t = b:CreateTexture(nil, "BACKGROUND", nil, sub)
+                t = b:CreateTexture(nil, layer or "BACKGROUND", nil, sub)
                 dest[i] = t
             end
             return t
         end
     end
-    local fillGet = mkGet(fillPlates, 1)
-    local ringGet = mkGet(ringPlates, 2)
+    local fillGet = mkGet(fillPlates, 1, "BACKGROUND")
+    -- ring above the ARTWORK logo so the accent outline frames the full-tile mark
+    local ringGet = mkGet(ringPlates, 2, "OVERLAY")
 
     local logo = b:CreateTexture(nil, "ARTWORK", nil, 2)
     local hasLogo = false
