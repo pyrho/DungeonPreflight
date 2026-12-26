@@ -1,5 +1,20 @@
 # Dungeon Preflight — handoff (was Quest Route until 0.8.61-dev)
 
+> **0.8.81-dev — 2026-12-26: merge `ui-improvements` into master (UI review items + DJ 4.0.x support in one build).**
+> The seven UI-review items from 2026-12-25 existed only as uncommitted edits in the `ui-improvements` worktree
+> (its own 0.8.79-dev zip, 299,096 bytes, `b96c0282…`) and collided with the DJ 4.0.x 0.8.79-dev build from
+> master; master's 0.8.79/0.8.80 builds did not carry them. Committed the worktree as `b76a310`, merged into
+> master (`--no-ff`, conflict resolved: toc 0.8.81-dev, HANDOFF keeps both sections), removed the worktree and
+> branch. The zip now carries both sets: DJ 4.x support + `addon=` probe line + `djRoute` notice, and the UI
+> items (status `Current: Stop N — <npc>` + owned-PathLab ETA, accent current card, map legend line, LOCKED
+> sublines, HUD first objective white). Gate on the merged tree: 20 Lua suites, Lua 5.1 parse, foreverrules OK,
+> wowlua PASS=5 FAIL=0 SKIPPED=2. Zip `DungeonPreflight-0.8.81-dev.zip` 299,864 bytes, SHA-256
+> `5d778f82da665a5eec75da2ced5f4a6023eb05aacb29cc3395dbbf1fdca71838`.
+> **Probe owed:** install 0.8.81-dev over DJ 4.0.1, `/reload`, `/dp probe` first line must read `addon=0.8.81-dev`,
+> the DungeonJournal line `DungeonJournal=4.0.1 …`, and a `djRoute=` line. UI: `Plan pickups` then Go pickups —
+> status shows `Current: Stop N — <npc>` + ETA, current card accent-highlighted, legend line under the map,
+> LOCKED sublines, HUD first objective white. Re-bless the `hud-plan` wowlua screenshot golden on the game PC.
+
 > **0.8.80-dev — 2026-12-26: `/dp probe` now states the loaded addon version.** First probe line is
 > `QR PROBE addon=<version> build=<client>/<build> ...` (read from `C_AddOns.GetAddOnMetadata(addonName,"Version")`,
 > `GetAddOnMetadata` fallback). Reason: after 0.8.79-dev was handed over, a probe paste still printed the OLD
@@ -39,8 +54,8 @@
 > `Plan pickups` on Deadmines: an in-progress Defias Brotherhood (142) should now route to the Defias Messenger
 > at Westfall 45,69 (DJ 4.0.1 pins it; 3.x left the objective unknown). Optional: turn DJ's route on, press
 > `Go pickups`, expect the one-line note about two arrows.
-> Cross-session: the unmerged `ui-improvements` worktree draft also says 0.8.79-dev — on rebase it must bump
-> to 0.8.80-dev.
+> Cross-session: the `ui-improvements` worktree draft also used 0.8.79-dev; merged into master for 0.8.81-dev
+> (see top section).
 
 > **Probes dismissed, 2026-12-26:** the player dismissed the owed in-game probes for 0.8.75 / 0.8.76 / 0.8.77 /
 > 0.8.78-dev. Treat them as closed (not verified in game) — do not re-ask for them; a future build needs its own
