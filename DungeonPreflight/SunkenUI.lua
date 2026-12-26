@@ -2769,7 +2769,7 @@ local function render()
     curPlotW, curPlotH = plotW, plotH
     -- .mapcard box-shadow: 0 14px 34px rgba(0,0,0,.5), on the panel frame so
     -- it renders above the shell background and below the map scroll child.
-    U.glow(frame, mapPool, "BACKGROUND", 0, "mapshadow", 400, 86, 560, 366, 0, 0, 0, 0.50)
+    U.glow(frame, mapPool, "BACKGROUND", 0, "mapshadow", 396, 86, 564, 368, 0, 0, 0, 0.65)
     -- .mapcard::after: baked radial + top/bottom linear vignette (df-mapvig.tga)
     -- stretched over the 536x338 card.
     do
@@ -3144,7 +3144,7 @@ local function render()
         for i, item in ipairs(swatches) do
             local function swTex(role, ox, w, h, r, g, b, a)
                 local t = U.texture(mapHolder, "ARTWORK", 1, "lg" .. i .. role)
-                t:SetPoint("TOPLEFT", mapHolder, "TOPLEFT", lx + ox, -(mapY + 6))
+                t:SetPoint("TOPLEFT", mapHolder, "TOPLEFT", lx + ox, -(mapY + 5))
                 t:SetSize(w, h)
                 t:SetColorTexture(r, g, b, a)
                 mapPool[#mapPool + 1] = t
@@ -3164,7 +3164,7 @@ local function render()
             end
             local lfs = U.fontString(mapHolder)
             lfs:SetJustifyH("LEFT")
-            U.place(lfs, "LEFT", mapHolder, "TOPLEFT", lx + 28, -(mapY + 6))
+            U.place(lfs, "LEFT", mapHolder, "TOPLEFT", lx + 28, -(mapY + 5))
             U.paintText(lfs, item.label, C.dim, 10.5, "regular", 0, 0.35)
             mapPool[#mapPool + 1] = lfs
             lx = lx + 28 + math.floor(U.measure(lfs, item.label) * 0.84) + 14
