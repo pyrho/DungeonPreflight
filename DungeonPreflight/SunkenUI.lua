@@ -4001,7 +4001,7 @@ local function buildDJIconButton(parent)
         hasLogo = ok and res ~= false
     end
     if not hasLogo and logo.SetColorTexture then logo:SetColorTexture(1, 0.82, 0.27, 1) end
-    logo:SetSize(18, 18)
+    logo:SetSize(20, 20)
     logo:SetPoint("CENTER", b, "CENTER", 0, 0)
 
     local function showAll(list)
