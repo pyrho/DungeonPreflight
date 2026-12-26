@@ -5,7 +5,7 @@ UnitLevel=function() return 50 end
 UnitFactionGroup=function() return 'Alliance' end
 UnitClass=function() return 'Test', 'HUNTER', 3 end
 GetTime=function() return 0 end
-C_AddOns={GetAddOnMetadata=function() return '3.0.14' end}
+C_AddOns={GetAddOnMetadata=function(addon, field) if addon=='DungeonPreflight' then return '9.9.9-test' end return '3.0.14' end}
 C_Map={GetBestMapForUnit=function() return 101 end,
  GetPlayerMapPosition=function() return {GetXY=function() return .1,.2 end} end,
  GetMapInfo=function(id) return {name='Map '..id} end}
@@ -62,7 +62,9 @@ messages={}
 SlashCmdList.DUNGEONPREFLIGHT('probe')
 assert(table.concat(messages,'\n'):find('QR PROBE djRoute=true',1,true),
     'probe must report whether DungeonJournal own route is on for the selected dungeon')
-print('ok   probe reports DungeonJournal 4.x route state')
+assert(table.concat(messages,'\n'):find('QR PROBE addon=9.9.9-test',1,true),
+    'probe first line must state the loaded DungeonPreflight version so old installs are visible')
+print('ok   probe reports DungeonJournal 4.x route state and the loaded addon version')
 
 done[1000] = true
 active = {}

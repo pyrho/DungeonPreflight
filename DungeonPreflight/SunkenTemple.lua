@@ -905,8 +905,20 @@ function Sunken.Probe()
     local api = ns.API()
     local nav = ns.Nav
     local pathlab = nav and nav.PathLab()
-    ns.Print("QR PROBE build=%s/%s date=%s interface=%s routing=%s.%s engine=%s PathLab=%s Estimate=%s Navigate=%s",
-        tostring(version), tostring(build), tostring(buildDate), tostring(interface),
+    local ownVersion
+    do
+        local cAddOns = _G.C_AddOns
+        if type(cAddOns) == "table" and type(cAddOns.GetAddOnMetadata) == "function" then
+            local ok, v = pcall(cAddOns.GetAddOnMetadata, addonName, "Version")
+            if ok and type(v) == "string" and v ~= "" then ownVersion = v end
+        end
+        if not ownVersion and type(_G.GetAddOnMetadata) == "function" then
+            local ok, v = pcall(_G.GetAddOnMetadata, addonName, "Version")
+            if ok and type(v) == "string" and v ~= "" then ownVersion = v end
+        end
+    end
+    ns.Print("QR PROBE addon=%s build=%s/%s date=%s interface=%s routing=%s.%s engine=%s PathLab=%s Estimate=%s Navigate=%s",
+        tostring(ownVersion), tostring(version), tostring(build), tostring(buildDate), tostring(interface),
         tostring(api and api.version), tostring(api and api.minor),
         tostring(nav and nav.TravelReady and nav.TravelReady()), tostring(pathlab and pathlab.version),
         tostring(api and type(api.Estimate)), tostring(api and type(api.NavigateRoute)))

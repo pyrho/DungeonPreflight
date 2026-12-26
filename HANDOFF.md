@@ -1,5 +1,19 @@
 # Dungeon Preflight — handoff (was Quest Route until 0.8.61-dev)
 
+> **0.8.80-dev — 2026-12-26: `/dp probe` now states the loaded addon version.** First probe line is
+> `QR PROBE addon=<version> build=<client>/<build> ...` (read from `C_AddOns.GetAddOnMetadata(addonName,"Version")`,
+> `GetAddOnMetadata` fallback). Reason: after 0.8.79-dev was handed over, a probe paste still printed the OLD
+> refusal text (`JournalData: DungeonJournal 4.0.1 is not supported (requires 3.x; tested 3.0.14)`) and no
+> `djRoute=` line — an older install was still loaded in the client, and the probe had no way to say which build
+> answered. Now `addon=` makes that immediate. `journal_flow.lua` asserts both the `djRoute` probe line and
+> `QR PROBE addon=<version>`.
+> Gate: 20 suites + foreverrules OK, wowlua PASS=5 FAIL=0 SKIPPED=2. Zip `DungeonPreflight-0.8.80-dev.zip`
+> 298,529 bytes, SHA-256 `d3a7e967807cbe1f69595e13b54e87a2e2adeb2bbf7d40400d6d5e27642d6d2c`.
+> **Probe owed:** install over DJ 4.0.1, `/reload`, `/dp probe` first line must read `addon=0.8.80-dev` and the
+> DungeonJournal line `DungeonJournal=4.0.1 candidates=...`; if `addon=` shows an older number the client is still
+> loading the previous folder (check `_forever_\Interface\AddOns\` for a leftover `QuestRoute` folder and that
+> `DungeonPreflight\DungeonPreflight.toc` says `## Version: 0.8.80-dev`).
+
 > **DungeonJournal 4.0.x compatibility — 2026-12-26 (0.8.79-dev; checked against real DJ 4.0.1 data):**
 > Cause: DungeonJournal updated to 4.0.1 (Forever zip `DungeonJournal4.0.1-forever.zip`, mirror release
 > 2026.12.26.00.56). `JournalData` refused any major other than 3 (`SUPPORTED_MAJOR = 3`), so every Read failed
