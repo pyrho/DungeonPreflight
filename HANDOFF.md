@@ -1,5 +1,21 @@
 # Dungeon Preflight — handoff (was Quest Route until 0.8.61-dev)
 
+> **0.8.88-dev — 2026-12-26: real gradients + panel is fully self-styled (EUI only styles the HUD).**
+> The player's report: "surfaces are flat" and "drop the EUI constraint and only style the HUD using EUI". Both answered:
+> - **EUI dropped for the main panel.** `SunkenUI.lua` no longer reads EUI colours/fonts or registers with `EllesmereUI.RegisterSkin`: `accent()` is the fixed Nightglass token **#6FDCF0** (111,220,240), `panelColor()` is the mockup panel dark, `skinFont` is a no-op, `flatButton`/`iconButton` draw their own regions (no `skin.Button` keep list), the DJ injection button uses its own tooltip. Only `Hud.lua` keeps its EUI quest-tracker styling. `Skin()` now returns nil. Tests updated: `skinCalls` must stay empty; primary button asserted by gradient stops.
+> - **Gradients everywhere the mockup CSS has them** (all vertical = CSS `linear-gradient(180deg, top, bottom)`; `U.gradient` contract is stop1=TOP/LEFT, stop2=BOTTOM/RIGHT and swaps for VERTICAL because the engine puts the minimum colour at the bottom):
+>   - **Cards** `U.surfaceGrad` (9-slice, middle-row slices white-vertex + `SetGradient`): `.card` rgba(36,41,56,.86)→rgba(20,23,32,.90), `.card.cur` rgba(58,82,92,.66)→rgba(18,24,32,.93), `.card.muted` rgba(26,29,40,.62)→rgba(16,18,26,.70); dropped-shadow `df-glow` black .40 under normal cards, accent glow .18 + rail glow .60 on the live card; hover `tint(+0.045)` re-gradients both stops.
+>   - **Tip** rgba(46,60,72,.62)→rgba(18,24,32,.86); tile fill accent .12 + ring .35. **Inset.warn** rgba(60,44,18,.32)→rgba(24,18,10,.40); slate inset flat rgba(6,8,12,.55).
+>   - **Buttons**: primary fill gradient accent .30→.16 (hover .42→.24, disabled ×.38) + ring accent .62 + 20px accent glow; outline accent .07/ring .45; quiet white .06/.09; danger (232,121,108) .10/.42.
+>   - **Medallion (.card.cur .med)** and **map badge (.pbadge.cur)** gradient discs `#9cebf7→#5ccbde` / `#9cebf7→#57c7db` (`U.discGrad`); dim badge `#0e1118` + white .14 ring.
+>   - **Map vignette**: new baked **`Media/df-mapvig.tga`** (268×169 → stretched 536×338): radial rgba(3,5,9,.58) from 52% + top rgba(4,6,10,.55) to 20% + bottom .60 from 76% (replaces the 4 flat strips).
+>   - **Player dot**: new baked **`Media/df-you.tga`** (64×64 radial: white 0–34%, accent 36–58%, accent .25 60–100%) drawn 18px + 34px glow.
+>   - Header logo tile accent .16→.04; hero crest accent .20→.05; chip-dot and NOW-pill accent glows.
+> - **Why it looked flat before:** the panel was still EUI-skinned (whose look override won), most "gradients" were single flat `SetColorTexture` washes, the 4 vignette strips were flat because VERTICAL `SetGradient` was passed top-first, and `U.paintText`/`skinFont` routed through EUI's font primitive.
+> - **Goldens:** re-blessed v13 on the game PC (PASS=7 FAIL=0) — card interior now reads 43,61,73 → 24,35,43 top→bottom, map top edge 148,90,13 → 73,46,11 while the centre is unchanged (vignette). `scratch/goldens/v13-vs-mock.png`.
+> - **Gate:** 21 Lua suites, luac5.1 (render() still exactly 60 upvalues), foreverrules, wowlua PASS=5 FAIL=0 SKIPPED=2. Zip `DungeonPreflight-0.8.88-dev.zip` (size/SHA in the delivery message). `dev/tools/make_textures.py --check` covers df-mapvig/df-you.
+> - **Probe owed (game PC):** install 0.8.88-dev, `/dp`: card/tip/inset/button gradients smooth (not banded), primary button glow not blown out, map vignette, medallion/badge gradients, YOU dot; HUD unchanged and still EUI-accented.
+
 > **0.8.87-dev — 2026-12-26: mockup pixel-parity rebuild (960×560 shell baked from the CSS, CSS geometry everywhere).**
 > Rebuilt the Nightglass layout from `docs/ui-refresh/mockup.html` CSS values (1 CSS px = 1 UI px at the 960×560 frame):
 > - **Shell:** new baked **`Media/df-shell.tga`** (960×560, TGA byte order BGA! — the first bake had R/B swapped and the cyan accent line came out gold): rounded rect r12 AA, gradient #181c25→#11141c(46%)→#0a0c12, radial accent tint (900×380 at 82% 8%, α .07→0 at 60%), 1px inset white .07 ring, 2px top line accent .9→.55@22%→0@72%. `render()` draws that one texture (flat fallback when SetTexture fails; square switch still via `ui.round`).
