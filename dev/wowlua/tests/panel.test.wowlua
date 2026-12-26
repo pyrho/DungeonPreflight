@@ -179,6 +179,72 @@ local function planRenders()
     expect(hasText(panel(), "WARNINGS")).toBe(true)
 end
 
+local function clearDungeonAndPlan()
+    ns().SunkenTemple.lastPlan, ns().SunkenTemple.lastActions,
+    ns().SunkenTemple.lastForecast, ns().SunkenTemple.lastHearth = nil, nil, nil, nil
+    ns().SunkenTemple.currentDungeon = nil
+    local db = _G["DungeonPreflightDB"]
+    if type(db) == "table" then
+        db.dungeon = nil
+        db.savedState = nil
+    end
+end
+
+local function restoreRealMap()
+    if type(realC_Map.GetMapInfo) == "function" then
+        C_Map.GetMapInfo = realC_Map.GetMapInfo
+        C_Map.GetMapRectOnMap = realC_Map.GetMapRectOnMap
+        C_Map.GetMapArtLayers = realC_Map.GetMapArtLayers
+        C_Map.GetMapArtLayerTextures = realC_Map.GetMapArtLayerTextures
+    end
+end
+
+@test("empty state: no dungeon selected shows the Pick a dungeon hero")
+local function heroNoDungeon()
+    clearDungeonAndPlan()
+    mock.slash("/dp")
+    ns().SunkenUI.Refresh()
+    expect(#mock.errors()).toBe(0)
+    expect(hasText(panel(), "Pick a dungeon")).toBe(true)
+    expect(hasText(panel(), "Open Dungeon Journal")).toBe(true)
+    expect(hasText(panel(), "No plan yet")).toBe(false)
+    expect(hasText(panel(), "HEARTHSTONE")).toBe(false)
+end
+
+@test("screenshot: empty state — no dungeon selected")
+local function shotHeroNoDungeon()
+    clearDungeonAndPlan()
+    mock.slash("/dp")
+    restoreRealMap()
+    ns().SunkenUI.Refresh()
+    expect(panel()).toMatchScreenshot("panel-hero-no-dungeon")
+    expect(#mock.errors()).toBe(0)
+end
+
+@test("empty state: dungeon selected with no plan shows the No plan yet hero")
+local function heroNoPlan()
+    clearDungeonAndPlan()
+    ns().SunkenTemple.SetDungeon("Sunken Temple")
+    mock.slash("/dp")
+    ns().SunkenUI.Refresh()
+    expect(#mock.errors()).toBe(0)
+    expect(hasText(panel(), "No plan yet")).toBe(true)
+    expect(hasText(panel(), "Plan pickups")).toBe(true)
+    expect(hasText(panel(), "Pick a dungeon")).toBe(false)
+    expect(hasText(panel(), "HEARTHSTONE")).toBe(false)
+end
+
+@test("screenshot: empty state — dungeon selected, no plan yet")
+local function shotHeroNoPlan()
+    clearDungeonAndPlan()
+    ns().SunkenTemple.SetDungeon("Sunken Temple")
+    mock.slash("/dp")
+    restoreRealMap()
+    ns().SunkenUI.Refresh()
+    expect(panel()).toMatchScreenshot("panel-hero-no-plan")
+    expect(#mock.errors()).toBe(0)
+end
+
 @test("screenshot: panel with mock plan at 2560x1440 / UI scale 0.65")
 local function shot()
     mockPlan()
@@ -194,4 +260,8 @@ local function shot()
     expect(#mock.errors()).toBe(0)
 end
 
-if not machine.clientTextures then skip(machine.pixelReason)(shot) end
+if not machine.clientTextures then
+    skip(machine.pixelReason)(shot)
+    skip(machine.pixelReason)(shotHeroNoDungeon)
+    skip(machine.pixelReason)(shotHeroNoPlan)
+end
