@@ -237,6 +237,14 @@ U.texture = function(parent, layer, sublevel, role)
     tex.qrHighlight = nil
     return tex
 end
+-- A pooled texture that will carry only a SetGradient: it needs a base
+-- colour (white) first, otherwise the engine has no quad to shade and the
+-- gradient never draws (nor does the real client draw a texture-less region).
+U.gradTex = function(parent, layer, sublevel, role)
+    local t = U.texture(parent, layer, sublevel, role)
+    if t.SetColorTexture then t:SetColorTexture(1, 1, 1, 1) end
+    return t
+end
 U.fontString = function(parent)
     local fs = U.acquire(tostring(parent) .. ":font", function()
         return parent:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -359,6 +367,7 @@ U.surfaceGrad = function(parent, pool, layer, sublevel, role, x, y, w, h, corner
     local tex = get(1)
     tex:SetPoint("TOPLEFT", parent, "TOPLEFT", x, -y)
     tex:SetSize(w, h)
+    tex:SetColorTexture(1, 1, 1, 1)
     U.gradient(tex, "VERTICAL", tr, tg, tb, ta, br, bg, bb, ba)
     return "flat"
 end
@@ -530,6 +539,7 @@ local function flatButton(parent, label, point, relPoint, rx, ry, w, h, onClick,
             local fT = fillPlates[1]
             if fT then
                 if grad then
+                    fT:SetColorTexture(1, 1, 1, 1)
                     U.gradient(fT, "VERTICAL", tr, tg, tb, ta, br, bg, bb, ba)
                 else
                     fT:SetColorTexture(tr, tg, tb, ta)
@@ -745,6 +755,7 @@ local function makeScroll(parent, x, y, width, height, showBar)
     thumb:SetHeight(40)
     local thumbTex = thumb:CreateTexture(nil, "ARTWORK")
     thumbTex:SetAllPoints(thumb)
+    thumbTex:SetColorTexture(1, 1, 1, 1)
     U.gradient(thumbTex, "VERTICAL", ar, ag, ab, 0.55, ar, ag, ab, 0.12)
     local thumbH = 40
     local function updateThumb()
@@ -1522,7 +1533,7 @@ local function render()
             U.gradient(hairline, "HORIZONTAL", accR, accG, accB, 0.55 * op, accR, accG, accB, 0.12 * op)
         end
         if not U.state.minimized then
-            local hb = U.texture(frame, "ARTWORK", 0, "hairb")
+            local hb = U.gradTex(frame, "ARTWORK", 0, "hairb")
             hb:SetPoint("TOPLEFT", frame, "TOPLEFT", 572, -73)
             hb:SetSize(372, 1)
             U.gradient(hb, "HORIZONTAL", accR, accG, accB, 0.12 * op, accR, accG, accB, 0.0)
@@ -1757,7 +1768,7 @@ local function render()
             local dr, dg, db = accR, accG, accB
             local segTop = math.floor(U.GEO.divH * 0.30)
             local function vdiv(role, yoff, hh, r1, g1, b1, a1, r2, g2, b2, a2)
-                local t = U.texture(frame, "ARTWORK", 0, role)
+                local t = U.gradTex(frame, "ARTWORK", 0, role)
                 if t.ClearAllPoints then t:ClearAllPoints() end
                 t:SetPoint("TOPLEFT", frame, "TOPLEFT", U.GEO.divX, -(U.GEO.divY + yoff))
                 t:SetSize(1, hh)
@@ -1772,7 +1783,7 @@ local function render()
         end
         -- Footer band (mockup .footer): full-width gradient rise with a
         -- 1px top hairline behind the action buttons.
-        local dock = U.texture(frame, "BACKGROUND", 0, "dock")
+        local dock = U.gradTex(frame, "BACKGROUND", 0, "dock")
         dock:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, -U.GEO.footerY)
         dock:SetSize(U.GEO.W, U.GEO.footerH)
         U.gradient(dock, "VERTICAL", 0.031, 0.039, 0.055, 0.15, 0.020, 0.027, 0.039, 0.72)
@@ -1788,7 +1799,7 @@ local function render()
     -- Mockup .rail: 2x330 accent-gradient connector behind the medallions
     -- at x=22, y=96 (list-local), drawn below every card ground.
     do
-        local rail = U.texture(listHolder, "BACKGROUND", -4, "rail")
+        local rail = U.gradTex(listHolder, "BACKGROUND", -4, "rail")
         rail:SetPoint("TOPLEFT", listHolder, "TOPLEFT", 22, -96)
         rail:SetSize(2, 330)
         U.gradient(rail, "VERTICAL", accR, accG, accB, 0.55, accR, accG, accB, 0.02)
@@ -1897,7 +1908,7 @@ local function render()
             end
         end
         local ruleEnd = U.GEO.listW - (trail and (trailW + 8) or 0)
-        local ul = U.texture(listHolder, "ARTWORK")
+        local ul = U.gradTex(listHolder, "ARTWORK", nil, "secrule")
         ul:SetPoint("TOPLEFT", listHolder, "TOPLEFT", ruleX, -(y + rowH / 2))
         ul:SetSize(math.max(10, ruleEnd - ruleX), 1)
         ul.qrSurface = "section-rule"
@@ -2190,7 +2201,7 @@ local function render()
             CARD_X + 1, topY + 1, CARD_W - 2, h - 2, 7,
             wash[1], wash[2], wash[3], wash[4], wash[5], wash[6], wash[7], wash[8], made)
         if not card._qrMuted then
-            local hl = U.texture(listHolder, "ARTWORK", 0, "cardhl" .. seq)
+            local hl = U.gradTex(listHolder, "ARTWORK", 0, "cardhl" .. seq)
             hl:SetPoint("TOPLEFT", listHolder, "TOPLEFT", CARD_X + 1, -(topY + 1))
             hl:SetSize(CARD_W - 2, 1)
             U.gradient(hl, "HORIZONTAL", 1, 1, 1, card._qrCurrent and 0.09 or 0.05, 1, 1, 1, 0.03)
@@ -3189,7 +3200,7 @@ function Sunken.Open()
         hairline:SetSize(556, 1)
         hairline:SetPoint("TOPLEFT", frame, "TOPLEFT", 16, -73)
         local hr, hg, hb = accent()
-        hairline:SetColorTexture(hr, hg, hb, 0.9)
+        hairline:SetColorTexture(1, 1, 1, 1)
 
         -- Pricing progress: a 2px accent bar under the hairline, filled by
         -- done/total while the planner prices the route.
@@ -3277,6 +3288,7 @@ function Sunken.Open()
         local listFade = listScroll:CreateTexture(nil, "OVERLAY", nil, 6)
         listFade:SetPoint("BOTTOMLEFT", listScroll, "BOTTOMLEFT", 0, 0)
         listFade:SetSize(U.GEO.listW, 60)
+        listFade:SetColorTexture(1, 1, 1, 1)
         U.gradient(listFade, "VERTICAL", 0.039, 0.047, 0.07, 0.0, 0.039, 0.047, 0.07, 0.92)
         U.listFade = listFade
         U.listScroll, U.mapHolder, U.mapScroll = listScroll, nil, nil
