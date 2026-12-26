@@ -457,10 +457,10 @@ end
 -- colour, so the same numbers go to skinFont.
 -- WoW FontStrings have no letter-spacing control (SetSpacing is LINE spacing),
 -- so CSS tracking is emulated with hair spaces (U+200A, ~0.08em) between
--- glyphs: spacing .7-1.24 -> one hair, 1.25-1.99 -> two, >= 2 -> three.
+-- glyphs: spacing .7-1.99 -> one hair, >= 2 -> three.
 U.tracked = function(text, spacing)
     if type(text) ~= "string" or #text < 2 or not spacing or spacing < 0.7 then return text end
-    local n = spacing >= 2.0 and 3 or (spacing >= 1.25 and 2 or 1)
+    local n = spacing >= 2.0 and 3 or 1
     local gap = string.rep("\226\128\138", n)
     local out, i, len = {}, 1, #text
     while i <= len do
@@ -1567,7 +1567,8 @@ local function render()
         U.glow(frame, mapPool, "BACKGROUND", -7, "logoglow", 5, 2, 58, 58, accR, accG, accB, 0.30)
         U.ring(frame, mapPool, "BACKGROUND", -4, "logoting", 16, 13, 36, 36, 9,
             accR, accG, accB, 0.35)
-        local lr, lg, lb = U.shellTint(30)
+        U.surface(frame, mapPool, "BACKGROUND", -6, "logodark", 17, 14, 34, 34, 8,
+            0.045, 0.058, 0.082, 0.55)
         U.surfaceGrad(frame, mapPool, "BACKGROUND", -5, "logoinner", 17, 14, 34, 34, 8,
             accR, accG, accB, 0.16, accR, accG, accB, 0.04)
     end
@@ -2446,11 +2447,11 @@ local function render()
                     CARD_X + 1, tipTop + 1, CARD_W - 2, tipH - 2, 7,
                     46 / 255, 60 / 255, 72 / 255, 0.62, 18 / 255, 24 / 255, 32 / 255, 0.86)
                 local tx, ty = CARD_X + 12, tipTop + 10
-                U.surface(listHolder, listPool, "BACKGROUND", 3, "hearstri", tx - 1, ty - 1,
-                    28, 28, 9, accR, accG, accB, 0.35)
-                -- .tip .hs background rgba(accent,.12)
+                -- .tip .hs background rgba(accent,.12) + inset accent .35 ring
                 U.surface(listHolder, listPool, "BACKGROUND", 4, "hearstattile", tx, ty, 26, 26, 8,
                     accR, accG, accB, 0.12)
+                U.ring(listHolder, listPool, "BACKGROUND", 5, "hearstri", tx - 1, ty - 1,
+                    28, 28, 9, accR, accG, accB, 0.35)
                 U.glow(listHolder, listPool, "ARTWORK", 1, "hearthtileglow", tx + 1, ty + 1,
                     24, 24, accR, accG, accB, 0.35)
                 U.disc(listHolder, listPool, "ARTWORK", 2, "heartdot", tx + 13, ty + 15, 10,
