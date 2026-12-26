@@ -18,6 +18,7 @@ lua5.1 dev/tests/character_state.lua | tail -1
 lua5.1 dev/tests/journal_flow.lua | tail -1
 lua5.1 dev/tests/auto_replan.lua | tail -1
 lua5.1 dev/tests/auto_flow.lua | tail -1
+lua5.1 dev/tests/round.lua | tail -1
 lua5.1 dev/tests/sunken_ui.lua | tail -1
 lua5.1 dev/tests/hud.lua | tail -1
 lua5.1 dev/tests/hearth_hint.lua | tail -1

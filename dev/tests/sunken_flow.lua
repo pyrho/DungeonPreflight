@@ -27,7 +27,7 @@ local db={contractVersion=6,Quest=q,Npc=npc,Object={name=function() end,spawns=f
 GetLibQuestieDB=function() return db end
 ShortestPathForever={API={version=2,minor=18,Estimate=function() return 60 end,
     NavigateRoute=function(owner,stops) sent={owner=owner,stops=stops}; return true end,Cancel=function() return true end}}
-for _,f in ipairs({"Core.lua","Planner.lua","Data.lua","LiveRoute.lua","SunkenTemple.lua","SunkenUI.lua"}) do assert(loadfile("DungeonPreflight/"..f))("DungeonPreflight",ns) end
+for _,f in ipairs({"Core.lua","Planner.lua","Data.lua","LiveRoute.lua","SunkenTemple.lua","Round.lua","SunkenUI.lua"}) do assert(loadfile("DungeonPreflight/"..f))("DungeonPreflight",ns) end
 ns.API=function() return ShortestPathForever and ShortestPathForever.API or nil end
 ns.SunkenTemple.candidates={1446}
 SlashCmdList.DUNGEONPREFLIGHT("st")

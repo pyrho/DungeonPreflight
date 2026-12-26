@@ -25,7 +25,7 @@ jobs:
           set -o pipefail
           for t in run ui travel_contract live_route sunken_source journal_data journal_data_perf questie_supplement \
                    chain_planner character_state journal_flow auto_replan auto_flow \
-                   sunken_ui hud hearth_hint pathlab_nav travel_data travel_engine \
+                   round sunken_ui hud hearth_hint pathlab_nav travel_data travel_engine \
                    travel_context; do
             echo "== $t"
             lua5.1 "dev/tests/$t.lua" | tail -1

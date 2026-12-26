@@ -1,5 +1,56 @@
 # Dungeon Preflight — handoff (was Quest Route until 0.8.61-dev)
 
+> **0.8.83-dev — 2026-12-26: Nightglass UI refresh (approved proposal, branch `feat/ui-refresh-proposal`).**
+> Player approved the Nightglass mockups with all four decisions: rounded glass shell **with an easy square
+> fallback**, split location meta line kept, map zoom toolbar + swatch legend in scope, HUD progress bar yes.
+> - **New `DungeonPreflight/Round.lua`** (`ns.Round.Rect`): one 9-slice rounded plate built from
+>   `Media/df-round.tga` (64×64 white TGA, 16 px corner, baked deterministically by the new
+>   `dev/tools/make_textures.py`), pooled through each caller's texture getter; flat `SetColorTexture`
+>   fallback when the TGA is missing OR `ns.Round.enabled == false`. Added to the toc after `Core.lua`;
+>   `dev/tests/round.lua` (138 checks, in the local gate + CI) covers geometry, fallback and toc order;
+>   direct-loadfile suites (`sunken_ui.lua`, `hud.lua`, `sunken_flow.lua`) load `Round.lua` first.
+> - **Style switch:** `DungeonPreflightDB.ui.round = false` (default true) flips the panel + HUD back to the
+>   flat square look (backdrop 0.90/border restored, single-plate cards/buttons); `render()` syncs it every
+>   draw, so `/run DungeonPreflightDB.ui.round=false` + `/reload` (or just `/reload`) is the whole switch.
+>   Covered by a new `sunken_ui.lua` block (rounded default ↔ square fallback ↔ rounded again).
+> - **`SunkenUI.lua`**: rounded glass shell (edge + fill plates, accent top line, gradient hairline), header
+>   logo tile + 9.5 px `DUNGEON PREFLIGHT` overline + 20 px white title, **status chips** replacing the
+>   dot-joined subtitle (accent ETA/current, neutral counts, green done, faint unavailable; cleared when
+>   hidden), floating action dock + 30 px rounded buttons (primary keeps the dark accent-wash + white label
+>   and the full EUI keep-list of its 9 plate slices), crest hero (halo + tile + 34 px logo, white 26 px
+>   title, same copy/CTA), rounded cards with 1 px top highlight + 3 px accent rail on the live card only,
+>   split title/meta line (`Zone · x,y`), mode-tile travel legs with right-aligned duration pills, section
+>   headings with rounded count pills + fading rules (count text no longer carries ` · `), rounded inset
+>   panels, hearthstone tip card, journey `NOW` pill, map vignette strips + frosted rounded title pill, dark
+>   under-stroke under every route leg, redrawn 30/24 px badges with the live stop carrying a pulsing halo
+>   (existing 0.5 s ticker) + `YOU` pill as a child of the player marker, swatch legend chips + wheel hint,
+>   and an on-map **zoom toolbar** (`zoom:in` / `zoom:reset` / `zoom:out` buttons + % readout) driving the
+>   same zoom/reset helpers as the wheel. `ns.SunkenUI.Stats()` exposes per-render structural facts for tests.
+>   `render()` stayed within Lua 5.1's 60-upvalue limit (new helpers live on `U`; `U.panelColor`, `U.logoPath`).
+> - **`Hud.lua`**: rounded glass card via `ns.Round.Rect` (pooled slices follow every height change), 3 px
+>   accent rail, 12 px accent header + pill-style ETA chip, 2 px step-progress track/fill (STEP i/n, NEXT 1/n,
+>   0 while planning), rounded icon tiles, rounded map inset with goal halo pulse + player dot glow, step
+>   change flash; all header strings/ETA formats/`- ` objectives, EUI Unlock/Edit Mode hooks, drag/save
+>   geometry and the secure mark macro are unchanged (hud.lua tests extended: flat fill, progress fill,
+>   rounded/fallback).
+> - **Tests/gate:** 21 Lua suites (new `round.lua`), `luac5.1` parse of every addon/test file, foreverrules OK,
+>   wowlua PASS=5 FAIL=0 SKIPPED=2 (compile+click layer green; the 2 SKIPs are the screenshot goldens, which
+>   need client textures on the game PC). Zip `DungeonPreflight-0.8.83-dev.zip` 310,839 bytes, SHA-256
+>   `145d25b5380cf2b20a6dacccd63c9e79954cd0b76f565aadf0a0e00647c83535`.
+> - **Not merged / not pushed:** lives on `feat/ui-refresh-proposal` (worktree
+>   `/home/pyrho/projects/questroute-wt-uirefresh`); the proposal itself is commit `4c115f1` in
+>   `docs/ui-refresh/`. Merge + re-bless goldens once the player has seen it in game.
+> **Probe owed:** install `0.8.83-dev` (deployer zip), restart if the folder is new, `/reload`, open the panel
+> with `/dp`: rounded glass panel + logo tile + chips (`estimate …`, `N stops`, `DONE`/`LOCKED` pills), cards
+> with title + `Zone · x,y` meta line, duration pills on legs, zoom toolbar `− reset + 100%` bottom-right of
+> the map (click `+` → zooms, readout changes; `reset` → 100%), swatch legend + `Wheel to zoom …` line, map
+> title pill, `YOU` pill on the player marker, `Go pickups` plate still dark-accent with white label after a
+> loot/calendar update (EUI restrip). Then `/run DungeonPreflightDB.ui.round=false` + `/reload`: square flat
+> shell/cards/buttons (legacy look), set it back to `true` + `/reload`. Hover a stop card → map hop highlight.
+> Start a journey (`Go pickups`): current card shows `NOW` pill, its map badge pulses, HUD shows the 2 px
+> progress bar (i/n) + ETA chip; expand the HUD map (rounded inset, goal halo). Re-bless the `panel-plan` and
+> `hud` wowlua screenshot goldens on the game PC (`BLESS=1 bash dev/wowlua/run.sh`) and look at them.
+
 > **0.8.82-dev — 2026-12-26: HUD reload bug — HUD snapped to the top edge after every `/reload`.**
 > Cause: since 0.8.58 the HUD is anchored `TOP`/`TOP` to UIParent, but every save path (`EUI savePos`,
 > Edit Mode drag, legacy `CENTER` migration) computed the offset from **centre** coordinates as

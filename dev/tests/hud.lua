@@ -39,6 +39,8 @@ EllesmereUI = {
     RegisterUnlockModeListener = function(_, owner, fn) unlockListener = fn end,
     IsUnlockModeActive = function() return euiUnlock end,
     GetAccentColor = function() return 0.22, 0.85, 0.97 end,
+    GetFontPath = function() return "Fonts\\TestFont.ttf" end,
+    GetFontOutlineFlag = function() return "" end,
 }
 -- Blizzard Edit Mode fallback stub.
 local editCallbacks = {}
@@ -98,6 +100,7 @@ local function newObject(kind, template)
     end
     f.GetText = function() return f.text end
     f.SetTextColor = function(_, r, g, b, a) f._color = { r, g, b, a } end
+    f.SetFont = function(_, path, size, flags) f._font = { path, size, flags } end
     f.SetColorTexture = function(_, r, g, b, a)
         assert(type(r) == "number" and type(g) == "number" and type(b) == "number")
         f._rgba = { r, g, b, a or 1 }
@@ -187,6 +190,7 @@ GetRaidTargetIndex = function(unit) return targetMarkers[unit] end
 -- texture (the addon must assign UI-RaidTargetingIcons itself or it renders blank).
 SetRaidTargetIconTexture = function(tex, idx) tex._raidIdx = idx end
 
+assert(loadfile("DungeonPreflight/Round.lua"))("DungeonPreflight", ns)
 assert(loadfile("DungeonPreflight/Hud.lua"))("DungeonPreflight", ns)
 assert(ns.Hud and type(ns.Hud.Refresh) == "function", "Hud module exposed")
 assert(registered.DungeonPreflightHud, "HUD registers with EUI Unlock Mode at load")
@@ -217,8 +221,8 @@ assert(text:find("- Take The Test", 1, true) and text:find("- Turn in Other", 1,
     "step actions listed as objective lines: " .. text)
 assert(text:find("ETA -", 1, true), "no PathLab goal -> dash ETA")
 
--- Tracker styling: flat translucent fill (no backdrop), accent header + 1px
--- header line, golden title, objective lines prefixed "- ".
+-- Nightglass styling: rounded 9px glass card, 3px accent rail, 1px accent
+-- header line, 2px progress track/fill, ETA chip, golden title, objective lines.
 assert(hud.template == nil and hud._bdColor == nil, "no themed backdrop on the HUD")
 local headChild, titleChild, lineTex
 for _, c in ipairs(hud.children) do
@@ -226,24 +230,86 @@ for _, c in ipairs(hud.children) do
     if c.kind == "FontString" and type(c.text) == "string" and c.text:find("Giver - Stormwind", 1, true) then
         titleChild = c
     end
-    if c.kind == "Texture" and c._layer == "BORDER" then lineTex = c end
+    if c.kind == "Texture" and c._layer == "BORDER" and c._h == 1 then lineTex = c end
 end
 assert(headChild and headChild._color and math.abs(headChild._color[1] - 0.22) < 0.001
     and math.abs(headChild._color[2] - 0.85) < 0.001, "header text uses the live EUI accent")
+assert(headChild and headChild._font and headChild._font[2] == 12
+    and type(headChild._font[3]) == "string" and headChild._font[3]:find("BOLD", 1, true),
+    "step header is 12px bold accent")
 assert(titleChild and titleChild._color and math.abs(titleChild._color[1] - 1.0) < 0.001
     and math.abs(titleChild._color[2] - 0.910) < 0.001 and math.abs(titleChild._color[3] - 0.471) < 0.001,
     "step title uses the EUI tracker title gold (#FFE878)")
 assert(lineTex and lineTex._rgba and math.abs(lineTex._rgba[1] - 0.22) < 0.001
     and lineTex._rgba[4] == 1, "1px accent header line under the header row")
-local bgFound = false
-for _, c in ipairs(hud.children) do
-    if c.kind == "Texture" and c._layer == "BACKGROUND" and c._rgba then
-        local r, g, b, a = c._rgba[1], c._rgba[2], c._rgba[3], c._rgba[4]
-        if math.abs(r - 0.035) < 0.001 and math.abs(a - 0.60) < 0.001 then bgFound = true end
+
+local function findSurface(role)
+    for _, c in ipairs(hud.children) do
+        if c.qrSurface == role then return c end
     end
 end
-assert(bgFound, "flat translucent tracker background fill")
-print("ok   preview plan: NEXT step, title, actions, dash ETA")
+local function surfaceCount(role)
+    local shown, total = 0, 0
+    for _, c in ipairs(hud.children) do
+        if c.kind == "Texture" and c.qrSurface == role then
+            total = total + 1
+            if c.shown then shown = shown + 1 end
+        end
+    end
+    return shown, total
+end
+local bgSlices = {}
+for _, c in ipairs(hud.children) do
+    if c.qrSurface == "hudBg" then bgSlices[#bgSlices + 1] = c end
+end
+assert(#bgSlices == 9, "rounded 9-slice glass card background (9 pooled slices)")
+for _, c in ipairs(bgSlices) do
+    assert(c._vcolor and math.abs(c._vcolor[1] - 0.055) < 0.001
+        and math.abs(c._vcolor[2] - 0.06) < 0.001
+        and math.abs(c._vcolor[3] - 0.078) < 0.001
+        and math.abs(c._vcolor[4] - 0.90) < 0.001,
+        "rounded card slices use the Nightglass glass tint")
+end
+local rail = findSurface("accentRail")
+local track, fill = findSurface("progressTrack"), findSurface("progressFill")
+assert(rail and rail._w == 3 and rail._rgba and rail._rgba[4] == 0.95,
+    "3px accent left rail spans the card")
+assert(track and track._h == 2 and fill and fill._h == 2 and fill._w > 0 and fill.shown,
+    "2px progress track and accent fill under the header")
+assert(math.abs(fill._w - 290 / 3) < 0.01,
+    "preview progress fill width = HUD_W * 1/3 (got " .. tostring(fill._w) .. ")")
+local chip
+for _, c in ipairs(hud.children) do
+    if c.kind == "Frame" and c.shown and c._h == 18 then chip = c end
+end
+local chipSlices = 0
+if chip then
+    for _, c in ipairs(chip.children) do
+        if c.qrSurface == "etaChip" and c.shown then chipSlices = chipSlices + 1 end
+    end
+end
+assert(chip and chipSlices == 9 and chip._w > 12, "ETA sits in a rounded pill sized around its text")
+print("ok   preview plan: NEXT step, title, actions, dash ETA, Nightglass glass card")
+
+-- Round/Rect availability: 9 rounded slices when Round is available, one flat
+-- plate when ns.Round.enabled = false or the TGA is missing.
+assert(ns.Round and ns.Round.enabled == true, "Round module loaded and enabled")
+local shown, total = surfaceCount("hudBg")
+assert(shown == 9 and total == 9, "rounded bg slices drawn when Round is available")
+ns.Round.enabled = false
+ns.Round.Reset()
+ns.Hud.Refresh()
+shown, total = surfaceCount("hudBg")
+assert(shown == 1 and total == 9, "single flat plate when ns.Round.enabled = false")
+ns.Round.enabled = true
+ns.Round.Reset()
+ns.Round.available = false -- Round.lua's state when the TGA fails to load
+ns.Hud.Refresh()
+assert(surfaceCount("hudBg") == 1, "missing TGA falls back to one flat plate")
+ns.Round.Reset()
+ns.Hud.Refresh()
+assert(surfaceCount("hudBg") == 9, "rounded bg slices return when the TGA loads")
+print("ok   rounded 9-slice card with flat fallback")
 
 -- 3. Active journey: STEP i/n from the facade, ETA from PathLab's goal.
 api.CurrentStop = function()
@@ -256,6 +322,8 @@ assert(text:find("STEP 2/3", 1, true), "active header STEP i/n: " .. text)
 assert(text:find("Second - Stormwind City 10.0,20.0", 1, true), "active stop matches the plan stop")
 assert(text:find("- Take Second", 1, true), "active stop actions")
 assert(text:find("ETA 1m 36s", 1, true), "PathLab ETA rounded up: " .. text)
+assert(math.abs(fill._w - 290 * 2 / 3) < 0.01 and fill.shown,
+    "active STEP 2/3 progress fill width = HUD_W * 2/3 (got " .. tostring(fill._w) .. ")")
 assert(#tickers >= 1 and not tickers[#tickers].canceled, "1s ticker armed while the journey is live")
 
 goal = { owner = "DungeonPreflight", state = "route", seconds = 45 }
@@ -303,6 +371,7 @@ ns.Hud.Refresh()
 text = hudText()
 assert(hud.shown and text:find("Planning route...", 1, true) and text:find("DUNGEONPREFLIGHT", 1, true),
     "pricing placeholder shown")
+assert(fill._w == 0 and not fill.shown, "progress fill zeroed while planning")
 ns.SunkenTemple.pricing = nil
 ns.Hud.Refresh()
 assert(not hud.shown, "empty state hides the HUD")
@@ -345,8 +414,11 @@ assert(mapBtn.icon and mapBtn.icon._texturePath:find("micromenu\\menu%-map%.png"
     "Map button uses EUI's map icon")
 assert(panelBtn.icon and panelBtn.icon._texturePath:find("micromenu\\menu%-quests%.png"),
     "Panel button uses EUI's quests icon")
-assert(mapBtn._bdColor and math.abs(mapBtn._bdColor[1] - 0.05) < 0.001 and mapBtn._bdColor[4] == 0.65,
-    "idle icon button plate matches EUI Quickdraw")
+assert(mapBtn.qrPlate and mapBtn.qrPlate.qrPlate == true and #mapBtn._qrPlateSlices == 9,
+    "idle icon tile uses a rounded 9-slice plate with the EUI qrPlate keep key")
+assert(mapBtn.qrPlate._vcolor and math.abs(mapBtn.qrPlate._vcolor[1] - 1) < 0.001
+    and math.abs(mapBtn.qrPlate._vcolor[4] - 0.055) < 0.001,
+    "idle icon button plate is white 0.055 glass")
 -- Top edge pinned: expand/shrink changes only the height (grows downwards).
 DungeonPreflightDB.hudPos = { "TOP", "TOP", 12, -150 }
 ns.Hud.Refresh()
@@ -361,26 +433,48 @@ local area
 for _, c in ipairs(hud.children) do
     if c.kind == "Frame" and c._w == 274 and c._h == 170 then area = c end
 end
+local inset, insetSlices, borderSlices = nil, 0, 0
+for _, c in ipairs(hud.children) do
+    if c.kind == "Frame" and c.shown and c._w == 280 and c._h == 176 then
+        inset = c
+        for _, t in ipairs(c.children) do
+            if t.qrSurface == "mapInset" then insetSlices = insetSlices + 1 end
+            if t.qrSurface == "mapBorder" then borderSlices = borderSlices + 1 end
+        end
+    end
+end
+assert(inset and insetSlices == 9 and borderSlices == 9,
+    "rounded map inset and accent border plate drawn behind the map")
+assert(math.abs(rail._h - hud._h) < 0.01, "accent rail follows the expanded HUD height")
 assert(area and area.shown, "inline map area shown inside the HUD")
-local tiles, accentDot, whiteDot = 0, nil, nil
+local tiles, accentDot, whiteDot, goalHalo, playerGlow = 0, nil, nil, nil, nil
 for _, c in ipairs(area.children) do
     if c.kind == "Texture" and c._layer == "ARTWORK" and type(c._texturePath) == "number" and c.shown then
         tiles = tiles + 1
     end
     if c.kind == "Texture" and c._rgba and c.shown then
-        if math.abs(c._rgba[1] - 0.22) < 0.001 and math.abs(c._rgba[2] - 0.85) < 0.001 then accentDot = c end
-        if c._rgba[1] == 1 and c._rgba[2] == 1 and c._rgba[3] == 1 then whiteDot = c end
+        if math.abs(c._rgba[1] - 0.22) < 0.001 and math.abs(c._rgba[2] - 0.85) < 0.001 and c._rgba[4] == 1 then
+            accentDot = c
+        end
+        if c._rgba[1] == 1 and c._rgba[2] == 1 and c._rgba[3] == 1 and c._rgba[4] == 1 then whiteDot = c end
+        if math.abs(c._rgba[1] - 0.22) < 0.001 and c._rgba[4] < 0.7 then goalHalo = c end
+        if c._rgba[1] == 1 and c._rgba[4] < 0.3 then playerGlow = c end
     end
 end
 assert(tiles >= 1, "map art tiles drawn on the expanded HUD")
 assert(accentDot and whiteDot, "goal (accent) and player (white) dots drawn")
+assert(goalHalo and playerGlow, "goal halo and player glow discs drawn")
+local haloBefore = goalHalo._rgba[4]
+liveTicker.fn()
+assert(goalHalo._rgba[4] ~= haloBefore, "1s ticker pulses the goal halo alpha")
 for _, d in ipairs({ accentDot, whiteDot }) do
     local px, py = d._point[4], -d._point[5]
     assert(type(px) == "number" and type(py) == "number" and px >= 0 and px <= 274 and py >= 0 and py <= 170,
         "both markers are inside the map view")
 end
-assert(mapBtn._bdBorder and math.abs(mapBtn._bdBorder[1] - 0.22) < 0.001 and mapBtn._bdBorder[4] == 1,
-    "expanded map button is accent-lit")
+assert(mapBtn.qrPlate._vcolor and mapBtn.qrPlate._vcolor[1] > 0.055 + 0.22 * 0.20
+    and mapBtn.qrPlate._vcolor[4] == 0.80,
+    "expanded map button plate is accent-lit")
 mapBtn.scripts.OnClick(mapBtn)
 assert(hud._h == hCollapsed, "Map button collapses the HUD back")
 assert(hud._point[1] == "TOP" and hud._point[5] == anchorBefore[4],
@@ -438,7 +532,7 @@ assert(mark._attrs.macrotext1 == "/tm [@target,exists] !1",
 unitNames.target = "Somebody"
 targetMarkers = { nameplate5 = 1 }
 ns.Hud.Refresh()
-assert(mark._bdBorder and math.abs(mark._bdBorder[1] - 0.22) < 0.01,
+assert(mark.qrPlate._vcolor and mark.qrPlate._vcolor[1] > 0.055 + 0.22 * 0.20,
     "Mark button plate is accent-lit when the NPC already wears the Star marker")
 targetMarkers = {}
 unitNames, plates = {}, {}

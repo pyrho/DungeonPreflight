@@ -27,25 +27,24 @@ ns.Hud = Hud
 
 local FALLBACK_ACCENT = { 220 / 255, 167 / 255, 127 / 255 } -- EUI default on Forever: #DCA77F
 
--- Styled after EllesmereUI's own quest tracker (EUI_CustomQuestTracker in
--- EllesmereUIQuestTracker_Custom.lua / _Skin.lua): flat near-black translucent
--- fill (bgR/G/B .035 at ~.6), no border, a 1px accent line under the header
--- row, accent header text + toggle sign (13px), dim white count (11px), golden
--- step title (titleR/G/B #FFE878, 13px) and white "- " objective lines
+-- Nightglass styling over EllesmereUI's quest-tracker palette: a rounded 9px
+-- translucent glass card (0.055, 0.06, 0.078 at 0.90) with a 3px accent rail,
+-- 1px accent header line + 2px step progress track, 12px accent header,
+-- golden step title (titleR/G/B #FFE878, 13px) and white "- " objective lines
 -- (OBJECTIVE_TRACKER_COLOR.Normal, 11px, indented 10px). Fonts come from EUI's
 -- "questTracker" font key (outline flag + shadow) when available.
-local TRACKER_BG = { 0.035, 0.035, 0.035, 0.60 }
+local CARD_BG = { 0.055, 0.06, 0.078, 0.90 }
 local TITLE_RGB = { 1.0, 0.910, 0.471 } -- EUI tracker titleR/G/B (#FFE878)
 local OBJ_RGB = { 0.8, 0.8, 0.8 }       -- OBJECTIVE_TRACKER_COLOR.Normal
 local FIRST_RGB = { 1.0, 1.0, 1.0 }     -- first objective reads louder (white)
 local ETA_DIM_ALPHA = 0.5               -- tracker header.count alpha
 local ETA_LIVE_ALPHA = 0.85
-local HEADER_FONT = 13
+local HEADER_FONT = 12
 local ETA_FONT = 11
 local TITLE_FONT = 13
 local OBJ_FONT = 11
 local HEADER_H = 28      -- EUI tracker HEADER_H 24 + 4 (Below Header line)
-local CONTENT_TOP = 30   -- HEADER_H + 2 list gap under the line
+local CONTENT_TOP = 33   -- HEADER_H + 3px gap below the 2px progress track
 local OBJECTIVE_INDENT = 10
 local HUD_W = 290
 local HUD_PAD = 8
@@ -68,12 +67,15 @@ local ICON_MAP = "Interface\\AddOns\\EllesmereUI\\media\\micromenu\\menu-map.png
 local ICON_PANEL = "Interface\\AddOns\\EllesmereUI\\media\\micromenu\\menu-quests.png"
 local MARKER_ICON_SHEET = "Interface\\TargetingFrame\\UI-RaidTargetingIcons"
 
-local frame, bgTex, headerLine, headFs, etaFs, titleFs, firstFs, detailFs, editEdge
+local frame, headerLine, headFs, etaFs, titleFs, firstFs, detailFs, editEdge
+local accentRail, progressTrack, progressFill
 local mapBtn, panelBtn, markBtn
 local hoverBtn
 local mapArea, mapBg, mapTilePool
 local goalOuter, goalInner, playerOuter, playerInner
+local glass = {} -- pooled 9-slice textures + dynamic Nightglass regions
 local mapExpanded = false
+local pulseOn = false
 local mapView = { key = nil, stale = true, top = nil, zoom = 1, panX = 0.5, panY = 0.5,
     layer = nil, textures = nil, cols = 0, rows = 0, art = nil }
 local dragging = false
@@ -101,6 +103,38 @@ local function skinTable()
     return nil
 end
 
+-- Pooled 9-slice getter for ns.Round.Rect: creates texture i on demand in the
+-- parent/layer. Optional keepKey tags each plate for EUI's skin keep list, and
+-- role tags it for tests (see Round.lua's qrSurface convention).
+local function sliceGetter(parent, list, layer, sublevel, keepKey, role)
+    local function get(i)
+        local tex = list[i]
+        if not tex then
+            tex = parent:CreateTexture(nil, layer or "BACKGROUND", nil, sublevel)
+            if keepKey then tex[keepKey] = true end
+            if role then tex.qrSurface = role end
+            list[i] = tex
+        end
+        return tex
+    end
+    return get
+end
+
+-- Rounded glass when the TGA is available and ns.Round.enabled; otherwise
+-- Round.Rect paints one flat plate, so hide unused slices 2..9.
+local function paintRound(parent, get, list, x, y, w, h, corner, r, g, b, a)
+    if not (ns.Round and type(ns.Round.Rect) == "function") then return nil end
+    local mode = ns.Round.Rect(parent, get, x, y, w, h, corner, r, g, b, a)
+    for i = 2, 9 do
+        local tex = list[i]
+        if tex then
+            if mode == "round" then tex:Show() else tex:Hide() end
+        end
+    end
+    if list[1] then list[1]:Show() end
+    return mode
+end
+
 local function accent()
     local skin = skinTable()
     if skin and type(skin.GetAccentColor) == "function" then
@@ -118,13 +152,16 @@ local function accent()
     return FALLBACK_ACCENT[1], FALLBACK_ACCENT[2], FALLBACK_ACCENT[3]
 end
 
-local function applyFont(fs, size)
+local function applyFont(fs, size, bold)
     if not fs then return end
     local eui = EllesmereUI
     if type(eui) ~= "table" then return end
     if type(eui.GetFontPath) == "function" then
         -- EUI's quest-tracker font key first, then the global font.
-        local ok, path = pcall(eui.GetFontPath, "questTracker")
+        local ok, path = pcall(eui.GetFontPath, bold and "questTrackerBold" or "questTracker")
+        if bold and (not ok or type(path) ~= "string" or path == "") then
+            ok, path = pcall(eui.GetFontPath, "questTracker")
+        end
         if not ok or type(path) ~= "string" or path == "" then
             ok, path = pcall(eui.GetFontPath)
         end
@@ -134,7 +171,9 @@ local function applyFont(fs, size)
                 local okf, flag = pcall(eui.GetFontOutlineFlag, "questTracker")
                 if okf and type(flag) == "string" then outline = flag end
             end
-            pcall(fs.SetFont, fs, path, size, outline)
+            local flags = outline
+            if bold then flags = flags ~= "" and (flags .. "BOLD") or "BOLD" end
+            pcall(fs.SetFont, fs, path, size, flags)
         end
     end
     if type(eui.PrimeFontShadow) == "function" then
@@ -522,6 +561,17 @@ end
 
 local function ensureMapArea()
     if mapArea then return mapArea end
+    -- Rounded inset behind the map art: an accent hairline plate (sublevel 0)
+    -- under a dark 7px rounded glass plate (sublevel 1).
+    if not glass.inset then
+        local inset = CreateFrame("Frame", nil, frame)
+        inset:SetSize(MAP_W + 6, MAP_H + 6)
+        glass.inset = inset
+        glass.insetSlices, glass.insetBorderSlices = {}, {}
+        glass.insetGet = sliceGetter(inset, glass.insetSlices, "BACKGROUND", 1, nil, "mapInset")
+        glass.borderGet = sliceGetter(inset, glass.insetBorderSlices, "BACKGROUND", 0, nil, "mapBorder")
+        inset:Hide()
+    end
     local m = CreateFrame("Frame", nil, frame)
     m:SetSize(MAP_W, MAP_H)
     mapBg = m:CreateTexture(nil, "BACKGROUND")
@@ -536,6 +586,11 @@ local function ensureMapArea()
         tex:Hide()
         return tex
     end
+    -- Soft glow discs sit below the crisp dots (sublevel 1 vs 2..5).
+    glass.playerGlow = dot(22, 1)
+    glass.playerGlow:SetColorTexture(1, 1, 1, 0.14)
+    glass.goalHalo = dot(26, 1)
+    glass.goalHalo:SetColorTexture(0.22, 0.85, 0.97, 0.30)
     goalOuter = dot(15, 2)
     goalInner = dot(11, 3)
     playerOuter = dot(13, 4)
@@ -596,11 +651,12 @@ local function renderTiles(top, zoom, panX, panY)
     return art
 end
 
-local function placeDot(outer, inner, fx, fy, r, g, b)
+local function placeDot(outer, inner, fx, fy, r, g, b, glow)
     if not (outer and inner) then return end
     if not fx or not fy then
         outer:Hide()
         inner:Hide()
+        if glow then glow:Hide() end
         return
     end
     local ax, ay
@@ -613,7 +669,12 @@ local function placeDot(outer, inner, fx, fy, r, g, b)
     if ax < -10 or ax > MAP_W + 10 or ay < -10 or ay > MAP_H + 10 then
         outer:Hide()
         inner:Hide()
+        if glow then glow:Hide() end
         return
+    end
+    if glow then
+        glow:SetPoint("CENTER", mapArea, "TOPLEFT", ax, -ay)
+        glow:Show()
     end
     outer:SetPoint("CENTER", mapArea, "TOPLEFT", ax, -ay)
     outer:Show()
@@ -689,8 +750,12 @@ local function drawHudMap(model, accR, accG, accB)
         mapView.art = renderTiles(top, zoom, panX, panY)
         mapView.stale = false
     end
-    placeDot(goalOuter, goalInner, gx, gy, accR, accG, accB)
-    placeDot(playerOuter, playerInner, px, py, 1, 1, 1)
+    if glass.goalHalo then
+        glass.goalHalo:SetColorTexture(accR, accG, accB, pulseOn and 0.62 or 0.28)
+    end
+    if glass.playerGlow then glass.playerGlow:SetColorTexture(1, 1, 1, 0.14) end
+    placeDot(goalOuter, goalInner, gx, gy, accR, accG, accB, glass.goalHalo)
+    placeDot(playerOuter, playerInner, px, py, 1, 1, 1, glass.playerGlow)
 end
 
 -- ---------------------------------------------------------------------------
@@ -706,15 +771,28 @@ local function showHudTip(btn, text)
     end)
 end
 
--- Small icon button in EUI Quickdraw's style: 20px plate (idle 0.05/0.65,
--- hover/active accent-lit plate + 1px accent border) with a white EUI
+-- EUI keep key for our custom rounded plate textures: EUI's Restrip fades
+-- direct textures on skinned buttons it was not told to keep.
+local function attachPlate(btn, role)
+    btn._qrPlateSlices = {}
+    local get = sliceGetter(btn, btn._qrPlateSlices, "BACKGROUND", 2, "qrPlate", role or "iconPlate")
+    btn.qrPlate = get(1)
+    btn._qrPlate = btn.qrPlate
+    btn._qrPlateGet = get
+    local skin = skinTable()
+    if skin and type(skin.Button) == "function" then
+        pcall(skin.Button, skin, btn, { "qrPlate" })
+    end
+    return get
+end
+
+-- Small icon button in Nightglass style: 20px rounded glass tile (corner 6,
+-- white 0.055 idle, accent-tinted on hover/active) with a white EUI
 -- micromenu icon at 14px.
 local function createIconButton(parent, qr, texPath, tip, onClick)
-    local btn = CreateFrame("Button", nil, parent, "BackdropTemplate")
+    local btn = CreateFrame("Button", nil, parent)
     btn:SetSize(20, 20)
     btn.qrText = qr
-    pcall(btn.SetBackdrop, btn, { bgFile = "Interface\\Buttons\\WHITE8X8",
-        edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
     local icon = btn:CreateTexture(nil, "ARTWORK")
     icon:SetSize(14, 14)
     icon:SetPoint("CENTER", btn, "CENTER", 0, 0)
@@ -730,6 +808,7 @@ local function createIconButton(parent, qr, texPath, tip, onClick)
         fs:SetText(qr)
         btn.fallbackText = fs
     end
+    attachPlate(btn, "iconPlate")
     pcall(btn.SetScript, btn, "OnEnter", function()
         hoverBtn = btn
         showHudTip(btn, tip)
@@ -750,12 +829,14 @@ end
 
 local function paintIconButton(btn, active, r, g, b)
     if not btn then return end
-    if active or hoverBtn == btn then
-        pcall(btn.SetBackdropColor, btn, r * 0.22, g * 0.22, b * 0.22, 0.9)
-        pcall(btn.SetBackdropBorderColor, btn, r, g, b, 1)
-    else
-        pcall(btn.SetBackdropColor, btn, 0.05, 0.05, 0.06, 0.65)
-        pcall(btn.SetBackdropBorderColor, btn, 0, 0, 0, 0.9)
+    if btn._qrPlateGet then
+        if active or hoverBtn == btn then
+            paintRound(btn, btn._qrPlateGet, btn._qrPlateSlices, 0, 0, 20, 20, 6,
+                0.055 + r * 0.22, 0.055 + g * 0.22, 0.06 + b * 0.22, 0.80)
+        else
+            paintRound(btn, btn._qrPlateGet, btn._qrPlateSlices, 0, 0, 20, 20, 6,
+                1, 1, 1, 0.055)
+        end
     end
     if btn.icon then
         pcall(btn.icon.SetVertexColor, btn.icon, 1, 1, 1, 1)
@@ -840,11 +921,9 @@ local function markButtonTarget(btn, npc)
 end
 
 local function createMarkButton(parent)
-    local btn = CreateFrame("Button", nil, parent, "BackdropTemplate,SecureActionButtonTemplate")
+    local btn = CreateFrame("Button", nil, parent, "SecureActionButtonTemplate")
     btn:SetSize(20, 20)
     btn.qrText = "Mark"
-    pcall(btn.SetBackdrop, btn, { bgFile = "Interface\\Buttons\\WHITE8X8",
-        edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
     if btn.RegisterForClicks then pcall(btn.RegisterForClicks, btn, "AnyDown") end
     if btn.SetAttribute then
         pcall(btn.SetAttribute, btn, "useOnKeyDown", true)
@@ -872,6 +951,7 @@ local function createMarkButton(parent)
         pcall(icon.SetTexCoord, icon, 0, 0.125, 0, 1)
     end
     btn.icon = icon
+    attachPlate(btn, "iconPlate")
     btn.tipText = "Tag your target with a Star target marker (right-click clears)"
     pcall(btn.SetScript, btn, "OnEnter", function()
         hoverBtn = btn
@@ -899,22 +979,48 @@ local function ensureFrame()
     pcall(f.SetMovable, f, true)
     pcall(f.EnableMouse, f, true)
 
-    -- Flat translucent tracker fill (no border); the 1px accent line under
-    -- the header row is the tracker's "Below Header" header line.
-    bgTex = f:CreateTexture(nil, "BACKGROUND")
-    bgTex:SetAllPoints(f)
-    bgTex:SetColorTexture(TRACKER_BG[1], TRACKER_BG[2], TRACKER_BG[3], TRACKER_BG[4])
+    -- Rounded 9px glass card (up to 9 pooled slices, resized on every refresh
+    -- so they follow the frame height as the map expands), plus the 3px accent
+    -- left rail. editEdge below keeps the blue unlock wash as before.
+    glass.bg = {}
+    glass.bgGet = sliceGetter(f, glass.bg, "BACKGROUND", nil, nil, "hudBg")
+    accentRail = f:CreateTexture(nil, "ARTWORK")
+    accentRail.qrSurface = "accentRail"
+    accentRail:SetPoint("TOPLEFT", f, "TOPLEFT", 0, 0)
+    accentRail:SetWidth(3)
+    accentRail:SetColorTexture(0.22, 0.85, 0.97, 0.95)
+
+    -- 1px accent header line (EUI tracker "Below Header") plus the 2px step
+    -- progress track directly beneath it.
     headerLine = f:CreateTexture(nil, "BORDER")
     headerLine:SetPoint("TOPLEFT", f, "TOPLEFT", 0, -(HEADER_H - 1))
     headerLine:SetPoint("TOPRIGHT", f, "TOPRIGHT", 0, -(HEADER_H - 1))
     headerLine:SetHeight(1)
+    progressTrack = f:CreateTexture(nil, "BORDER")
+    progressTrack.qrSurface = "progressTrack"
+    progressTrack:SetPoint("TOPLEFT", f, "TOPLEFT", 0, -HEADER_H)
+    progressTrack:SetWidth(HUD_W)
+    progressTrack:SetHeight(2)
+    progressTrack:SetColorTexture(1, 1, 1, 0.055)
+    progressFill = f:CreateTexture(nil, "BORDER")
+    progressFill.qrSurface = "progressFill"
+    progressFill:SetPoint("TOPLEFT", f, "TOPLEFT", 0, -HEADER_H)
+    progressFill:SetHeight(2)
+    progressFill:Hide()
 
     headFs = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     headFs:SetJustifyH("LEFT")
-    applyFont(headFs, HEADER_FONT)
+    applyFont(headFs, HEADER_FONT, true)
+
+    -- ETA chip: a small rounded 9px dark glass pill behind the ETA string.
+    glass.chip = CreateFrame("Frame", nil, f)
+    glass.chip:SetSize(60, 18)
+    glass.chip:Hide()
+    glass.etaChip = {}
+    glass.chipGet = sliceGetter(glass.chip, glass.etaChip, "BACKGROUND", nil, nil, "etaChip")
 
     etaFs = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    etaFs:SetJustifyH("RIGHT")
+    etaFs:SetJustifyH("CENTER")
     applyFont(etaFs, ETA_FONT)
 
     titleFs = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
@@ -1004,6 +1110,11 @@ local function startTicker()
     if not (C_Timer and type(C_Timer.NewTicker) == "function") then return end
     local ok, t = pcall(C_Timer.NewTicker, 1, function()
         if frame and type(frame.IsShown) == "function" and frame:IsShown() then
+            pulseOn = not pulseOn
+            if glass.goalHalo and glass.goalHalo:IsShown() then
+                local r, g, b = accent()
+                glass.goalHalo:SetColorTexture(r, g, b, pulseOn and 0.62 or 0.28)
+            end
             if refresh then pcall(refresh) end
         else
             stopTicker()
@@ -1055,8 +1166,25 @@ end
 
 local function layout(header, etaText, etaLive, titleText, actions, model)
     local accR, accG, accB = accent()
-    if bgTex then bgTex:SetColorTexture(TRACKER_BG[1], TRACKER_BG[2], TRACKER_BG[3], TRACKER_BG[4]) end
     if headerLine then headerLine:SetColorTexture(accR, accG, accB, 1) end
+    if accentRail then accentRail:SetColorTexture(accR, accG, accB, 0.95) end
+
+    -- Progress: index/total for an armed journey, 0 for planning/empty,
+    -- 1/n for an unarmed preview ("NEXT 1/n"), clamped 0..1.
+    local frac = 0
+    if model and not model.planning then
+        local total = readableNumber(model.total) or 0
+        if total > 0 then
+            local idx = model.active and (readableNumber(model.index) or 1) or 1
+            frac = idx / total
+        end
+    end
+    if frac < 0 then frac = 0 elseif frac > 1 then frac = 1 end
+    if progressFill then
+        progressFill:SetWidth(HUD_W * frac)
+        progressFill:SetColorTexture(accR, accG, accB, 1)
+        if frac > 0 then progressFill:Show() else progressFill:Hide() end
+    end
 
     local edit = interactive()
     if editEdge then
@@ -1098,15 +1226,33 @@ local function layout(header, etaText, etaLive, titleText, actions, model)
     paintIconButton(panelBtn, false, accR, accG, accB)
     paintIconButton(markBtn, marked, accR, accG, accB)
 
-    pcall(etaFs.ClearAllPoints, etaFs)
-    if markBtn then
-        etaFs:SetPoint("RIGHT", markBtn, "LEFT", -6, -1)
-    elseif mapBtn then
-        etaFs:SetPoint("RIGHT", mapBtn, "LEFT", -6, -1)
+    paintFs(etaFs, etaText, 1, 1, 1, etaLive and ETA_LIVE_ALPHA or ETA_DIM_ALPHA)
+    if etaText and etaText ~= "" then
+        local textW
+        if etaFs.GetStringWidth then
+            local okW, sw = pcall(etaFs.GetStringWidth, etaFs)
+            if okW and type(sw) == "number" and sw > 0 then textW = sw end
+        end
+        local chipW = (textW or (#etaText * ETA_FONT * 0.55)) + 12
+        local chipH = 18
+        glass.chip:SetSize(chipW, chipH)
+        pcall(glass.chip.ClearAllPoints, glass.chip)
+        if markBtn and markBtn:IsShown() then
+            glass.chip:SetPoint("RIGHT", markBtn, "LEFT", -4, -1)
+        elseif mapBtn then
+            glass.chip:SetPoint("RIGHT", mapBtn, "LEFT", -4, -1)
+        else
+            glass.chip:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -HUD_PAD - 6, -5)
+        end
+        paintRound(glass.chip, glass.chipGet, glass.etaChip, 0, 0, chipW, chipH, 9, 1, 1, 1, 0.10)
+        glass.chip:Show()
+        pcall(etaFs.ClearAllPoints, etaFs)
+        etaFs:SetPoint("CENTER", glass.chip, "CENTER", 0, 0)
     else
+        glass.chip:Hide()
+        pcall(etaFs.ClearAllPoints, etaFs)
         etaFs:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -HUD_PAD - 6, -9)
     end
-    paintFs(etaFs, etaText, 1, 1, 1, etaLive and ETA_LIVE_ALPHA or ETA_DIM_ALPHA)
 
     local y = CONTENT_TOP
     pcall(titleFs.ClearAllPoints, titleFs)
@@ -1152,13 +1298,27 @@ local function layout(header, etaText, etaLive, titleText, actions, model)
         pcall(area.ClearAllPoints, area)
         area:SetPoint("TOPLEFT", frame, "TOPLEFT", HUD_PAD, -(y + 4))
         area:Show()
+        pcall(glass.inset.ClearAllPoints, glass.inset)
+        glass.inset:SetPoint("TOPLEFT", frame, "TOPLEFT", HUD_PAD - 3, -(y + 1))
+        glass.inset:SetSize(MAP_W + 6, MAP_H + 6)
+        paintRound(glass.inset, glass.borderGet, glass.insetBorderSlices,
+            0, 0, MAP_W + 6, MAP_H + 6, 8, accR, accG, accB, 0.18)
+        paintRound(glass.inset, glass.insetGet, glass.insetSlices,
+            1, 1, MAP_W + 4, MAP_H + 4, 7, 0.02, 0.025, 0.035, 0.90)
+        glass.inset:Show()
         drawHudMap(model, accR, accG, accB)
         y = y + 4 + MAP_H
     elseif mapArea then
         mapArea:Hide()
+        if glass.inset then glass.inset:Hide() end
     end
 
-    frame:SetSize(HUD_W, math.max(HUD_MIN_H, y + HUD_PAD))
+    local h = math.max(HUD_MIN_H, y + HUD_PAD)
+    frame:SetSize(HUD_W, h)
+    -- Follow the frame height on every refresh (the HUD grows when the map expands).
+    paintRound(frame, glass.bgGet, glass.bg, 0, 0, HUD_W, h, 9,
+        CARD_BG[1], CARD_BG[2], CARD_BG[3], CARD_BG[4])
+    if accentRail then accentRail:SetHeight(h) end
 end
 
 refresh = function()
