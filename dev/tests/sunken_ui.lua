@@ -1522,7 +1522,7 @@ do
     -- Icon texcoords reset on reuse; map art tiles keep their cropped coords.
     local icons = {}
     for _, t in ipairs(collectTextures(mapCanvasFrame)) do
-        if t._drawLayer == "OVERLAY" and t._drawSublevel == 7
+        if t._drawLayer == "OVERLAY" and t._drawSublevel == 4
             and (t._atlas or t._texturePath == "Interface\\Icons\\INV_Misc_Rune_01") then
             icons[#icons + 1] = t
         end
@@ -1532,7 +1532,7 @@ do
     ns.SunkenUI.Refresh()
     local resetIcons = 0
     for _, t in ipairs(collectTextures(mapCanvasFrame)) do
-        if t._drawLayer == "OVERLAY" and t._drawSublevel == 7
+        if t._drawLayer == "OVERLAY" and t._drawSublevel == 4
             and (t._atlas or t._texturePath == "Interface\\Icons\\INV_Misc_Rune_01") then
             assert(t._texCoord and math.abs(t._texCoord[1]) < 1e-9
                 and math.abs(t._texCoord[2] - 1) < 1e-9
