@@ -1,5 +1,46 @@
 # Dungeon Preflight — handoff (was Quest Route until 0.8.61-dev)
 
+> **0.8.86-dev — 2026-12-26: mockup parity + Polestar-grade polish (Inter type, glows, rings, footer band, map card).**
+> - **Type:** shipped **Inter** (Regular / Medium / SemiBold, OFL; copied from the installed Polestar's
+>   `Media/Fonts` + `Inter-OFL.txt`) in `DungeonPreflight/Media/Fonts/`, applied through `U.face(fs, weight,
+>   size, spacing, shadow)` in `U.paintText` (colour still comes from EUI skinning). Ladder: title 21
+>   semibold, brand kicker 9.5 semibold +1.5 tracking, headings 10 semibold +1.3, chips/count pills 10.5/9.5
+>   semibold, card title 13.5 semibold, meta/body regular 10.5–12.5, soft 1,-1 drop shadows. HUD uses the same
+>   faces (`HUD_FONTS` in `Hud.lua`) with EUI font path as fallback.  Inter glyphs verified present: ✓ → › ⌄ ● ◆.
+> - **New baked textures** (`dev/tools/make_textures.py`, `--check` covers them): `Media/df-glow.tga` (64×64
+>   radial) and `Media/df-corner.tga` (24×24 inverted rounded corner, radius 12).
+> - **Glows (`U.glow`):** hero crest, map live badge halo, live card, live medallion, hearth tip icon tile,
+>   header logo tile.
+> - **Cards:** 1px edge ring (`cardedge` 9-slice: accent 42% on the live card, white 6.5%, white 4% muted),
+>   medallion dark outer ring (`CHIP/2 + 2`), meta line gets a pin ring + 11 px indent, chip dots before the
+>   chip label (text left-aligned at chipX+20, min width 42 = tw + 28).
+> - **Headings:** `✓ DONE` / `→ NEXT` labels with a right-aligned chevron (`›` collapsed, `⌄` expanded)
+>   passed via the new `heading(..., trail)` argument; HEARTHSTONE trail shows `SAVES <time>` when
+>   `lastHearth.saving > 0`.
+> - **Hearth tip:** accent icon tile (24 px, 9-slice) + glow + disc at the card's left; lines indented 44.
+> - **Map card:** rounded corners via four `df-corner` cut-outs tinted with `U.panelColor()*0.94` at
+>   ARTWORK 6; faint accent ring lines (α 0.16) at ARTWORK 5; title pill is now uppercase tracked
+>   `● <ZONE> · ROUTE OVERVIEW` (radius 6, 22 px tall at 10,8, text at 29,-13); zoom bar is one 128×24
+>   rounded container `[-][fit][+] 100%` (buttons at 0/26/52, pct centred at right -6); legend labels 10.5,
+>   hint uses new `C.faint` (6e6980).
+> - **Footer:** floating dock replaced with the mockup's full-width footer band (44 px, gradient up from
+>   transparent to dark 80%, 1 px white 6% hairline at y=544); buttons 32 px tall at bottom 6: Plan 16/116,
+>   Go pickups 140/120, Go hand-ins 268/120, Cancel -16/140.
+> - **Polestar study (read-only, from `AddOns/Polestar*` on the game PC):** theme tokens + Inter weight ladder +
+>   `SetSpacing` kickers + soft shadows + radial glow/shadow textures is the whole "clean" recipe; copied the
+>   fonts (OFL) and those techniques, not their code.
+> - **Goldens re-blessed on the game PC** (PASS=7 FAIL=0 SKIPPED=0): `panel-plan` 1170×1050 (PNG bbox grows
+>   with visible content — it now includes emulator chrome below the panel), `hud-plan` 354×112 (Inter title
+>   wraps to two lines at 290 px; in-game HUD title will wrap the same way).
+> - **Gate:** 21 Lua suites, luac5.1, foreverrules OK, wowlua PASS=5 FAIL=0 SKIPPED=2 on the gateway. Zip
+>   `DungeonPreflight-0.8.86-dev.zip` 920,049 bytes, SHA-256
+>   `d172b3802bf4ecae92e147b9d33c3a8e251a3d53f590d60b8d791f5e1e7c14af`.
+> - **Probe owed:** install 0.8.86-dev, `/dp`: fonts render (Inter everywhere, no tofu boxes for ✓ → › ⌄),
+>   card rings/glow, medallion rings, chip dots, map rounded corners/ring, zoom bar `- fit + 100%` inside
+>   one pill, footer band, HEARTHSTONE SAVES chip, HUD faces; note if HUD title wrapping hurts.
+> - **Known caveat:** `SetSpacing` and TTF loading from the addon folder are guarded via pcall/first-return;
+>   if the client rejects TTF files in AddOns it falls back to EUI/game fonts (verify on probe).
+
 > **0.8.85-dev — 2026-12-26: roomier header/footer + anti-aliased round glyphs (player feedback on the 0.8.84 build).**
 > - **Panel is now 960×588** (was 560) with a **92 px header**: 42 px logo tile at (18,12), overline at
 >   (66,-13), 20 px title at (66,-25), chips at y=62 (24 px tall, 8 px gaps, 34 px min width, 20 px text pad);
