@@ -260,8 +260,96 @@ local function shot()
     expect(#mock.errors()).toBe(0)
 end
 
+@test("DJ entry tile replaces DJ4's route button and shows the new-user tutorial")
+local function djEntryTile()
+    clearDungeonAndPlan()
+    local db = _G["DungeonPreflightDB"]
+    if type(db) == "table" then db.djTipSeen = nil end
+    local journal = CreateFrame("Frame", "QrTestDJJournal", UIParent)
+    journal:SetSize(470, 240)
+    journal:SetPoint("CENTER", UIParent, "CENTER", 0, 80)
+    local bg = journal:CreateTexture(nil, "BACKGROUND")
+    bg:SetAllPoints(journal)
+    bg:SetColorTexture(0.055, 0.06, 0.08, 1)
+    local questLeft = CreateFrame("Frame", nil, journal)
+    questLeft:SetSize(430, 210)
+    questLeft:SetPoint("TOPLEFT", journal, "TOPLEFT", 14, -14)
+    local route = CreateFrame("Button", nil, questLeft, "BackdropTemplate")
+    route:SetSize(29, 29)
+    route:SetPoint("TOPLEFT", questLeft, "TOPLEFT", 10, -27)
+    route:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8",
+        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", edgeSize = 10,
+        insets = { left = 3, right = 3, top = 3, bottom = 3 } })
+    route:SetBackdropColor(0, 0, 0, 0.88)
+    route:SetBackdropBorderColor(1, 0.82, 0.1, 1)
+    local rIcon = route:CreateTexture(nil, "ARTWORK")
+    rIcon:SetTexture("Interface\\Icons\\INV_Misc_QuestionMark")
+    rIcon:SetSize(25, 25)
+    rIcon:SetPoint("CENTER", route, "CENTER", 0, 0)
+    route.icon = rIcon
+    local rShine = route:CreateTexture(nil, "OVERLAY")
+    rShine:SetTexture("Interface\\Buttons\\UI-ActionButton-Border")
+    rShine:SetSize(56, 56)
+    rShine:SetPoint("CENTER", route, "CENTER", 0, 0)
+    route.shine = rShine
+    route.sparkles = {}
+    route:SetScript("OnClick", function() end)
+    local track = CreateFrame("Button", nil, questLeft, "UIPanelButtonTemplate")
+    track:SetSize(80, 22)
+    track:SetPoint("LEFT", route, "RIGHT", 4, 0)
+    track:SetText("TRACK")
+    local title = journal:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    title:SetPoint("TOPLEFT", questLeft, "TOPLEFT", 10, -8)
+    title:SetText("|cffffd000Deadmines|r")
+    journal:Show()
+    _G["ForeverDungeonJournalFrame"] = {
+        headerPanel = journal,
+        questTrackButton = track,
+        questRouteButton = route,
+        dungeonTitle = title,
+        IsShown = function() return journal:IsShown() end,
+    }
+    _G["ForeverDungeonJournal_NS"] = {
+        GetSelectedDungeon = function() return "Deadmines" end,
+        OwnFonts = function() end,
+        UpdateRouteButton = function() end,
+        UpdateQuestTrackButton = function() end,
+    }
+    mock.fireEvent("PLAYER_LOGIN")
+    expect(#mock.errors()).toBe(0)
+    expect(route:GetScript("OnClick")).toBe(nil)
+    local slot
+    for _, c in ipairs({ route:GetChildren() }) do
+        if c.IsObjectType and c:IsObjectType("Button") then slot = c end
+    end
+    expect(slot).toBeTruthy()
+    if slot then
+        expect(slot:IsShown()).toBe(true)
+        expect(slot:GetWidth()).toBe(29)
+        expect(slot:GetHeight()).toBe(29)
+    end
+    local tip = _G["DungeonPreflightDJTutorial"]
+    expect(tip).toBeTruthy()
+    if tip then
+        expect(tip:IsShown()).toBe(true)
+        expect(hasText(tip, "Plan this dungeon's quests, travel order and Hearthstone savings")).toBe(true)
+        expect(hasText(tip, "Dungeon Preflight")).toBe(true)
+    end
+end
+
+@test("screenshot: DJ entry tile + tutorial bubble")
+local function shotDJ()
+    expect(_G["QrTestDJJournal"]).toMatchScreenshot("dj-entry-tile")
+    expect(#mock.errors()).toBe(0)
+    local j = _G["QrTestDJJournal"]
+    if j then j:Hide() end
+    _G["ForeverDungeonJournalFrame"] = nil
+    _G["ForeverDungeonJournal_NS"] = nil
+end
+
 if not machine.clientTextures then
     skip(machine.pixelReason)(shot)
     skip(machine.pixelReason)(shotHeroNoDungeon)
     skip(machine.pixelReason)(shotHeroNoPlan)
+    skip(machine.pixelReason)(shotDJ)
 end

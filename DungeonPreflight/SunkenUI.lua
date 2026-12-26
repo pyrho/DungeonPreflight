@@ -2503,7 +2503,7 @@ local function render()
         line("Open the Dungeon Journal and choose a dungeon.", C.muted)
     elseif not act and not plan then
         line("No plan yet.", accHex)
-        line("Press Plan pickups. The route, locked steps, in-progress quests and completed quests appear here; full notes still print in chat. Tip: open any dungeon in DungeonJournal and use its DungeonPreflight header button to plan it here.", C.muted)
+        line("Press Plan pickups. The route, locked steps, in-progress quests and completed quests appear here; full notes still print in chat. Tip: open any dungeon in DungeonJournal and click the Dungeon Preflight logo button in its Quests panel to plan it here.", C.muted)
     else
         if Sunken.lastHearth and ns.HearthHint and ns.HearthHint.Lines then
             local hintLines = ns.HearthHint.Lines(Sunken.lastHearth)
@@ -3910,109 +3910,431 @@ ns.SunkenUI = {
     end,
 }
 
--- DungeonJournal entry point: a Dungeon Preflight button in the journal's own
--- dungeon header, right of its route button. DJ builds its named main
--- frame at PLAYER_LOGIN; DungeonPreflight loads after DJ (hard dependency), so
--- injection runs on PLAYER_LOGIN/PLAYER_ENTERING_WORLD with bounded
--- retries, and again whenever our panel opens. The header lives inside
--- DJ's content panel, so the button hides with the journal home view.
+-- DungeonJournal entry point. DJ 4.0.x ships its own route button
+-- (questRouteButton, 29x29 arrow in the Quests panel at top-left 10,-27 with
+-- a glow/sparkle tutorial). DungeonPreflight takes that slot over with its
+-- own Nightglass logo tile and keeps DJ's frame shown-but-inert so DJ's
+-- TRACK button stays anchored beside it. Older DJ builds without the route
+-- button fall back to a matching tile beside TRACK / the header.
+local DJ_ACC_R, DJ_ACC_G, DJ_ACC_B = 111 / 255, 220 / 255, 240 / 255
+local djButtonSlot, djTutorialFrame, syncDJEntry
+local djEntry = { adopted = false, hooked = false }
+
 local function djNamespace()
     local fdj = _G.ForeverDungeonJournal_NS
     if type(fdj) == "table" then return fdj end
     return nil
 end
 
-tryInjectDJButton = function()
-    local djFrame = _G.ForeverDungeonJournalFrame
-    if type(djFrame) ~= "table" then return false end
-    local header = djFrame.headerPanel
-    if type(header) ~= "table" then return false end
-    -- The player wants DungeonPreflight beside DungeonJournal's own Tracking
-    -- button (quests panel, under "Quests | x/y"). That button is built with
-    -- the quests panel, after the header already exists, so re-anchor ours
-    -- whenever it turns up.
-    local track = djFrame.questTrackButton
-    local trackParent = track and track.GetParent and track:GetParent() or nil
-    if djButton then
-        if track and trackParent and djButton.SetParent and djButton.GetParent then
-            local okP, cur = pcall(djButton.GetParent, djButton)
-            if not okP or cur ~= trackParent then
-                pcall(djButton.SetParent, djButton, trackParent)
-                if djButton.ClearAllPoints then pcall(djButton.ClearAllPoints, djButton) end
-                djButton:SetPoint("LEFT", track, "RIGHT", 6, 0)
-            end
+local function journalSelectedDungeon(djFrame)
+    local name
+    local journal = djNamespace()
+    if journal and journal.GetSelectedDungeon then
+        local ok, selected = pcall(journal.GetSelectedDungeon)
+        if ok then name = selected end
+    end
+    if type(name) ~= "string" or name == "" then
+        local titleFs = djFrame and djFrame.dungeonTitle
+        local txt = titleFs and titleFs.GetText and titleFs:GetText() or nil
+        if type(txt) == "string" then
+            name = txt:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+                :gsub("^%s+", ""):gsub("%s+$", "")
         end
-        return true
     end
-    local fdj = djNamespace()
-    local anchor = djFrame.dungeonRouteButton or djFrame.lfgButton or djFrame.dungeonLocationButton
-    local parent = trackParent or header
-    local b = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
+    return name
+end
+
+local function openJournalDungeon()
+    local name = journalSelectedDungeon(_G.ForeverDungeonJournalFrame)
+    if type(name) == "string" and name ~= "" and Sunken.SetDungeon then
+        if Sunken.SetDungeon(name) then
+            Sunken.Open()
+        else
+            ns.Print("Dungeon Preflight: could not select dungeon " .. name)
+        end
+    end
+end
+
+local function djTipSeen()
+    local db = _G.DungeonPreflightDB
+    return type(db) == "table" and db.djTipSeen == true
+end
+
+local function hideDJTutorial(markSeen)
+    if markSeen then
+        local db = _G.DungeonPreflightDB
+        if type(db) == "table" then db.djTipSeen = true end
+    end
+    if djTutorialFrame and djTutorialFrame.Hide then djTutorialFrame:Hide() end
+end
+
+-- 29x29 Nightglass logo tile: dark rounded glass fill, accent 1px ring, soft
+-- accent glow and the gold Dungeon Preflight logo, hover/press feedback.
+local function buildDJIconButton(parent)
+    local b = CreateFrame("Button", nil, parent)
     b.qrText = "Dungeon Preflight"
-    b:SetSize(140, 30)
-    if track then
-        b:SetPoint("LEFT", track, "RIGHT", 6, 0)
-    elseif anchor then
-        b:SetPoint("LEFT", anchor, "RIGHT", 6, 0)
-    else
-        b:SetPoint("TOPRIGHT", header, "TOPRIGHT", -10, -16)
+    b:SetSize(29, 29)
+
+    local glow = b:CreateTexture(nil, "BACKGROUND", nil, 0)
+    if glow.SetTexture then pcall(glow.SetTexture, glow, U.glowPath) end
+    glow:SetPoint("TOPLEFT", b, "TOPLEFT", -11, 11)
+    glow:SetSize(51, 51)
+
+    local fillPlates, ringPlates = {}, {}
+    local function mkGet(dest, sub)
+        return function(i)
+            local t = dest[i]
+            if not t then
+                t = b:CreateTexture(nil, "BACKGROUND", nil, sub)
+                dest[i] = t
+            end
+            return t
+        end
     end
-    local lvlSrc = (parent.GetFrameLevel and parent) or header
-    if lvlSrc.GetFrameLevel and b.SetFrameLevel then
-        local ok, lvl = pcall(lvlSrc.GetFrameLevel, lvlSrc)
-        if ok and type(lvl) == "number" then pcall(b.SetFrameLevel, b, lvl + 4) end
+    local fillGet = mkGet(fillPlates, 1)
+    local ringGet = mkGet(ringPlates, 2)
+
+    local logo = b:CreateTexture(nil, "ARTWORK", nil, 2)
+    local hasLogo = false
+    if logo.SetTexture then
+        local ok, res = pcall(logo.SetTexture, logo, U.logoPath)
+        hasLogo = ok and res ~= false
     end
-    if b.SetText then b:SetText("Dungeon Preflight") end
-    if fdj and fdj.OwnFonts then pcall(fdj.OwnFonts, b) end
-    local fs
-    if b.GetFontString then
-        local ok, s = pcall(b.GetFontString, b)
-        if ok then fs = s end
+    if not hasLogo and logo.SetColorTexture then logo:SetColorTexture(1, 0.82, 0.27, 1) end
+    logo:SetSize(18, 18)
+    logo:SetPoint("CENTER", b, "CENTER", 0, 0)
+
+    local function showAll(list)
+        for _, t in ipairs(list) do
+            if t.Show then t:Show() end
+        end
     end
-    if fs and fs.SetTextColor then pcall(fs.SetTextColor, fs, 1, 0.82, 0.27) end
+
+    local function paint(hover)
+        if glow.SetVertexColor then
+            pcall(glow.SetVertexColor, glow, DJ_ACC_R, DJ_ACC_G, DJ_ACC_B, hover and 0.44 or 0.26)
+        end
+        local fr = hover and 0.105 or 0.070
+        local fg = hover and 0.132 or 0.090
+        local fb = hover and 0.172 or 0.122
+        local fa = hover and 0.99 or 0.96
+        local ra = hover and 0.98 or 0.58
+        showAll(ringPlates)
+        local ringMode = nil
+        if ns.Round and ns.Round.RectTex then
+            ringMode = ns.Round.RectTex(U.ringPath, b, ringGet, 0, 0, 29, 29, 7,
+                DJ_ACC_R, DJ_ACC_G, DJ_ACC_B, ra)
+        end
+        if ringMode ~= "round" then
+            for _, t in ipairs(ringPlates) do if t.Hide then t:Hide() end end
+        end
+        showAll(fillPlates)
+        local fillMode = nil
+        if ns.Round and ns.Round.Rect then
+            fillMode = ns.Round.Rect(b, fillGet, 0, 0, 29, 29, 7, fr, fg, fb, fa)
+        end
+        if fillMode ~= "round" then
+            for i = 2, #fillPlates do
+                local t = fillPlates[i]
+                if t.Hide then t:Hide() end
+            end
+            local t = fillGet(1)
+            if t.ClearAllPoints then pcall(t.ClearAllPoints, t) end
+            t:SetPoint("TOPLEFT", b, "TOPLEFT", 0, 0)
+            t:SetSize(29, 29)
+            if t.SetColorTexture then t:SetColorTexture(fr, fg, fb, fa) end
+        end
+        if logo.SetVertexColor then pcall(logo.SetVertexColor, logo, 1, 1, 1, hover and 1 or 0.94) end
+    end
+    b._qrPaint = paint
+    paint(false)
+
     b:SetScript("OnEnter", function(self)
-        if GameTooltip then
-            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            GameTooltip:SetText("Dungeon Preflight - plan this dungeon's quests")
+        paint(true)
+        if GameTooltip and GameTooltip.SetOwner then
+            GameTooltip:SetOwner(self, "ANCHOR_TOP")
+            GameTooltip:SetText("Dungeon Preflight")
+            GameTooltip:AddLine("Plan this dungeon's quests, travel order and Hearthstone savings.", 0.88, 0.86, 0.92, true)
+            GameTooltip:AddLine("Click to open Dungeon Preflight.", 0.88, 0.86, 0.92)
             GameTooltip:Show()
         end
     end)
     b:SetScript("OnLeave", function()
-        if GameTooltip then GameTooltip:Hide() end
+        paint(false)
+        if logo.SetPoint then
+            if logo.ClearAllPoints then pcall(logo.ClearAllPoints, logo) end
+            logo:SetPoint("CENTER", b, "CENTER", 0, 0)
+        end
+        if GameTooltip and GameTooltip.Hide then GameTooltip:Hide() end
+    end)
+    b:SetScript("OnMouseDown", function()
+        if logo.SetPoint then
+            if logo.ClearAllPoints then pcall(logo.ClearAllPoints, logo) end
+            logo:SetPoint("CENTER", b, "CENTER", 1, -1)
+        end
+    end)
+    b:SetScript("OnMouseUp", function()
+        if logo.SetPoint then
+            if logo.ClearAllPoints then pcall(logo.ClearAllPoints, logo) end
+            logo:SetPoint("CENTER", b, "CENTER", 0, 0)
+        end
     end)
     b:SetScript("OnClick", function()
-        local name
-        local journal = djNamespace()
-        if journal and journal.GetSelectedDungeon then
-            local ok, selected = pcall(journal.GetSelectedDungeon)
-            if ok then name = selected end
-        end
-        if type(name) ~= "string" or name == "" then
-            local titleFs = djFrame.dungeonTitle
-            local txt = titleFs and titleFs.GetText and titleFs:GetText() or nil
-            if type(txt) == "string" then
-                name = txt:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
-                    :gsub("^%s+", ""):gsub("%s+$", "")
-            end
-        end
-        if type(name) == "string" and name ~= "" and Sunken.SetDungeon then
-            if Sunken.SetDungeon(name) then
-                Sunken.Open()
-            else
-                ns.Print("Dungeon Preflight: could not select dungeon " .. name)
-            end
-        end
+        hideDJTutorial(true)
+        openJournalDungeon()
     end)
-    djButton = b
+    b:SetScript("OnShow", function() if syncDJEntry then pcall(syncDJEntry) end end)
+    b:SetScript("OnHide", function() if syncDJEntry then pcall(syncDJEntry) end end)
+    if b.Show then b:Show() end
+    return b
+end
+
+-- One-time tutorial bubble anchored under our button ("new user" coachmark):
+-- dark rounded card, accent ring, diamond pointer, title + copy and a small
+-- x / click-anywhere dismiss persisted in DungeonPreflightDB.djTipSeen.
+local function buildDJTutorial()
+    local f = CreateFrame("Frame", "DungeonPreflightDJTutorial", UIParent)
+    f:SetSize(288, 100)
+    if f.SetFrameStrata then pcall(f.SetFrameStrata, f, "DIALOG") end
+    if f.SetFrameLevel then pcall(f.SetFrameLevel, f, 90) end
+    if f.EnableMouse then pcall(f.EnableMouse, f, true) end
+
+    local fillPlates, ringPlates = {}, {}
+    local function mkGet(dest, sub)
+        return function(i)
+            local t = dest[i]
+            if not t then
+                t = f:CreateTexture(nil, "BACKGROUND", nil, sub)
+                dest[i] = t
+            end
+            return t
+        end
+    end
+    local fillGet = mkGet(fillPlates, 1)
+    local ringGet = mkGet(ringPlates, 2)
+    local glow = f:CreateTexture(nil, "BACKGROUND", nil, 0)
+    if glow.SetTexture then pcall(glow.SetTexture, glow, U.glowPath) end
+    glow:SetPoint("TOPLEFT", f, "TOPLEFT", -26, 26)
+    glow:SetSize(340, 152)
+    if glow.SetVertexColor then pcall(glow.SetVertexColor, glow, DJ_ACC_R, DJ_ACC_G, DJ_ACC_B, 0.20) end
+    local mode = nil
+    if ns.Round and ns.Round.Rect then
+        mode = ns.Round.Rect(f, fillGet, 0, 0, 288, 100, 10, 0.070, 0.086, 0.118, 0.97)
+    end
+    if mode ~= "round" then
+        local t = fillGet(1)
+        t:SetPoint("TOPLEFT", f, "TOPLEFT", 0, 0)
+        t:SetSize(288, 100)
+        if t.SetColorTexture then t:SetColorTexture(0.070, 0.086, 0.118, 0.97) end
+    end
+    if ns.Round and ns.Round.RectTex then
+        ns.Round.RectTex(U.ringPath, f, ringGet, 0, 0, 288, 100, 10,
+            DJ_ACC_R, DJ_ACC_G, DJ_ACC_B, 0.55)
+    end
+
+    local arrow = f:CreateTexture(nil, "ARTWORK", nil, 3)
+    arrow:SetSize(11, 11)
+    if arrow.SetColorTexture then arrow:SetColorTexture(0.070, 0.086, 0.118, 0.99) end
+    arrow:SetPoint("TOPLEFT", f, "TOPLEFT", 23, 6)
+    if arrow.SetRotation then pcall(arrow.SetRotation, arrow, math.pi / 4) end
+    f._qrArrow = arrow
+
+    local title = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    title:SetPoint("TOPLEFT", f, "TOPLEFT", 14, -11)
+    title:SetWidth(230)
+    if title.SetJustifyH then pcall(title.SetJustifyH, title, "LEFT") end
+    U.paintText(title, "Dungeon Preflight", "ffffff", 12.5, "semibold", 0.2)
+    f._qrTitle = title
+
+    local body = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    body:SetPoint("TOPLEFT", f, "TOPLEFT", 14, -31)
+    body:SetWidth(242)
+    if body.SetWordWrap then pcall(body.SetWordWrap, body, true) end
+    if body.SetJustifyH then pcall(body.SetJustifyH, body, "LEFT") end
+    U.paintText(body,
+        "Plan this dungeon's quests, travel order and Hearthstone savings — click the logo to open Preflight.",
+        "dcd9e6", 11, "regular", 0)
+    f._qrBody = body
+
+    local close = CreateFrame("Button", nil, f)
+    close.qrText = "Dismiss tutorial"
+    close:SetSize(22, 22)
+    close:SetPoint("TOPRIGHT", f, "TOPRIGHT", -6, -6)
+    local x = close:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    x:SetPoint("CENTER", close, "CENTER", 0, 0)
+    U.paintText(x, "\195\151", "9c96ab", 13, "semibold", 0)
+    close:SetScript("OnClick", function() hideDJTutorial(true) end)
+    close:SetScript("OnEnter", function() U.paintText(x, "\195\151", "6fdcf0", 13, "semibold", 0) end)
+    close:SetScript("OnLeave", function() U.paintText(x, "\195\151", "9c96ab", 13, "semibold", 0) end)
+    if close.Show then close:Show() end
+    f:SetScript("OnMouseDown", function() hideDJTutorial(true) end)
+    f:Hide()
+    djTutorialFrame = f
+    return f
+end
+
+local function anchorDJTutorial(btn)
+    local f = djTutorialFrame
+    if not f or not btn then return end
+    if f.ClearAllPoints then pcall(f.ClearAllPoints, f) end
+    f:SetPoint("TOPLEFT", btn, "BOTTOMLEFT", -14, -9)
+end
+
+syncDJEntry = function()
+    local djFrame = _G.ForeverDungeonJournalFrame
+    local route = djFrame and djFrame.questRouteButton
+    local slot = type(route) == "table" and route._qrDPButton or nil
+    local btn = djButtonSlot or slot or djButton
+    if djButtonSlot and djButtonSlot.IsShown then
+        if djButtonSlot:IsShown() then btn = djButtonSlot else btn = nil end
+    end
+    local visible = btn and btn.IsShown and btn:IsShown() or false
+    if djFrame and djFrame.IsShown and djFrame:IsShown() == false then visible = false end
+    if visible and not djTipSeen() then
+        local f = djTutorialFrame or buildDJTutorial()
+        if f then
+            anchorDJTutorial(btn)
+            if f.Show then f:Show() end
+        end
+    elseif djTutorialFrame and djTutorialFrame.Hide then
+        djTutorialFrame:Hide()
+    end
+end
+
+-- Neutralise DJ's route button and overlay our tile in its slot. The DJ frame
+-- stays shown (visuals/mouse stripped) because DJ anchors its TRACK button
+-- relative to it and drives its visibility from UpdateRouteButton.
+local function adoptRouteButton(route)
+    if type(route) ~= "table" then return end
+    if route.SetScript then
+        for _, ev in ipairs({ "OnUpdate", "OnClick", "OnEnter", "OnLeave", "OnMouseDown", "OnMouseUp" }) do
+            pcall(route.SetScript, route, ev, nil)
+        end
+    end
+    if route.EnableMouse then pcall(route.EnableMouse, route, false) end
+    if route.SetHighlightTexture then pcall(route.SetHighlightTexture, route, nil) end
+    if route.icon and route.icon.Hide then route.icon:Hide() end
+    if route.shine and route.shine.Hide then route.shine:Hide() end
+    if type(route.sparkles) == "table" then
+        for _, sp in ipairs(route.sparkles) do
+            if type(sp) == "table" and sp.Hide then sp.Hide(sp) end
+        end
+    end
+    if route.SetBackdropColor then pcall(route.SetBackdropColor, route, 0, 0, 0, 0) end
+    if route.SetBackdropBorderColor then pcall(route.SetBackdropBorderColor, route, 0, 0, 0, 0) end
+    local slot = route._qrDPButton
+    if not slot then
+        slot = buildDJIconButton(route)
+        slot:SetPoint("TOPLEFT", route, "TOPLEFT", 0, 0)
+        route._qrDPButton = slot
+        if route.SetScript then
+            pcall(route.SetScript, route, "OnShow", function() pcall(syncDJEntry) end)
+        end
+    end
+    if route.IsShown then
+        if route:IsShown() then
+            if slot.Show then slot:Show() end
+        else
+            if slot.Hide then slot:Hide() end
+        end
+    else
+        if slot.Show then slot:Show() end
+    end
+    if djButton and djButton.Hide then djButton:Hide() end
+    djEntry.adopted = true
+    djButtonSlot = slot
+end
+
+local function afterDJUpdate()
+    local djFrame = _G.ForeverDungeonJournalFrame
+    local route = djFrame and djFrame.questRouteButton
+    if type(route) == "table" then adoptRouteButton(route) end
+    pcall(syncDJEntry)
+end
+
+local function hookFDJ()
+    local fdj = djNamespace()
+    if not fdj or djEntry.hooked then return end
+    djEntry.hooked = true
+    local function post(key)
+        local orig = fdj[key]
+        if type(orig) ~= "function" then return end
+        if type(hooksecurefunc) == "function" then
+            pcall(hooksecurefunc, fdj, key, afterDJUpdate)
+        else
+            fdj[key] = function(...)
+                local a, b, c = orig(...)
+                afterDJUpdate()
+                return a, b, c
+            end
+        end
+    end
+    post("UpdateRouteButton")
+    post("UpdateQuestTrackButton")
+    post("CreateQuestTrackButton")
+end
+
+local function tryInjectDJButtonInner()
+    local djFrame = _G.ForeverDungeonJournalFrame
+    if type(djFrame) ~= "table" then return false end
+    local header = djFrame.headerPanel
+    if type(header) ~= "table" then return false end
+    hookFDJ()
+    local track = djFrame.questTrackButton
+    local route = djFrame.questRouteButton
+    local trackParent = track and track.GetParent and track:GetParent() or nil
+    if type(route) == "table" then
+        adoptRouteButton(route)
+    end
+    if not djButton and not djEntry.adopted then
+        local anchor = djFrame.dungeonRouteButton or djFrame.lfgButton or djFrame.dungeonLocationButton
+        local parent = trackParent or header
+        local b = buildDJIconButton(parent)
+        if track then
+            b:SetPoint("LEFT", track, "RIGHT", 6, 0)
+        elseif anchor then
+            b:SetPoint("LEFT", anchor, "RIGHT", 6, 0)
+        else
+            b:SetPoint("TOPRIGHT", header, "TOPRIGHT", -10, -16)
+        end
+        local lvlSrc = (parent.GetFrameLevel and parent) or header
+        if lvlSrc.GetFrameLevel and b.SetFrameLevel then
+            local ok, lvl = pcall(lvlSrc.GetFrameLevel, lvlSrc)
+            if ok and type(lvl) == "number" then pcall(b.SetFrameLevel, b, lvl + 4) end
+        end
+        djButton = b
+    elseif not djEntry.adopted and track then
+        -- fallback tile follows the Tracking button once DJ builds it
+        if djButton.GetParent then
+            local okP, cur = pcall(djButton.GetParent, djButton)
+            if okP and cur ~= trackParent then
+                pcall(djButton.SetParent, djButton, trackParent or header)
+                if djButton.ClearAllPoints then pcall(djButton.ClearAllPoints, djButton) end
+                djButton:SetPoint("LEFT", track, "RIGHT", 6, 0)
+            end
+        end
+    end
+    if djEntry.adopted and djButton and djButton ~= djButtonSlot and djButton.Hide then
+        djButton:Hide()
+    end
+    pcall(syncDJEntry)
     return true
+end
+
+tryInjectDJButton = function()
+    local ok, res = pcall(tryInjectDJButtonInner)
+    if ok then return res end
+    return false
 end
 
 local djRetries = 0
 local function scheduleDJRetry()
-    if djButton or not (C_Timer and C_Timer.After) or djRetries >= 20 then return end
+    if djEntry.adopted or not (C_Timer and C_Timer.After) or djRetries >= 20 then return end
     djRetries = djRetries + 1
     C_Timer.After(1, function()
-        if not tryInjectDJButton() then scheduleDJRetry() end
+        local ok = tryInjectDJButton()
+        if ok and djEntry.adopted then return end
+        scheduleDJRetry()
     end)
 end
 
@@ -4101,7 +4423,8 @@ if type(CreateFrame) == "function" then
         djEvents:SetScript("OnEvent", function(_, event)
             if event == "PLAYER_LOGIN" or event == "PLAYER_ENTERING_WORLD" then
                 createMinimapButton()
-                if not tryInjectDJButton() then scheduleDJRetry() end
+                tryInjectDJButton()
+                scheduleDJRetry()
             end
         end)
     end

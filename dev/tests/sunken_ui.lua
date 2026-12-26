@@ -551,69 +551,202 @@ panelFrame().scripts.OnDragStop(panelFrame())
 assert(DungeonPreflightDB.ui and DungeonPreflightDB.ui.x == 3 and DungeonPreflightDB.ui.y == 44, "drag position saved")
 print("ok   drag position is saved")
 
--- DungeonJournal header button: injected into the journal's header panel
--- on PLAYER_LOGIN, selects the journal's current dungeon, opens the panel.
+-- DungeonJournal entry point: a Nightglass 29x29 logo tile replaces DJ 4.0's
+-- own route button in the Quests panel (questRouteButton) and shows a one-time
+-- tutorial bubble; before the Quests panel exists it falls back to a header
+-- tile beside ROUTE. Click selects the journal's current dungeon and opens
+-- the panel.
 local djHeader = CreateFrame("Frame", nil, panelFrame())
 local djRouteBtn = CreateFrame("Button", nil, djHeader, "UIPanelButtonTemplate")
 djRouteBtn.qrText = "ROUTE"
 local djTitle = djHeader:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 djTitle:SetText("|cffffd000Deadmines|r")
-ForeverDungeonJournalFrame = {
+local djFrameForTest = {
     headerPanel = djHeader,
     dungeonRouteButton = djRouteBtn,
     dungeonTitle = djTitle,
+    _shown = true,
 }
+djFrameForTest.IsShown = function() return djFrameForTest._shown end
+ForeverDungeonJournalFrame = djFrameForTest
 local journalToggleCalls = 0
-local ownFontsCalls = 0
-ForeverDungeonJournal_NS = {
+local djUpdateCalls = 0
+local fdjNs = {
     GetSelectedDungeon = function() return "Deadmines" end,
-    OwnFonts = function() ownFontsCalls = ownFontsCalls + 1 end,
-    ToggleJournal = function() journalToggleCalls = journalToggleCalls + 1 end,
+    OwnFonts = function() end,
+    ToggleJournal = function()
+        journalToggleCalls = journalToggleCalls + 1
+        djFrameForTest._shown = true
+    end,
+    UpdateRouteButton = function() djUpdateCalls = djUpdateCalls + 1 end,
+    UpdateQuestTrackButton = function() djUpdateCalls = djUpdateCalls + 1 end,
 }
+ForeverDungeonJournal_NS = fdjNs
 local djEvents
 for _, f in ipairs(frames) do
     if f.scripts and f.scripts.OnEvent then djEvents = f break end
 end
 assert(djEvents, "DungeonPreflight registers a DungeonJournal injection event frame")
 djEvents.scripts.OnEvent(djEvents, "PLAYER_LOGIN")
-local djBtn = findButton("Dungeon Preflight")
-assert(djBtn, "DungeonPreflight button injected into DungeonJournal header")
-assert(djBtn.parent == djHeader, "button parented to the journal header panel")
-assert(ownFontsCalls >= 1, "journal OwnFonts applied to the injected button")
+local function buttonByLabel(label, onlyShown)
+    for _, f in ipairs(frames) do
+        if f.kind == "Button" and buttonLabel(f) == label and (not onlyShown or f.shown) then
+            return f
+        end
+    end
+end
+local function textFrame(needle)
+    for _, f in ipairs(frames) do
+        if f.kind == "Frame" and f.children then
+            for _, c in ipairs(f.children) do
+                if c.kind == "FontString" and type(c.text) == "string"
+                    and plain(c.text):find(needle, 1, true) then
+                    return f
+                end
+            end
+        end
+    end
+end
+local function tileHasLogo(b)
+    for _, c in ipairs(b.children or {}) do
+        if c.kind == "Texture"
+            and c._texturePath == "Interface\\AddOns\\DungeonPreflight\\Media\\Logo" then
+            return true
+        end
+    end
+    return false
+end
+local djBtn = buttonByLabel("Dungeon Preflight", true)
+assert(djBtn, "DungeonPreflight fallback tile injected into DungeonJournal header")
+assert(djBtn.parent == djHeader, "fallback tile parented to the journal header panel")
+assert(djBtn._w == 29 and djBtn._h == 29, "entry tile is a compact 29x29 logo button")
+assert(tileHasLogo(djBtn), "entry tile carries the DungeonPreflight logo")
+assert(djBtn.shown, "entry tile is shown before the Quests panel exists")
 djBtn.scripts.OnClick()
 assert(calls[#calls][1] == "SetDungeon" and calls[#calls][2] == "Deadmines",
-    "button selects the journal's current dungeon")
+    "tile selects the journal's current dungeon")
 assert(ns.SunkenTemple.currentDungeon == "Deadmines", "panel dungeon follows the journal")
-assert(panelFrame().shown, "button opens the DungeonPreflight panel")
+assert(panelFrame().shown, "tile opens the DungeonPreflight panel")
 djEvents.scripts.OnEvent(djEvents, "PLAYER_LOGIN")
-local djCount = 0
+local djShownCount = 0
 for _, f in ipairs(frames) do
-    if f.kind == "Button" and buttonLabel(f) == "Dungeon Preflight" then djCount = djCount + 1 end
+    if f.kind == "Button" and buttonLabel(f) == "Dungeon Preflight" and f.shown then
+        djShownCount = djShownCount + 1
+    end
 end
-assert(djCount == 1, "header injection is idempotent")
--- DJ's Tracking button appears with the quests panel: DungeonPreflight moves next
--- to it (same parent, anchored right of the Tracking button).
+assert(djShownCount == 1, "header injection is idempotent (one visible tile)")
+assert(DungeonPreflightDB.djTipSeen == true, "fallback tile click marks the tutorial seen")
+DungeonPreflightDB.djTipSeen = nil -- fresh user again for the DJ-quests-panel path
+
+-- DJ 4.0's own route button arrives with the Quests panel: our tile takes its
+-- slot, DJ's button goes inert/transparent, TRACK still anchors to it.
 local djQuestLeft = CreateFrame("Frame", nil, djHeader)
 local djTrackBtn = CreateFrame("Button", nil, djQuestLeft, "UIPanelButtonTemplate")
 djTrackBtn.qrText = "Track"
-ForeverDungeonJournalFrame.questTrackButton = djTrackBtn
+djTrackBtn:SetPoint("TOPLEFT", djQuestLeft, "TOPLEFT", 10, -30)
+local djDJRoute = CreateFrame("Button", nil, djQuestLeft, "BackdropTemplate")
+djDJRoute.qrText = "DJ Route"
+djDJRoute:Show()
+djDJRoute.icon = djDJRoute:CreateTexture(nil, "ARTWORK")
+djDJRoute.icon:Show()
+djDJRoute.shine = djDJRoute:CreateTexture(nil, "OVERLAY")
+djDJRoute.shine:Show()
+djDJRoute.sparkles = { djDJRoute:CreateTexture(nil, "OVERLAY") }
+djDJRoute:SetBackdrop({ bgFile = "x", edgeFile = "y", edgeSize = 10 })
+djDJRoute:SetBackdropColor(0, 0, 0, 0.88)
+djDJRoute:SetBackdropBorderColor(1, 0.82, 0.1, 1)
+djDJRoute:SetScript("OnClick", function() end)
+djDJRoute:SetScript("OnUpdate", function() end)
+djDJRoute:SetPoint("TOPLEFT", djQuestLeft, "TOPLEFT", 10, -27)
+djFrameForTest.questTrackButton = djTrackBtn
+djFrameForTest.questRouteButton = djDJRoute
 djEvents.scripts.OnEvent(djEvents, "PLAYER_LOGIN")
-assert(djBtn.parent == djQuestLeft, "DungeonPreflight button reparented beside DJ's Tracking button")
-assert(djBtn._point and djBtn._point[1] == "LEFT" and djBtn._point[2] == djTrackBtn
-    and djBtn._point[3] == "RIGHT" and djBtn._point[4] == 6 and djBtn._point[5] == 0,
-    "DungeonPreflight button anchored right of the Tracking button")
-djEvents.scripts.OnEvent(djEvents, "PLAYER_LOGIN")
-local djCountAfter = 0
-for _, f in ipairs(frames) do
-    if f.kind == "Button" and buttonLabel(f) == "Dungeon Preflight" then djCountAfter = djCountAfter + 1 end
+assert(djDJRoute.scripts.OnClick == nil and djDJRoute.scripts.OnUpdate == nil
+    and djDJRoute.scripts.OnEnter == nil and djDJRoute.scripts.OnShow ~= nil,
+    "DJ route button scripts stripped, own OnShow hook installed")
+assert(djDJRoute._bdColor and djDJRoute._bdColor[4] == 0
+    and djDJRoute._bdBorder and djDJRoute._bdBorder[4] == 0,
+    "DJ route button chrome made transparent")
+assert(djDJRoute.icon.shown == false and djDJRoute.shine.shown == false
+    and djDJRoute.sparkles[1].shown == false,
+    "DJ route arrow, shine and sparkles hidden")
+local slot = djDJRoute._qrDPButton
+assert(slot and slot.kind == "Button" and slot.parent == djDJRoute,
+    "DungeonPreflight tile overlays the DJ route slot")
+assert(slot._point and slot._point[1] == "TOPLEFT" and slot._point[2] == djDJRoute
+    and slot._point[3] == "TOPLEFT" and slot._point[4] == 0 and slot._point[5] == 0,
+    "tile fills the DJ route button rect")
+assert(slot.shown, "slot tile follows the shown DJ route button")
+assert(tileHasLogo(slot), "slot tile carries the DungeonPreflight logo")
+assert(buttonByLabel("Dungeon Preflight", true) == slot,
+    "only the slot tile is visible after replacing DJ's route button")
+assert(djBtn.shown == false, "header fallback tile hidden after adoption")
+-- DJ updates still run and our post-hook re-neutralises the button.
+local beforeCalls = djUpdateCalls
+fdjNs.UpdateQuestTrackButton("Deadmines")
+assert(djUpdateCalls == beforeCalls + 1, "DJ update still runs through the post-hook")
+assert(djDJRoute._bdColor[4] == 0 and djDJRoute._bdBorder[4] == 0,
+    "post-hook strips DJ's route colours again after an update")
+assert(slot.shown, "slot tile stays visible after a DJ update")
+
+-- One-time tutorial bubble under the tile.
+local tipFrame = textFrame("Plan this dungeon's quests, travel order and Hearthstone savings")
+assert(tipFrame, "new-user tutorial bubble built with helper copy")
+assert(tipFrame.shown, "tutorial bubble shown for a new user")
+local tipTitle, tipBody, tipArrow
+for _, c in ipairs(tipFrame.children) do
+    if c.kind == "FontString" and plain(c.text) == "Dungeon Preflight" then tipTitle = c end
+    if c.kind == "FontString" and type(c.text) == "string"
+        and plain(c.text):find("Plan this dungeon's quests", 1, true) then tipBody = c end
+    if c.kind == "Texture" and hasRot(c) and math.abs(c._rot - math.pi / 4) < 1e-6 then tipArrow = c end
 end
-assert(djCountAfter == 1, "moving beside Tracking keeps a single button")
-ForeverDungeonJournal_NS.GetSelectedDungeon = nil
+assert(tipTitle, "tutorial title present")
+assert(tipBody and tipBody._color and tipBody._color[3] > 0.85, "tutorial body in body text tone")
+assert(tipArrow, "tutorial diamond pointer rotated 45 degrees")
+assert(tipFrame._point and tipFrame._point[1] == "TOPLEFT" and tipFrame._point[2] == slot
+    and tipFrame._point[3] == "BOTTOMLEFT" and tipFrame._point[4] == -14 and tipFrame._point[5] == -9,
+    "tutorial bubble anchored under the entry tile")
+local tipClose = buttonByLabel("Dismiss tutorial", true)
+assert(tipClose, "tutorial has a dismiss button")
+assert(tipClose.parent == tipFrame, "dismiss button lives on the bubble")
+-- clicking the tile opens the panel and marks the tutorial as seen
+slot.scripts.OnClick()
+assert(calls[#calls][1] == "SetDungeon" and calls[#calls][2] == "Deadmines",
+    "slot tile selects the journal's current dungeon")
+assert(calls[#calls][1] == "SetDungeon" and ns.SunkenTemple.currentDungeon == "Deadmines",
+    "slot tile drives the panel dungeon")
+assert(tipFrame.shown == false, "tutorial hidden once the tile is clicked")
+assert(DungeonPreflightDB.djTipSeen == true, "tutorial dismissal persisted")
+fdjNs.UpdateRouteButton("Deadmines")
+assert(tipFrame.shown == false, "tutorial stays hidden after an update once seen")
+-- DJ hiding its route button (dungeon with no quests) hides our slot tile too
+djDJRoute:Hide()
+fdjNs.UpdateRouteButton("Deadmines")
+assert(slot.shown == false, "slot tile hides with DJ's route button")
+djDJRoute:Show()
+fdjNs.UpdateRouteButton("Deadmines")
+assert(slot.shown, "slot tile returns when DJ shows its route button again")
+-- title text fallback selects the dungeon when the getter is absent
+fdjNs.GetSelectedDungeon = nil
 ns.SunkenTemple.currentDungeon = "Sunken Temple"
-djBtn.scripts.OnClick()
+slot.scripts.OnClick()
 assert(calls[#calls][1] == "SetDungeon" and calls[#calls][2] == "Deadmines",
     "title text fallback selects the dungeon when the getter is absent")
-print("ok   DungeonJournal header button injects, selects and opens")
+-- a second user run shows no tutorial when the flag is already set
+local secondTipShown = false
+for _, f in ipairs(frames) do
+    if f.kind == "Frame" and f.children then
+        for _, c in ipairs(f.children) do
+            if c.kind == "FontString" and type(c.text) == "string"
+                and plain(c.text):find("Plan this dungeon's quests", 1, true) and f.shown then
+                secondTipShown = true
+            end
+        end
+    end
+end
+assert(secondTipShown == false, "tutorial not shown after dismissal")
+djFrameForTest._shown = false -- journal closed for the later hero CTA test
+print("ok   DungeonJournal entry tile replaces DJ's route button + tutorial bubble")
 
 -- No dungeon selected yet: panel says so, hides the journey buttons and
 -- offers a button that opens Dungeon Journal (then hides our panel).
