@@ -1,5 +1,29 @@
 # Dungeon Preflight — handoff (was Quest Route until 0.8.61-dev)
 
+> **OPEN PROBES — consolidated against newest merged build 0.8.78-dev (master; zip `DungeonPreflight-0.8.78-dev.zip`):**
+> one login clears the still-owed 0.8.75 / 0.8.76 / 0.8.77 / 0.8.78 probes. Install 0.8.78-dev, `/reload`, then:
+> 1. `/dump (GetBuildInfo())` — paste the build string.
+> 2. `/dp probe` — paste the whole output. One paste answers: `Bind:` (0.8.75: must read
+>    `Lakeshire -> Innkeeper Brianna (Redridge Mountains)`; `no inn matched` = paste that line),
+>    `QuestieDB supplement=true version=... obj=N` (0.8.76), `watch=true everOwned=true suspended=nil` (0.8.77).
+> 3. Deadmines, `Plan pickups`: stops for Oh Brother... (Foreman Thistlenettle, Westfall 42,82), Collecting
+>    Memories (tunnel undead ~41,81), The Defias Brotherhood (Defias Messenger, Westfall 45,69), The State of the
+>    Mines (Kobold Digger 45,20 + Riverpaw Miner 29,49); Underground Assault notes `objective location unknown
+>    (QuestieDB only has instance-area presence)`. Pan/zoom and reopen the panel: route lines, text, buttons,
+>    hearth block reads `Keep your bind: ...` or quotes a saving `vs keeping your current bind` / `vs no
+>    hearthstone` with `(trip to the inn counted)` (0.8.75).
+> 4. `Go pickups`, accept/turn in the quest at stop 1, wait 1-2s: chat prints `Sent N stops to PathLab.` and NOT
+>    `Auto-replan stopped: ownership lost...`; `/dp probe` still `watch=true`; PathLab goal moves to the new
+>    stop 1; walk to it -> advances to stop 2 (0.8.77; no Lua error in BugSack).
+> 5. Cancel while `Planning route...` shows; BugSack clean.
+> 6. Optional: client profiler FPS before/after vs 0.8.77 (gateway ms numbers are not in-client FPS).
+> Close a probe by deleting its row here and writing `PROBE VERIFIED <build>` in its section below.
+>
+> **Pending branch, not merged:** `ui-improvements` worktree (`/home/pyrho/projects/questroute-ui-improvements`,
+> 0.8.79-dev off 3e0f650, uncommitted Hud.lua/SunkenUI.lua/toc/tests/HANDOFF edits — all seven UI-review items).
+> Waiting on: commit + gate rerun + merge to master, then its own probe (current stop/ETA/legend/LOCKED sublines/
+> HUD white first objective) and a `hud-plan` wowlua screenshot golden re-bless on the game PC.
+
 > **Performance improvements, 2026-12-24 (0.8.78-dev; merged optimistically; partially tested in game):**
 > Player reports Forever 1.60.1, map zooming is much smoother, and Go pickups works.
 > Exact client build number and remaining probes below are unverified.
