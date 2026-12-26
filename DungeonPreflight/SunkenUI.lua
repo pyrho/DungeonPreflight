@@ -2806,7 +2806,7 @@ function Sunken.Open()
         -- addon folder name so any install folder works.
         U.logo = frame:CreateTexture(nil, "ARTWORK")
         U.logo:SetSize(28, 28)
-        U.logo:SetPoint("TOPLEFT", frame, "TOPLEFT", 25, 19)
+        U.logo:SetPoint("TOPLEFT", frame, "TOPLEFT", 25, -19)
         if U.logo.SetTexture then
             pcall(U.logo.SetTexture, U.logo, ADDON_TEXTURE_DIR .. "Logo")
         end
