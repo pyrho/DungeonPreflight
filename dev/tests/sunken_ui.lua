@@ -745,7 +745,7 @@ local markerBefore, framesBefore = markerSets, #frames
 ns.SunkenUI.Refresh()
 local text = allFontText()
 assert(hasExactFontText("NEXT"), "next heading rendered")
-assert(hasExactFontText("2 STOPS"), "NEXT header carries its counted pill")
+assert(hasExactFontText("2 stops"), "NEXT header carries its counted pill")
 assert(hasExactFontText("\226\128\186") and hasExactFontText("DONE") and hasExactFontText("\226\156\147") and hasExactFontText("2"),
     "DONE header carries its count and collapsed marker")
 assert(not text:find("Muigin and Larion", 1, true),
@@ -786,8 +786,15 @@ local function colorIs(fs, r, g, b)
 end
 assert(colorIs(exactFont("NEXT"), AR, AG, AB),
     "section headings use the Nightglass accent token (#6FDCF0)")
-assert(colorIs(exactFont("2 STOPS"), 156/255, 150/255, 171/255),
-    "section count pills are painted in the dim tone")
+do
+    local dimPill = false
+    for _, fs in ipairs(fontStrings) do
+        if fs.text == "2 stops" and colorIs(fs, 156/255, 150/255, 171/255) then
+            dimPill = true
+        end
+    end
+    assert(dimPill, "section count pills are painted in the dim tone")
+end
 assert(hasExactFontText("Stormwind City \194\183 48.4,50.2")
     and hasExactFontText("The Hinterlands \194\183 57.6,86.8"),
     "each stop carries its zone and coords on its own meta line")

@@ -2310,20 +2310,34 @@ local function render()
                 local hh = Sunken.lastHearth
                 local saves = nil
                 if hh.action == "bind" and type(hh.saving) == "number" and hh.saving > 0 then
-                    saves = "SAVES " .. string.upper(fmtTime(hh.saving))
+                    local mins = math.floor(hh.saving / 60)
+                    local secs = math.floor(hh.saving - mins * 60 + 0.5)
+                    if secs == 0 then
+                        saves = "SAVES " .. mins .. "m"
+                    else
+                        saves = "SAVES " .. mins .. "m " .. string.format("%02d", secs) .. "s"
+                    end
                 end
                 heading("HEARTHSTONE", nil, nil, nil, saves, "dot")
                 local tipTop = y
                 local textX = CARD_X + 12 + 26 + 10
                 local textW = CARD_W - 12 - 26 - 10 - 12
+                -- .tip padding 10 12: the first line starts 10px below the top.
+                y = tipTop + 10
                 for li, ln in ipairs(hintLines) do
-                    if li > 1 then y = y + ((ln.tone == "muted") and 5 or 3) end
+                    if li == 2 then
+                        y = y + 3          -- .t2 margin-top 3
+                    elseif li == 3 then
+                        y = y + 5          -- .t3 margin-top 5
+                    elseif li > 3 then
+                        y = y + 3
+                    end
                     if li == 1 then
-                        line(ln.text, C.text, textX, 12, textW, "semibold")
-                    elseif ln.tone == "muted" then
-                        line(ln.text, C.dim, textX, 10, textW, "regular")
+                        line(ln.text, C.text, textX, 12, textW, "semibold") -- .t1 12/700 white
+                    elseif li == 2 then
+                        line(ln.text, C.muted, textX, 11, textW, "regular") -- .t2 11 text-2
                     else
-                        line(ln.text, C.muted, textX, 11, textW, "regular")
+                        line(ln.text, C.dim, textX, 10, textW, "regular")   -- .t3 10 text-3
                     end
                 end
                 local tipH = y - tipTop + 10
@@ -2377,7 +2391,7 @@ local function render()
         end
 
         if #stops > 0 then
-            heading("NEXT", #stops .. (#stops == 1 and " STOP" or " STOPS"), nil, nil, nil, "\226\134\146")
+            heading("NEXT", #stops .. (#stops == 1 and " stop" or " stops"), nil, nil, nil, "\226\134\146")
             for i, stop in ipairs(stops) do
                 local cardTop = y
                 local cardIsCurrent = (currentIndex ~= nil and i == currentIndex)
