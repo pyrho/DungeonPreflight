@@ -37,6 +37,7 @@ local FALLBACK_ACCENT = { 220 / 255, 167 / 255, 127 / 255 } -- EUI default on Fo
 local TRACKER_BG = { 0.035, 0.035, 0.035, 0.60 }
 local TITLE_RGB = { 1.0, 0.910, 0.471 } -- EUI tracker titleR/G/B (#FFE878)
 local OBJ_RGB = { 0.8, 0.8, 0.8 }       -- OBJECTIVE_TRACKER_COLOR.Normal
+local FIRST_RGB = { 1.0, 1.0, 1.0 }     -- first objective reads louder (white)
 local ETA_DIM_ALPHA = 0.5               -- tracker header.count alpha
 local ETA_LIVE_ALPHA = 0.85
 local HEADER_FONT = 13
@@ -67,7 +68,7 @@ local ICON_MAP = "Interface\\AddOns\\EllesmereUI\\media\\micromenu\\menu-map.png
 local ICON_PANEL = "Interface\\AddOns\\EllesmereUI\\media\\micromenu\\menu-quests.png"
 local MARKER_ICON_SHEET = "Interface\\TargetingFrame\\UI-RaidTargetingIcons"
 
-local frame, bgTex, headerLine, headFs, etaFs, titleFs, detailFs, editEdge
+local frame, bgTex, headerLine, headFs, etaFs, titleFs, firstFs, detailFs, editEdge
 local mapBtn, panelBtn, markBtn
 local hoverBtn
 local mapArea, mapBg, mapTilePool
@@ -894,6 +895,11 @@ local function ensureFrame()
     applyFont(titleFs, TITLE_FONT)
     if titleFs.SetNonSpaceWrap then pcall(titleFs.SetNonSpaceWrap, titleFs, true) end
 
+    firstFs = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    firstFs:SetJustifyH("LEFT")
+    applyFont(firstFs, OBJ_FONT)
+    if firstFs.SetNonSpaceWrap then pcall(firstFs.SetNonSpaceWrap, firstFs, true) end
+
     detailFs = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     detailFs:SetJustifyH("LEFT")
     applyFont(detailFs, OBJ_FONT)
@@ -987,11 +993,12 @@ end
 
 -- Objective lines in the tracker's idiom: each action on its own "- " line,
 -- indented OBJECTIVE_INDENT, white, capped at maxLines display lines.
-local function buildDetail(actions, width, maxLines)
+-- skip = number of leading entries already consumed by the first line.
+local function buildDetail(actions, width, maxLines, skip)
     if type(actions) ~= "table" or #actions == 0 then return "", 0 end
     local out, used = {}, 0
-    for _, raw in ipairs(actions) do
-        if type(raw) == "string" and raw ~= "" then
+    for i, raw in ipairs(actions) do
+        if (not skip or i > skip) and type(raw) == "string" and raw ~= "" then
             local room = maxLines - used
             if room <= 0 then break end
             local text = "- " .. raw:gsub("^%l", string.upper)
@@ -1002,6 +1009,21 @@ local function buildDetail(actions, width, maxLines)
     end
     if #out == 0 then return "", 0 end
     return table.concat(out, "\n"), used
+end
+
+-- The first objective gets its own brighter FontString (firstFs): when the
+-- panel is closed the HUD alone must say what to do next. Returns its text,
+-- display line count and the ipairs index of the action consumed (0 if none).
+local function buildFirstObjective(actions, width, maxLines)
+    if type(actions) ~= "table" then return "", 0, 0 end
+    for i, raw in ipairs(actions) do
+        if type(raw) == "string" and raw ~= "" then
+            local text = "- " .. raw:gsub("^%l", string.upper)
+            local lines, cut = clampText(firstFs, esc(text), width, OBJ_FONT, maxLines)
+            return cut, lines, i
+        end
+    end
+    return "", 0, 0
 end
 
 local function layout(header, etaText, etaLive, titleText, actions, model)
@@ -1066,7 +1088,23 @@ local function layout(header, etaText, etaLive, titleText, actions, model)
     paintFs(titleFs, titleOut, TITLE_RGB[1], TITLE_RGB[2], TITLE_RGB[3])
     y = y + titleLines * 17 + 1
 
-    local detailText, detailLines = buildDetail(actions, HUD_W - 2 * HUD_PAD - OBJECTIVE_INDENT, 2)
+    local objWidth = HUD_W - 2 * HUD_PAD - OBJECTIVE_INDENT
+    local firstText, firstLines, firstConsumed = buildFirstObjective(actions, objWidth, 2)
+    if firstLines > 0 then
+        pcall(firstFs.ClearAllPoints, firstFs)
+        firstFs:SetPoint("TOPLEFT", frame, "TOPLEFT", HUD_PAD + OBJECTIVE_INDENT, -y)
+        firstFs:Show()
+        paintFs(firstFs, firstText, FIRST_RGB[1], FIRST_RGB[2], FIRST_RGB[3], 1)
+        y = y + firstLines * 15
+    elseif firstFs then
+        pcall(firstFs.SetText, firstFs, "")
+        firstFs:Hide()
+    end
+    local detailText, detailLines = "", 0
+    local restRoom = 2 - firstLines
+    if restRoom > 0 then
+        detailText, detailLines = buildDetail(actions, objWidth, restRoom, firstConsumed)
+    end
     if detailLines > 0 then
         pcall(detailFs.ClearAllPoints, detailFs)
         detailFs:SetPoint("TOPLEFT", frame, "TOPLEFT", HUD_PAD + OBJECTIVE_INDENT, -y)
@@ -1074,6 +1112,7 @@ local function layout(header, etaText, etaLive, titleText, actions, model)
         paintFs(detailFs, detailText, OBJ_RGB[1], OBJ_RGB[2], OBJ_RGB[3], 1)
         y = y + detailLines * 15
     else
+        pcall(detailFs.SetText, detailFs, "")
         detailFs:Hide()
     end
 
