@@ -18,6 +18,12 @@ df-round.tga
     supersampling (8x8 samples per pixel), so the arc is anti-aliased and the
     centre/edges are fully opaque.
 
+df-disc.tga
+    64x64 32-bit uncompressed TGA, white circle (radius 30, 2 px margin) with
+    8x8 supersampled anti-aliased alpha. Drawn scaled as a tinted vertex-colour
+    disc so round badges/chips/dots have smooth edges instead of relying on the
+    client's low-res portrait alpha mask.
+
 dev/wowlua/stub/EllesmereUI/media/micromenu/menu-map.png, menu-quests.png
     Two 32x32 white glyphs (a map pin and an exclamation mark) for the
     wowlua EllesmereUI stub: Hud.lua draws its header buttons with EUI's
@@ -96,6 +102,46 @@ def bake_round(out="df-round.tga"):
     return path, data
 
 
+DISC_RADIUS = 30
+
+
+def disc_alpha(size=SIZE, radius=DISC_RADIUS, ss=SUPERSAMPLE):
+    """Coverage bytes for a centred circle (anti-aliased by supersampling)."""
+    out = []
+    total = ss * ss
+    c = size / 2.0
+    for y in range(size):
+        for x in range(size):
+            hits = 0
+            for sy in range(ss):
+                py = y + (sy + 0.5) / ss
+                dy = py - c
+                for sx in range(ss):
+                    px = x + (sx + 0.5) / ss
+                    dx = px - c
+                    if dx * dx + dy * dy <= radius * radius:
+                        hits += 1
+            out.append((hits * 255 + total // 2) // total)
+    return out
+
+
+def disc_tga_bytes(size=SIZE):
+    alphas = disc_alpha(size, DISC_RADIUS, SUPERSAMPLE)
+    header = struct.pack(
+        "<BBBHHBHHHHBB",
+        0, 0, 2, 0, 0, 0, 0, 0, size, size, 32, 0x28,
+    )
+    body = bytearray(size * size * 4)
+    i = 0
+    for a in alphas:
+        body[i] = 255
+        body[i + 1] = 255
+        body[i + 2] = 255
+        body[i + 3] = a
+        i += 4
+    return header + bytes(body)
+
+
 ICON_SIZE = 32
 
 
@@ -168,6 +214,18 @@ def main(argv):
             print("STALE   %s differs from make_textures.py output" % path)
             return 1
         print("ok      %s matches make_textures.py (%d bytes)" % (path, len(data)))
+        disc_path = os.path.join(MEDIA, "df-disc.tga")
+        disc_data = disc_tga_bytes()
+        try:
+            with open(disc_path, "rb") as fh:
+                on_disk = fh.read()
+        except OSError as exc:
+            print("MISSING %s (%s)" % (disc_path, exc))
+            return 1
+        if on_disk != disc_data:
+            print("STALE   %s differs from make_textures.py output" % disc_path)
+            return 1
+        print("ok      %s matches make_textures.py (%d bytes)" % (disc_path, len(disc_data)))
         for name, kind in STUB_FILES:
             ipath = os.path.join(STUB_ICONS, name)
             want = png_bytes(kind)
@@ -183,6 +241,11 @@ def main(argv):
             print("ok      %s matches make_textures.py (%d bytes)" % (ipath, len(want)))
         return 0
     bake_round()
+    disc_path = os.path.join(MEDIA, "df-disc.tga")
+    disc_data = disc_tga_bytes()
+    with open(disc_path, "wb") as fh:
+        fh.write(disc_data)
+    print("wrote %s (%dx%d, %d bytes)" % (disc_path, SIZE, SIZE, len(disc_data)))
     os.makedirs(STUB_ICONS, exist_ok=True)
     for name, kind in STUB_FILES:
         ipath = os.path.join(STUB_ICONS, name)

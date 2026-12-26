@@ -166,6 +166,10 @@ end
 local U = {}
 U.panelColor = panelColor
 U.logoPath = ADDON_TEXTURE_DIR .. "Logo"
+-- Anti-aliased white disc baked by dev/tools/make_textures.py; every round
+-- badge/chip/dot is this texture tinted with SetVertexColor, so edges stay
+-- smooth instead of the client's low-res portrait alpha mask.
+U.discPath = ADDON_TEXTURE_DIR .. "df-disc"
 -- Each render borrows by role, parent and creation order. Objects retain their
 -- parent, so never reuse a map region as a list region or across draw layers.
 U.renderObjects, U.renderUsed = {}, {}
@@ -512,7 +516,7 @@ local function makeScroll(parent, x, width, height, showBar)
     local scroll = CreateFrame("ScrollFrame", nil, parent, "ScrollFrameTemplate")
     local viewH = height or 404
     scroll:SetSize(width, viewH)
-    scroll:SetPoint("TOPLEFT", parent, "TOPLEFT", x, -74)
+    scroll:SetPoint("TOPLEFT", parent, "TOPLEFT", x, -92)
     local inner = CreateFrame("Frame", nil, scroll)
     inner:SetWidth(width - 14)
     inner:SetHeight(10)
@@ -900,8 +904,17 @@ U.plotDisc = function(px, py, size, r, g, b, a, sublevel)
     local tex = overlayTex(mapCanvas, sublevel or 6, "disc")
     tex:SetSize(size, size)
     tex:SetPoint("CENTER", mapCanvas, "TOPLEFT", px, -py)
-    tex:SetColorTexture(r, g, b, a)
-    U.circleMask(mapCanvas, tex)
+    local drawn = false
+    if tex.SetTexture then
+        local okT, resT = pcall(tex.SetTexture, tex, U.discPath)
+        drawn = okT and resT ~= false
+    end
+    if drawn then
+        if tex.SetVertexColor then pcall(tex.SetVertexColor, tex, r, g, b, a) end
+    else
+        tex:SetColorTexture(r, g, b, a)
+        U.circleMask(mapCanvas, tex)
+    end
     mapPool[#mapPool + 1] = tex
     return tex
 end
@@ -975,8 +988,14 @@ U.plotPlayerMarker = function(px, py)
         shadow = marker:CreateTexture(nil, "OVERLAY", nil, 7)
         shadow:SetPoint("CENTER", marker, "CENTER", 0, 0)
         shadow:SetSize(26, 26)
-        shadow:SetColorTexture(0.012, 0.018, 0.03, 0.5)
-        U.circleMask(marker, shadow)
+        local okS, resS = false, false
+        if shadow.SetTexture then okS, resS = pcall(shadow.SetTexture, shadow, U.discPath) end
+        if okS and resS ~= false then
+            if shadow.SetVertexColor then pcall(shadow.SetVertexColor, shadow, 0.012, 0.018, 0.03, 0.5) end
+        else
+            shadow:SetColorTexture(0.012, 0.018, 0.03, 0.5)
+            U.circleMask(marker, shadow)
+        end
         marker._qrShadow = shadow
     end
     shadow:Show()
@@ -1174,9 +1193,9 @@ local function render()
         if rounded then
             local pr, pg, pb = U.panelColor()
             U.stats.surfaceKind = U.surface(frame, mapPool, "BACKGROUND", -8, "shelledge",
-                0, 0, 960, 560, 12, 0.42 + pr * 0.35, 0.45 + pg * 0.35, 0.48 + pb * 0.35, 0.55)
+                0, 0, 960, 588, 12, 0.42 + pr * 0.35, 0.45 + pg * 0.35, 0.48 + pb * 0.35, 0.55)
             U.surface(frame, mapPool, "BACKGROUND", -7, "shellfill",
-                1, 1, 958, 558, 11, pr * 0.94, pg * 0.94, pb * 0.94, 0.97)
+                1, 1, 958, 586, 11, pr * 0.94, pg * 0.94, pb * 0.94, 0.97)
             local top = U.texture(frame, "ARTWORK", 0, "shelltop")
             top:SetPoint("TOPLEFT", frame, "TOPLEFT", 12, -1)
             top:SetSize(470, 2)
@@ -1214,9 +1233,9 @@ local function render()
     end
     if not U.state.minimized then
         -- Logo tile: 1px accent ring plate behind a darker inner plate.
-        U.surface(frame, mapPool, "BACKGROUND", -6, "logoting", 14, 11, 38, 38, 10,
+        U.surface(frame, mapPool, "BACKGROUND", -6, "logoting", 18, 12, 42, 42, 11,
             0.60 + accR * 0.22, 0.64 + accG * 0.22, 0.69 + accB * 0.22, 0.85)
-        U.surface(frame, mapPool, "BACKGROUND", -5, "logoinner", 15, 12, 36, 36, 9,
+        U.surface(frame, mapPool, "BACKGROUND", -5, "logoinner", 19, 13, 40, 40, 10,
             0.085 + accR * 0.11, 0.092 + accG * 0.11, 0.108 + accB * 0.11, 0.96)
     end
     if U.minLabel then
@@ -1324,7 +1343,7 @@ local function render()
     -- never leak into the panel's text.
     local showChips = (not heroMode) and (not U.state.minimized) and #statusParts > 0
     local chipFsList = U.chipFs or {}
-    local chipX = 16
+    local chipX = 18
     if showChips then
         local chipStyles = {
             accent = { 0.083 + accR * 0.13, 0.092 + accG * 0.13, 0.112 + accB * 0.13, 0.93, U.GLASS.chipAccentText },
@@ -1339,15 +1358,15 @@ local function render()
                 local text = esc(part.text or "")
                 U.paintText(fs, text, st[5], 10.5)
                 local tw = U.measure(fs, text)
-                local cw = math.max(30, math.floor(tw + 18))
+                local cw = math.max(34, math.floor(tw + 20))
                 fs:SetWidth(cw)
                 fs:SetJustifyH("CENTER")
                 if fs.ClearAllPoints then fs:ClearAllPoints() end
-                fs:SetPoint("CENTER", frame, "TOPLEFT", chipX + cw / 2, -(46 + 11))
+                fs:SetPoint("CENTER", frame, "TOPLEFT", chipX + cw / 2, -(62 + 12))
                 fs:Show()
-                U.surface(frame, mapPool, "BACKGROUND", 2, "chip" .. i, chipX, 46, cw, 22, 11,
+                U.surface(frame, mapPool, "BACKGROUND", 2, "chip" .. i, chipX, 62, cw, 24, 12,
                     st[1], st[2], st[3], st[4])
-                chipX = chipX + cw + 6
+                chipX = chipX + cw + 8
                 U.stats.chips = i
                 U.stats.chipKinds[i] = part.kind or "neutral"
             end
@@ -1458,10 +1477,10 @@ local function render()
         if U.mapHolder then U.mapHolder:Show() end
         if U.dividerTex then U.dividerTex:Show() end
         -- Floating action dock behind the footer buttons.
-        U.surface(frame, mapPool, "BACKGROUND", 0, "dock", 14, 512, 932, 40, 12,
+        U.surface(frame, mapPool, "BACKGROUND", 0, "dock", 14, 534, 932, 42, 12,
             0.045, 0.05, 0.065, 0.84)
         local dockLine = U.texture(frame, "BACKGROUND", 1, "dockline")
-        dockLine:SetPoint("TOPLEFT", frame, "TOPLEFT", 26, -512)
+        dockLine:SetPoint("TOPLEFT", frame, "TOPLEFT", 26, -534)
         dockLine:SetSize(908, 1)
         U.gradient(dockLine, "HORIZONTAL", 1, 1, 1, 0.10, 1, 1, 1, 0.0)
         mapPool[#mapPool + 1] = dockLine
@@ -1614,14 +1633,24 @@ local function render()
         if not plain then topLayer(tex) end
         tex:SetSize(r * 2, r * 2)
         tex:SetPoint("TOPLEFT", listHolder, "TOPLEFT", cx - r, -top)
-        tex:SetColorTexture(red, green, blue, alpha)
-        local masked = applyMask(tex)
-        if masked then
-            tex:SetSize(r * 2, r * 2)
+        local drawn = false
+        if tex.SetTexture then
+            local okT, resT = pcall(tex.SetTexture, tex, U.discPath)
+            drawn = okT and resT ~= false
+        end
+        if drawn then
+            if tex.SetVertexColor then pcall(tex.SetVertexColor, tex, red, green, blue, alpha) end
             listPool[#listPool + 1] = tex
         else
-            tex:Hide()
-            discStrips(cx, top, r, red, green, blue, alpha)
+            tex:SetColorTexture(red, green, blue, alpha)
+            local masked = applyMask(tex)
+            if masked then
+                tex:SetSize(r * 2, r * 2)
+                listPool[#listPool + 1] = tex
+            else
+                tex:Hide()
+                discStrips(cx, top, r, red, green, blue, alpha)
+            end
         end
     end
     local function glyphTex(absX, centerY, kind, text)
@@ -2621,10 +2650,10 @@ local function setMinimized(on)
         if mini then
             mapScroll:SetPoint("TOPLEFT", frame, "TOPLEFT", 8, -30)
         else
-            mapScroll:SetPoint("TOPLEFT", frame, "TOPLEFT", 396, -60)
-            mapScroll:SetSize(552, 454)
+            mapScroll:SetPoint("TOPLEFT", frame, "TOPLEFT", 396, -92)
+            mapScroll:SetSize(552, 430)
             if mapHolder then mapHolder:SetWidth(538) end
-            frame:SetSize(960, 560)
+            frame:SetSize(960, 588)
         end
     end
     render()
@@ -2666,7 +2695,7 @@ Sunken.MapView = function() return mapZoom, mapPanX, mapPanY end
 function Sunken.Open()
     if not frame then
         frame = CreateFrame("Frame", "DungeonPreflightSunkenFrame", UIParent, "BackdropTemplate")
-        frame:SetSize(960, 560)
+        frame:SetSize(960, 588)
         frame:SetFrameStrata("DIALOG")
         if frame.SetClampedToScreen then frame:SetClampedToScreen(true) end
         -- Solid 90% panel fill with a thin 1px accent border by explicit
@@ -2717,26 +2746,26 @@ function Sunken.Open()
 
         hairline = frame:CreateTexture(nil, "ARTWORK")
         hairline:SetSize(928, 1)
-        hairline:SetPoint("TOPLEFT", frame, "TOPLEFT", 16, -73)
+        hairline:SetPoint("TOPLEFT", frame, "TOPLEFT", 16, -91)
         local hr, hg, hb = accent()
         hairline:SetColorTexture(hr, hg, hb, 0.9)
 
         -- Pricing progress: a 2px accent bar under the hairline, filled by
         -- done/total while the planner prices the route.
         U.loaderBarBg = frame:CreateTexture(nil, "ARTWORK")
-        U.loaderBarBg:SetPoint("TOPLEFT", frame, "TOPLEFT", 16, -74)
+        U.loaderBarBg:SetPoint("TOPLEFT", frame, "TOPLEFT", 16, -92)
         U.loaderBarBg:SetSize(928, 2)
         U.loaderBarBg:SetColorTexture(hr, hg, hb, 0.16)
         U.loaderBarBg:Hide()
         U.loaderBarFill = frame:CreateTexture(nil, "ARTWORK")
-        U.loaderBarFill:SetPoint("TOPLEFT", frame, "TOPLEFT", 16, -74)
+        U.loaderBarFill:SetPoint("TOPLEFT", frame, "TOPLEFT", 16, -92)
         U.loaderBarFill:SetSize(2, 2)
         U.loaderBarFill:SetColorTexture(hr, hg, hb, 0.92)
         U.loaderBarFill:Hide()
 
         loaderFrame = CreateFrame("Frame", nil, frame)
         loaderFrame:SetSize(12, 12)
-        loaderFrame:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -40, -42)
+        loaderFrame:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -40, -52)
         local lr, lg, lb = accent()
         local spinnerDots = {}
         for i = 1, 8 do
@@ -2761,13 +2790,13 @@ function Sunken.Open()
         loaderFrame:Hide()
         loaderText = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
         loaderText:SetJustifyH("RIGHT")
-        loaderText:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -58, -40)
+        loaderText:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -58, -50)
         loaderText:SetText("")
         loaderText:Hide()
 
         -- Close button: 24px icon button (drawn X), same widget as
         -- minimize/maximize so the three window controls read as a set.
-        closeButton = iconButton(frame, "close", "TOPRIGHT", "TOPRIGHT", -10, -10, function()
+        closeButton = iconButton(frame, "close", "TOPRIGHT", "TOPRIGHT", -12, -14, function()
             isOpen = false
             frame:Hide()
         end)
@@ -2777,7 +2806,7 @@ function Sunken.Open()
         -- addon folder name so any install folder works.
         U.logo = frame:CreateTexture(nil, "ARTWORK")
         U.logo:SetSize(28, 28)
-        U.logo:SetPoint("TOPLEFT", frame, "TOPLEFT", 20, -16)
+        U.logo:SetPoint("TOPLEFT", frame, "TOPLEFT", 25, 19)
         if U.logo.SetTexture then
             pcall(U.logo.SetTexture, U.logo, ADDON_TEXTURE_DIR .. "Logo")
         end
@@ -2785,11 +2814,11 @@ function Sunken.Open()
         -- Small accent brand caption over the dungeon title. Lives on U so
         -- render() can repaint it in the live accent without a new upvalue.
         U.brand = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-        U.brand:SetPoint("TOPLEFT", frame, "TOPLEFT", 62, -10)
+        U.brand:SetPoint("TOPLEFT", frame, "TOPLEFT", 66, -13)
         U.paintText(U.brand, "DUNGEON PREFLIGHT", accentHex(), 9.5)
 
         title = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-        title:SetPoint("TOPLEFT", frame, "TOPLEFT", 62, -21)
+        title:SetPoint("TOPLEFT", frame, "TOPLEFT", 66, -25)
         title:SetText("")
 
         -- Status chip text lives in a fixed pool so hidden chips can be
@@ -3005,7 +3034,7 @@ function Sunken.Open()
 
         dividerTex = frame:CreateTexture(nil, "ARTWORK")
         dividerTex:SetSize(1, 430)
-        dividerTex:SetPoint("TOPLEFT", frame, "TOPLEFT", 384, -74)
+        dividerTex:SetPoint("TOPLEFT", frame, "TOPLEFT", 384, -92)
         local dr, dg, db = accent()
         dividerTex:SetColorTexture(dr, dg, db, 0.45)
         U.dividerTex = dividerTex
@@ -3015,19 +3044,19 @@ function Sunken.Open()
         -- quiet; Cancel sits alone at the far right in a danger tint. The
         -- no-dungeon state draws its own centered CTA inside the list.
         U.actionButtons = {
-            flatButton(frame, "Plan pickups", "BOTTOMLEFT", "BOTTOMLEFT", 22, 15, 112, 30,
+            flatButton(frame, "Plan pickups", "BOTTOMLEFT", "BOTTOMLEFT", 28, 17, 116, 32,
                 function() Sunken.Begin("before", false) end, nil, "outline"),
-            flatButton(frame, "Go pickups", "BOTTOMLEFT", "BOTTOMLEFT", 140, 15, 116, 30,
+            flatButton(frame, "Go pickups", "BOTTOMLEFT", "BOTTOMLEFT", 152, 17, 120, 32,
                 Sunken.ReplanAndGo, nil, "primary"),
-            flatButton(frame, "Go hand-ins", "BOTTOMLEFT", "BOTTOMLEFT", 262, 15, 116, 30,
+            flatButton(frame, "Go hand-ins", "BOTTOMLEFT", "BOTTOMLEFT", 280, 17, 120, 32,
                 function() Sunken.Begin("after", true) end, nil, "quiet"),
-            flatButton(frame, "Cancel journey", "BOTTOMRIGHT", "BOTTOMRIGHT", -22, 15, 132, 30,
+            flatButton(frame, "Cancel journey", "BOTTOMRIGHT", "BOTTOMRIGHT", -28, 17, 140, 32,
                 function() Sunken.Cancel(); if ns.Clear then ns.Clear() end end, nil, "danger"),
         }
 
         -- Window chrome: minimize (full mode) and maximize (map-only),
         -- the same 24px icon widget as the close button.
-        minimizeBtn = iconButton(frame, "minimize", "TOPRIGHT", "TOPRIGHT", -38, -10,
+        minimizeBtn = iconButton(frame, "minimize", "TOPRIGHT", "TOPRIGHT", -42, -14,
             function() setMinimized(true) end)
         minBar = CreateFrame("Frame", nil, frame)
         minBar:SetSize(552, 24)

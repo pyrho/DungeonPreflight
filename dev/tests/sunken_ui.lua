@@ -360,9 +360,9 @@ do
     assert(minBars == 1, "minimize icon is one drawn bar")
     assert(maxBars == 2, "maximize icon is a drawn expand box")
 end
-assert(buttons["Go pickups"]._point[1] == "BOTTOMLEFT" and buttons["Go pickups"]._point[4] == 140,
-    "action cluster starts at the action dock edge (x=140 for the primary)")
-assert(buttons["Cancel journey"]._point[1] == "BOTTOMRIGHT" and buttons["Cancel journey"]._point[4] == -22,
+assert(buttons["Go pickups"]._point[1] == "BOTTOMLEFT" and buttons["Go pickups"]._point[4] == 152,
+    "action cluster starts at the action dock edge (x=152 for the primary)")
+assert(buttons["Cancel journey"]._point[1] == "BOTTOMRIGHT" and buttons["Cancel journey"]._point[4] == -28,
     "Cancel journey is anchored to the right edge of the dock")
 do
     local primaryBg = buttons["Go pickups"]._qrPlate
@@ -443,11 +443,11 @@ end
 local brandPadded, titlePadded = false, false
 for _, fs in ipairs(fontStrings) do
     if type(fs.text) == "string" and fs.text == "DUNGEON PREFLIGHT"
-        and fs._point and fs._point[5] == -10 then
+        and fs._point and fs._point[5] == -13 then
         brandPadded = true
     end
     if type(fs.text) == "string" and fs.text == "Sunken Temple"
-        and fs._point and fs._point[5] == -21 then
+        and fs._point and fs._point[5] == -25 then
         titlePadded = true
     end
 end
@@ -819,7 +819,7 @@ assert(textureCount - texBefore >= 15, "timeline discs, connectors and map pins 
 -- collapsed so their green dots are not drawn)
 -- + 2 stop badges x 2 discs + 2 locked future markers x 2 discs
 -- + 2 route number chip discs (masked circles, same helper as the leg dots)
-assert(maskCount - masksBefore == 15, "list glyphs, map pins, badges, halos, marker shadow and chip discs masked (delta " .. tostring(maskCount - masksBefore) .. ")")
+assert(maskCount - masksBefore == 0, "round discs come from the anti-aliased df-disc texture, no portrait masks in the normal render (delta " .. tostring(maskCount - masksBefore) .. ")")
 assert(markerSets - markerBefore == 0, "numbered marker badges replaced by card number tabs")
 local flyPos = text:find("Fly to Stormwind City", 1, true)
 assert(flyPos and eggPos < flyPos and flyPos < graysonPos, "travel legs render inside their destination card, under its title")
@@ -982,12 +982,13 @@ end
 local panelTexs = collectTextures(panelFrame())
 local accentChips, darkChips, minimapBadges = {}, {}, 0
 for _, t in ipairs(panelTexs) do
-    if t._w == 22 and t._h == 22 and t._rgba and t.kind == "Texture" then
-        if math.abs(t._rgba[1] - 0.22) < 0.01 and math.abs(t._rgba[2] - 0.85) < 0.01
-            and math.abs(t._rgba[3] - 0.97) < 0.01 then
+    if t._w == 22 and t._h == 22 and t._vcolor and t.kind == "Texture"
+        and t._texturePath == "Interface\\AddOns\\DungeonPreflight\\Media\\df-disc" then
+        if math.abs(t._vcolor[1] - 0.22) < 0.01 and math.abs(t._vcolor[2] - 0.85) < 0.01
+            and math.abs(t._vcolor[3] - 0.97) < 0.01 then
             accentChips[#accentChips + 1] = t
-        elseif math.abs(t._rgba[1] - 0.055) < 0.01 and math.abs(t._rgba[2] - 0.060) < 0.01
-            and math.abs(t._rgba[3] - 0.075) < 0.01 then
+        elseif math.abs(t._vcolor[1] - 0.055) < 0.01 and math.abs(t._vcolor[2] - 0.060) < 0.01
+            and math.abs(t._vcolor[3] - 0.075) < 0.01 then
             darkChips[#darkChips + 1] = t
         end
     end
@@ -1013,9 +1014,10 @@ end
 -- DONE rows: green check-dot in C.done (7fb069) instead of a grey bullet.
 local greenDots = 0
 for _, t in ipairs(panelTexs) do
-    if t._rgba and t._w == 8 and t._h == 8
-        and math.abs(t._rgba[1] - 0.549) < 0.01 and math.abs(t._rgba[2] - 0.769) < 0.01
-        and math.abs(t._rgba[3] - 0.478) < 0.01 then
+    local tc = t._vcolor or t._rgba
+    if tc and t._w == 8 and t._h == 8
+        and math.abs(tc[1] - 0.549) < 0.01 and math.abs(tc[2] - 0.769) < 0.01
+        and math.abs(tc[3] - 0.478) < 0.01 then
         greenDots = greenDots + 1
     end
 end
@@ -1106,9 +1108,10 @@ assert(expandedText:find("Muigin and Larion", 1, true)
 local greenExpanded = 0
 local function countGreen(root)
     for _, c in ipairs(root.children or {}) do
-        if c.kind == "Texture" and c._rgba and c._w == 8 and c._h == 8
-            and math.abs(c._rgba[1] - 0.549) < 0.01 and math.abs(c._rgba[2] - 0.769) < 0.01
-            and math.abs(c._rgba[3] - 0.478) < 0.01 then
+        local cc = c._vcolor or c._rgba
+        if c.kind == "Texture" and cc and c._w == 8 and c._h == 8
+            and math.abs(cc[1] - 0.549) < 0.01 and math.abs(cc[2] - 0.769) < 0.01
+            and math.abs(cc[3] - 0.478) < 0.01 then
             greenExpanded = greenExpanded + 1
         end
         countGreen(c)
@@ -1224,7 +1227,7 @@ assert(panelFrame()._w == widthBefore, "Ctrl+wheel shrinks back")
 ctrlDown = false
 buttonsByText()["maximize"].scripts.OnClick()
 assert(not ns.SunkenUI.Minimized(), "maximize leaves minimized mode")
-assert(panelFrame()._w == 960 and panelFrame()._h == 560, "full panel size restored")
+assert(panelFrame()._w == 960 and panelFrame()._h == 588, "full panel size restored")
 assert(buttonsByText()["close"].shown == true and buttonsByText()["maximize"].shown == false,
     "full-mode chrome restored, maximize hidden")
 assert(buttonsByText()["Plan pickups"].shown == true, "action buttons restored")
@@ -1302,8 +1305,9 @@ for _, t in ipairs(collectTextures(panelFrame())) do
     if t.shown then freshTex[#freshTex + 1] = t end
 end
 local function colorNear(t, r, g, b)
-    return t._rgba and math.abs(t._rgba[1] - r) < 0.01 and math.abs(t._rgba[2] - g) < 0.01
-        and math.abs(t._rgba[3] - b) < 0.01
+    local c = t._vcolor or t._rgba
+    return c and math.abs(c[1] - r) < 0.01 and math.abs(c[2] - g) < 0.01
+        and math.abs(c[3] - b) < 0.01
 end
 local tramPieces, boatPieces, zeppPieces, liftPieces, portalPieces = 0, 0, 0, 0, 0
 local zeppDots = 0
@@ -1480,9 +1484,10 @@ do
     ns.SunkenTemple.lastForecast = { steps = {} }
     ns.SunkenTemple.lastPlan = { seconds = 900, origin = { z = 1425, x = 20, y = 20 },
         stops = { swStop, secondStop }, travel = {} }
-    -- Simulate a client where masking was unavailable from the start: no
-    -- pooled disc carries a cached mask success from an earlier render.
+    -- Simulate a client without the df-disc texture and without mask support:
+    -- no pooled disc carries a cached mask success from an earlier render.
     for _, t in ipairs(collectTextures(panelFrame())) do t._qrCircleMasked = nil end
+    failTileTextureID = "Interface\\AddOns\\DungeonPreflight\\Media\\df-disc"
     maskEnabled = false
     ns.SunkenUI.Refresh()
     local strips = 0
@@ -1513,6 +1518,7 @@ do
         end
     end
     assert(masked > 0, "masked discs keep the portrait alpha mask when masking is available")
+    failTileTextureID = nil
     ns.SunkenTemple.lastPlan, ns.SunkenTemple.lastActions, ns.SunkenTemple.lastForecast =
         savedPlan, savedActions, savedForecast
     ns.SunkenUI.Refresh()
