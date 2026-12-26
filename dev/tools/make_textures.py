@@ -44,6 +44,12 @@ df-corner.tga
     drawn at the four map corners (texcoord-flipped) so the map card reads with
     rounded corners like the mockup.
 
+df-dot.tga
+    32x32 32-bit uncompressed TGA, white filled disc (radius 42% of the box,
+    4x4 supersampled). Used for the 5px map-pill dot: df-disc's near-full-box
+    radius turned into a blocky plus at 5px, this one downsamples to a round
+    anti-aliased dot.
+
 df-flame.tga
     64x64 32-bit uncompressed TGA, white OUTLINE of the mockup hearthstone
     glyph: teardrop flame path (M7 2c1.8 2 3.2 3.6 3.2 5.6a3.2 3.2 0 0 1-6.4 0
@@ -497,6 +503,30 @@ def flame_tga_bytes(size=64, stroke=1.3, ss=3):
     return header + bytes(body)
 
 
+def dot_tga_bytes(size=32, radius_frac=0.42, ss=4):
+    header = struct.pack("<BBBHHBHHHHBB", 0, 0, 2, 0, 0, 0, 0, 0, size, size, 32, 0x28)
+    body = bytearray(size * size * 4)
+    i = 0
+    n = ss * ss
+    c = size / 2.0
+    r = size * radius_frac
+    for y in range(size):
+        for x in range(size):
+            hits = 0
+            for sy in range(ss):
+                for sx in range(ss):
+                    px = x + (sx + 0.5) / ss - c
+                    py = y + (sy + 0.5) / ss - c
+                    if px * px + py * py <= r * r:
+                        hits += 1
+            body[i] = 255
+            body[i + 1] = 255
+            body[i + 2] = 255
+            body[i + 3] = int(round(hits * 255.0 / n))
+            i += 4
+    return header + bytes(body)
+
+
 def ring_tga_bytes(size=64, radius=16.0, stroke=2.0, ss=4):
     """Rounded-rect outline: alpha 1 on the stroke band, 0 elsewhere."""
     header = struct.pack("<BBBHHBHHHHBB", 0, 0, 2, 0, 0, 0, 0, 0, size, size, 32, 0x28)
@@ -670,7 +700,8 @@ def main(argv):
         print("ok      %s matches make_textures.py (%d bytes)" % (shell_path, len(shell_data)))
         for fname, data in (("df-mapvig.tga", mapvig_tga_bytes()), ("df-you.tga", you_tga_bytes()),
                             ("df-ring.tga", ring_tga_bytes()), ("df-halo.tga", halo_tga_bytes()),
-                            ("df-flame.tga", flame_tga_bytes())):
+                            ("df-flame.tga", flame_tga_bytes()),
+                            ("df-dot.tga", dot_tga_bytes())):
             fpath = os.path.join(MEDIA, fname)
             try:
                 with open(fpath, "rb") as fh:
@@ -701,7 +732,8 @@ def main(argv):
                        ("df-corner.tga", corner_tga_bytes()), ("df-shell.tga", shell_tga_bytes()),
                        ("df-mapvig.tga", mapvig_tga_bytes()), ("df-you.tga", you_tga_bytes()),
                        ("df-ring.tga", ring_tga_bytes()), ("df-halo.tga", halo_tga_bytes()),
-                       ("df-flame.tga", flame_tga_bytes())):
+                       ("df-flame.tga", flame_tga_bytes()),
+                       ("df-dot.tga", dot_tga_bytes())):
         apath = os.path.join(MEDIA, name)
         with open(apath, "wb") as fh:
             fh.write(data)

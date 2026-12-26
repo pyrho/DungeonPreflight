@@ -154,6 +154,7 @@ U.youPath = ADDON_TEXTURE_DIR .. "df-you"
 U.ringPath = ADDON_TEXTURE_DIR .. "df-ring"
 U.haloPath = ADDON_TEXTURE_DIR .. "df-halo"
 U.flamePath = ADDON_TEXTURE_DIR .. "df-flame"
+U.dotPath = ADDON_TEXTURE_DIR .. "df-dot"
 -- Mockup geometry (CSS px == game UI px at the 960x560 shell).
 U.GEO = {
     W = 960, H = 560, HDR = 74,
@@ -2742,8 +2743,19 @@ local function render()
             7 / 255, 9 / 255, 14 / 255, 0.72)
         U.ring(mapCanvas, mapPool, "ARTWORK", 5, "mapringpill", 10, 10, pw, 21, 6, 1, 1, 1, 0.09)
         U.place(mapCanvasTitle, "LEFT", mapCanvas, "TOPLEFT", 30, -20.5)
-        U.glow(mapCanvas, mapPool, "ARTWORK", 3, "mapdotglow", 11, 10, 22, 22, accR, accG, accB, 0.55)
-        U.disc(mapCanvas, mapPool, "ARTWORK", 4, "mapdot", 21.5, 20.5, 5, accR, accG, accB, 1)
+        U.glow(mapCanvas, mapPool, "ARTWORK", 3, "mapdotglow", 13.5, 12.5, 16, 16, accR, accG, accB, 0.70)
+        local mdot = U.texture(mapCanvas, "ARTWORK", 4, "mapdot")
+        if mdot.ClearAllPoints then mdot:ClearAllPoints() end
+        mdot:SetPoint("CENTER", mapCanvas, "TOPLEFT", 21.5, -20.5)
+        mdot:SetSize(5, 5)
+        local okDot, resDot = false, false
+        if mdot.SetTexture then okDot, resDot = pcall(mdot.SetTexture, mdot, U.dotPath) end
+        if okDot and resDot ~= false then
+            if mdot.SetVertexColor then pcall(mdot.SetVertexColor, mdot, accR, accG, accB, 1) end
+        else
+            mdot:SetColorTexture(accR, accG, accB, 1)
+        end
+        mapPool[#mapPool + 1] = mdot
     else
         U.paintText(mapCanvasTitle, "", accHex, 9.5)
     end
