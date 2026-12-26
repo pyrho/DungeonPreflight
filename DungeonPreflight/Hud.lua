@@ -152,8 +152,28 @@ local function accent()
     return FALLBACK_ACCENT[1], FALLBACK_ACCENT[2], FALLBACK_ACCENT[3]
 end
 
-local function applyFont(fs, size, bold)
+-- Inter (OFL, shipped in Media/Fonts) is the HUD face, matching the panel and
+-- the Nightglass mockup; EUI's font path stays as the fallback.
+local HUD_FONTS = {
+    regular = "Interface\\AddOns\\DungeonPreflight\\Media\\Fonts\\Inter-Regular.ttf",
+    medium = "Interface\\AddOns\\DungeonPreflight\\Media\\Fonts\\Inter-Medium.ttf",
+    semibold = "Interface\\AddOns\\DungeonPreflight\\Media\\Fonts\\Inter-SemiBold.ttf",
+}
+
+local function applyFont(fs, size, bold, weight, spacing)
     if not fs then return end
+    local path = HUD_FONTS[weight or (bold and "semibold" or "regular")]
+    local applied = false
+    if fs.SetFont then
+        local okF, resF = pcall(fs.SetFont, fs, path, size, "")
+        applied = okF and resF ~= false
+    end
+    if fs.SetSpacing then pcall(fs.SetSpacing, fs, spacing or 0) end
+    if fs.SetShadowOffset then
+        pcall(fs.SetShadowOffset, fs, 1, -1)
+        pcall(fs.SetShadowColor, fs, 0, 0, 0, 0.55)
+    end
+    if applied then return end
     local eui = EllesmereUI
     if type(eui) ~= "table" then return end
     if type(eui.GetFontPath) == "function" then
@@ -1009,7 +1029,7 @@ local function ensureFrame()
 
     headFs = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     headFs:SetJustifyH("LEFT")
-    applyFont(headFs, HEADER_FONT, true)
+    applyFont(headFs, HEADER_FONT, true, "semibold", 0.7)
 
     -- ETA chip: a small rounded 9px dark glass pill behind the ETA string.
     glass.chip = CreateFrame("Frame", nil, f)
@@ -1020,21 +1040,21 @@ local function ensureFrame()
 
     etaFs = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     etaFs:SetJustifyH("CENTER")
-    applyFont(etaFs, ETA_FONT)
+    applyFont(etaFs, ETA_FONT, false, "semibold", 0.2)
 
     titleFs = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     titleFs:SetJustifyH("LEFT")
-    applyFont(titleFs, TITLE_FONT)
+    applyFont(titleFs, TITLE_FONT, true, "semibold", 0)
     if titleFs.SetNonSpaceWrap then pcall(titleFs.SetNonSpaceWrap, titleFs, true) end
 
     firstFs = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     firstFs:SetJustifyH("LEFT")
-    applyFont(firstFs, OBJ_FONT)
+    applyFont(firstFs, OBJ_FONT, false, "regular", 0)
     if firstFs.SetNonSpaceWrap then pcall(firstFs.SetNonSpaceWrap, firstFs, true) end
 
     detailFs = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     detailFs:SetJustifyH("LEFT")
-    applyFont(detailFs, OBJ_FONT)
+    applyFont(detailFs, OBJ_FONT, false, "regular", 0)
     if detailFs.SetNonSpaceWrap then pcall(detailFs.SetNonSpaceWrap, detailFs, true) end
 
     -- Header buttons (EUI micromenu icons): the map toggle expands the HUD

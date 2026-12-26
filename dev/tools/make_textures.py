@@ -24,6 +24,12 @@ df-disc.tga
     disc so round badges/chips/dots have smooth edges instead of relying on the
     client's low-res portrait alpha mask.
 
+df-glow.tga
+    64x64 32-bit uncompressed TGA, white radial glow: alpha falls off squared
+    from the centre to zero at the edge (8x8 supersampled). Tinted with
+    SetVertexColor as the soft accent halo behind the hero crest, the live map
+    badge, the live card and the primary button.
+
 dev/wowlua/stub/EllesmereUI/media/micromenu/menu-map.png, menu-quests.png
     Two 32x32 white glyphs (a map pin and an exclamation mark) for the
     wowlua EllesmereUI stub: Hud.lua draws its header buttons with EUI's
@@ -31,6 +37,7 @@ dev/wowlua/stub/EllesmereUI/media/micromenu/menu-map.png, menu-quests.png
     would show missing-texture placeholders. Minimal original art, no EUI
     files copied.
 """
+import math
 import os
 import struct
 import sys
@@ -123,6 +130,33 @@ def disc_alpha(size=SIZE, radius=DISC_RADIUS, ss=SUPERSAMPLE):
                         hits += 1
             out.append((hits * 255 + total // 2) // total)
     return out
+
+
+def glow_tga_bytes(size=SIZE, ss=SUPERSAMPLE):
+    """White radial glow: alpha = (1 - d)^2, d = normalised distance from centre."""
+    out = []
+    total = ss * ss
+    c = size / 2.0
+    radius = size / 2.0
+    for y in range(size):
+        for x in range(size):
+            acc = 0.0
+            for sy in range(ss):
+                py = y + (sy + 0.5) / ss - c
+                for sx in range(ss):
+                    px = x + (sx + 0.5) / ss - c
+                    d = math.sqrt(px * px + py * py) / radius
+                    if d < 1.0:
+                        acc += (1.0 - d) ** 2
+            out.append(int(round(acc / total * 255)))
+    header = struct.pack("<BBBHHBHHHHBB", 0, 0, 2, 0, 0, 0, 0, 0, size, size, 32, 0x28)
+    body = bytearray(size * size * 4)
+    i = 0
+    for a in out:
+        body[i] = body[i + 1] = body[i + 2] = 255
+        body[i + 3] = a
+        i += 4
+    return header + bytes(body)
 
 
 def disc_tga_bytes(size=SIZE):
@@ -226,6 +260,18 @@ def main(argv):
             print("STALE   %s differs from make_textures.py output" % disc_path)
             return 1
         print("ok      %s matches make_textures.py (%d bytes)" % (disc_path, len(disc_data)))
+        glow_path = os.path.join(MEDIA, "df-glow.tga")
+        glow_data = glow_tga_bytes()
+        try:
+            with open(glow_path, "rb") as fh:
+                on_disk = fh.read()
+        except OSError as exc:
+            print("MISSING %s (%s)" % (glow_path, exc))
+            return 1
+        if on_disk != glow_data:
+            print("STALE   %s differs from make_textures.py output" % glow_path)
+            return 1
+        print("ok      %s matches make_textures.py (%d bytes)" % (glow_path, len(glow_data)))
         for name, kind in STUB_FILES:
             ipath = os.path.join(STUB_ICONS, name)
             want = png_bytes(kind)
@@ -241,11 +287,11 @@ def main(argv):
             print("ok      %s matches make_textures.py (%d bytes)" % (ipath, len(want)))
         return 0
     bake_round()
-    disc_path = os.path.join(MEDIA, "df-disc.tga")
-    disc_data = disc_tga_bytes()
-    with open(disc_path, "wb") as fh:
-        fh.write(disc_data)
-    print("wrote %s (%dx%d, %d bytes)" % (disc_path, SIZE, SIZE, len(disc_data)))
+    for name, data in (("df-disc.tga", disc_tga_bytes()), ("df-glow.tga", glow_tga_bytes())):
+        apath = os.path.join(MEDIA, name)
+        with open(apath, "wb") as fh:
+            fh.write(data)
+        print("wrote %s (%dx%d, %d bytes)" % (apath, SIZE, SIZE, len(data)))
     os.makedirs(STUB_ICONS, exist_ok=True)
     for name, kind in STUB_FILES:
         ipath = os.path.join(STUB_ICONS, name)

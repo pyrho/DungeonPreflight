@@ -360,10 +360,10 @@ do
     assert(minBars == 1, "minimize icon is one drawn bar")
     assert(maxBars == 2, "maximize icon is a drawn expand box")
 end
-assert(buttons["Go pickups"]._point[1] == "BOTTOMLEFT" and buttons["Go pickups"]._point[4] == 152,
-    "action cluster starts at the action dock edge (x=152 for the primary)")
-assert(buttons["Cancel journey"]._point[1] == "BOTTOMRIGHT" and buttons["Cancel journey"]._point[4] == -28,
-    "Cancel journey is anchored to the right edge of the dock")
+assert(buttons["Go pickups"]._point[1] == "BOTTOMLEFT" and buttons["Go pickups"]._point[4] == 140,
+    "action cluster starts at the footer edge (x=140 for the primary)")
+assert(buttons["Cancel journey"]._point[1] == "BOTTOMRIGHT" and buttons["Cancel journey"]._point[4] == -16,
+    "Cancel journey is anchored to the footer right edge")
 do
     local primaryBg = buttons["Go pickups"]._qrPlate
     -- Primary = dark plate washed 24% with the live accent and a white
@@ -571,7 +571,7 @@ do
         "hero crest tile drawn in the empty state")
     assert(emptyText:find("Open the Dungeon Journal, choose a dungeon, then press the gold Dungeon Preflight button in its header to plan and preview its route here.", 1, true),
         "hero body explains the journal step")
-    assert(not emptyText:find("World map - route overview", 1, true),
+    assert(not emptyText:find("WORLD MAP \194\183 ROUTE OVERVIEW", 1, true),
         "world map panel not drawn in the no-dungeon empty state")
     assert(not emptyText:find("Route map appears", 1, true),
         "no map placeholder in the empty state")
@@ -793,7 +793,7 @@ assert(ns.SunkenUI.Stats().chips == 5 and ns.SunkenUI.Stats().chipKinds[1] == "a
     and ns.SunkenUI.Stats().chipKinds[2] == "neutral" and ns.SunkenUI.Stats().chipKinds[4] == "good"
     and ns.SunkenUI.Stats().chipKinds[5] == "faint",
     "chips are typed: accent estimate, neutral counts, green done, faint unavailable")
-assert(text:find("Azeroth - route overview", 1, true), "single world map titled")
+assert(text:find("AZEROTH \194\183 ROUTE OVERVIEW", 1, true), "single world map titled (uppercase tracked pill)")
 assert(not text:find("Off this map: Tanaris", 1, true), "Tanaris plots on the world map via its continent rect")
 assert(not text:find("Numbers = route stops", 1, true), "map legend removed")
 assert(hasExactFontText("walk") and hasExactFontText("flight") and hasExactFontText("boat / tram")
@@ -1599,7 +1599,7 @@ assert(descendants(panelFrame()) == heroObjects, "empty state must reuse its UI 
 assert(hasExactFontText("No plan yet"), "no-plan hero title rendered")
 assert(noPlanText:find("Press Plan pickups to route this dungeon's quests and price the travel order; full notes still print in chat.", 1, true),
     "no-plan hero body rendered")
-assert(not noPlanText:find("World map - route overview", 1, true),
+assert(not noPlanText:find("WORLD MAP \194\183 ROUTE OVERVIEW", 1, true),
     "world map panel not drawn in the no-plan empty state")
 local heroPlan = buttonsByText()["hero:Plan pickups"]
 assert(heroPlan and heroPlan.shown == true and heroPlan._qrStyle == "primary",

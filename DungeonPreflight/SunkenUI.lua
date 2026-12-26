@@ -20,6 +20,7 @@ local ADDON_TEXTURE_DIR = "Interface\\AddOns\\" .. tostring(addonName) .. "\\Med
 local C = {
     muted = "dcd9e6",
     dim = "9c96ab",
+    faint = "6e6980",
     done = "8cc47a",
     warn = "e8ae5c",
     danger = "e8796c",
@@ -170,6 +171,32 @@ U.logoPath = ADDON_TEXTURE_DIR .. "Logo"
 -- badge/chip/dot is this texture tinted with SetVertexColor, so edges stay
 -- smooth instead of the client's low-res portrait alpha mask.
 U.discPath = ADDON_TEXTURE_DIR .. "df-disc"
+U.glowPath = ADDON_TEXTURE_DIR .. "df-glow"
+-- Inter (OFL) faces shipped in Media/Fonts: the mockup's clean sans with a
+-- semibold/medium/regular ladder. Skinning still sets the colour above it.
+U.fonts = {
+    regular = ADDON_TEXTURE_DIR .. "Fonts\\Inter-Regular.ttf",
+    medium = ADDON_TEXTURE_DIR .. "Fonts\\Inter-Medium.ttf",
+    semibold = ADDON_TEXTURE_DIR .. "Fonts\\Inter-SemiBold.ttf",
+}
+-- Face, tracked spacing and the soft 1,-1 drop shadow (false = no shadow,
+-- number = shadow alpha).
+U.face = function(fs, weight, size, spacing, shadow)
+    if not fs then return end
+    local path = U.fonts[weight or "regular"]
+    if path and fs.SetFont then
+        pcall(fs.SetFont, fs, path, size or 11, "")
+    end
+    if fs.SetSpacing then pcall(fs.SetSpacing, fs, spacing or 0) end
+    if fs.SetShadowOffset then
+        if shadow == false then
+            pcall(fs.SetShadowColor, fs, 0, 0, 0, 0)
+        else
+            pcall(fs.SetShadowOffset, fs, 1, -1)
+            pcall(fs.SetShadowColor, fs, 0, 0, 0, shadow or 0.55)
+        end
+    end
+end
 -- Each render borrows by role, parent and creation order. Objects retain their
 -- parent, so never reuse a map region as a list region or across draw layers.
 U.renderObjects, U.renderUsed = {}, {}
@@ -288,6 +315,39 @@ U.gradient = function(tex, dir, r1, g1, b1, a1, r2, g2, b2, a2)
     tex:SetColorTexture(r1, g1, b1, a1 or 1)
 end
 
+-- Small tinted df-disc circle centred on (cx, cy) in the parent's TOPLEFT
+-- space (chips' dots, the meta pin, etc.).
+U.disc = function(parent, pool, layer, sub, role, cx, cy, d, r, g, b, a)
+    local tex = U.texture(parent, layer or "ARTWORK", sub or 0, role or "dot")
+    tex:SetPoint("CENTER", parent, "TOPLEFT", cx, -cy)
+    tex:SetSize(d, d)
+    local ok, res = false, false
+    if tex.SetTexture then ok, res = pcall(tex.SetTexture, tex, U.discPath) end
+    if ok and res ~= false then
+        if tex.SetVertexColor then pcall(tex.SetVertexColor, tex, r, g, b, a or 1) end
+    else
+        tex:SetColorTexture(r, g, b, a or 1)
+    end
+    if pool then pool[#pool + 1] = tex end
+    return tex
+end
+
+-- Soft radial glow (df-glow, tinted) in the parent's TOPLEFT space.
+U.glow = function(parent, pool, layer, sub, role, x, y, w, h, r, g, b, a)
+    local tex = U.texture(parent, layer or "BACKGROUND", sub or 0, role or "glow")
+    tex:SetPoint("TOPLEFT", parent, "TOPLEFT", x, -y)
+    tex:SetSize(w, h)
+    local ok, res = false, false
+    if tex.SetTexture then ok, res = pcall(tex.SetTexture, tex, U.glowPath) end
+    if ok and res ~= false then
+        if tex.SetVertexColor then pcall(tex.SetVertexColor, tex, r, g, b, a or 1) end
+    else
+        tex:SetColorTexture(r, g, b, (a or 1) * 0.25)
+    end
+    if pool then pool[#pool + 1] = tex end
+    return tex
+end
+
 U.measure = function(fs, text)
     if fs and fs.GetStringWidth then
         local ok, sw = pcall(fs.GetStringWidth, fs)
@@ -301,7 +361,7 @@ end
 -- or a template can tint (that is what greyed the NEXT cards); setting the
 -- colour directly keeps the palette true in game. EUI's S.Font also takes a
 -- colour, so the same numbers go to skinFont.
-U.paintText = function(fs, text, hex, size)
+U.paintText = function(fs, text, hex, size, weight, spacing, shadow)
     if not fs then return end
     local r, g, b = U.hexRGB(hex or C.text)
     fs:SetText(text)
@@ -310,6 +370,7 @@ U.paintText = function(fs, text, hex, size)
         if fs.SetTextColor then fs:SetTextColor(r, g, b, 1)
         elseif fs.SetVertexColor then fs:SetVertexColor(r, g, b, 1) end
     end)
+    U.face(fs, weight, size, spacing, shadow)
     return r, g, b
 end
 
@@ -406,6 +467,7 @@ local function flatButton(parent, label, point, relPoint, rx, ry, w, h, onClick,
     end
     fs:SetText(label)
     skinFont(fs, 12)
+    U.face(fs, "semibold", 11.5, 0.2, 0.45)
     local tr, tg, tb = 0.94, 0.94, 0.96
     if style == "primary" then
         tr, tg, tb = 0.96, 0.96, 0.97
@@ -938,9 +1000,9 @@ U.plotBadge = function(px, py, label, accR, accG, accB, isCurrent)
     fs:SetPoint("CENTER", mapCanvas, "TOPLEFT", px, -py)
     if fs.SetDrawLayer then pcall(fs.SetDrawLayer, fs, "OVERLAY", 8) end
     if isCurrent then
-        U.paintText(fs, tostring(label), "06222a", 11.5)
+        U.paintText(fs, tostring(label), "06222a", 11.5, "semibold", 0, false)
     else
-        U.paintText(fs, tostring(label), C.text, 11.5)
+        U.paintText(fs, tostring(label), C.text, 11.5, "semibold", 0, 0.35)
     end
     mapPool[#mapPool + 1] = fs
 end
@@ -1039,7 +1101,7 @@ U.plotPlayerMarker = function(px, py)
         marker._qrYouLabel = yl
     end
     yl:SetPoint("CENTER", marker, "CENTER", -43, 0)
-    U.paintText(yl, "YOU", U.GLASS.chipAccentText, 9)
+    U.paintText(yl, "YOU", U.GLASS.chipAccentText, 9, "semibold", 0.8, false)
     U.aimArrow(tex)
     mapPool[#mapPool + 1] = marker
     mapPool[#mapPool + 1] = tex
@@ -1226,13 +1288,14 @@ local function render()
         return tex
     end
 
-    if U.brand then U.paintText(U.brand, "DUNGEON PREFLIGHT", accHex, 9.5) end
-    U.paintText(title, dn or "No dungeon selected", C.text, 20)
+    if U.brand then U.paintText(U.brand, "DUNGEON PREFLIGHT", accHex, 9.5, "semibold", 1.5, 0.4) end
+    U.paintText(title, dn or "No dungeon selected", C.text, 21, "semibold", 0.2, 0.55)
     if hairline then
         U.gradient(hairline, "HORIZONTAL", accR, accG, accB, 0.70, accR, accG, accB, 0.0)
     end
     if not U.state.minimized then
-        -- Logo tile: 1px accent ring plate behind a darker inner plate.
+        -- Logo tile: accent glow, 1px accent ring plate, darker inner plate.
+        U.glow(frame, mapPool, "BACKGROUND", -7, "logoglow", 6, 0, 66, 66, accR, accG, accB, 0.30)
         U.surface(frame, mapPool, "BACKGROUND", -6, "logoting", 18, 12, 42, 42, 11,
             0.60 + accR * 0.22, 0.64 + accG * 0.22, 0.69 + accB * 0.22, 0.85)
         U.surface(frame, mapPool, "BACKGROUND", -5, "logoinner", 19, 13, 40, 40, 10,
@@ -1351,24 +1414,34 @@ local function render()
             good = { 0.092 + 0.549 * 0.12, 0.102 + 0.769 * 0.12, 0.112 + 0.478 * 0.12, 0.90, U.GLASS.chipGoodText },
             faint = { 0.113, 0.118, 0.143, 0.62, U.GLASS.chipFaintText },
         }
+        local chipDots = {
+            accent = { accR, accG, accB, 1 },
+            neutral = { 0.78, 0.80, 0.88, 0.55 },
+            good = { 140 / 255, 196 / 255, 122 / 255, 1 },
+            faint = { 0.60, 0.58, 0.68, 0.45 },
+        }
         for i, part in ipairs(statusParts) do
-            local st = chipStyles[part.kind or "neutral"] or chipStyles.neutral
+            local kind = part.kind or "neutral"
+            local st = chipStyles[kind] or chipStyles.neutral
             local fs = chipFsList[i]
             if fs then
                 local text = esc(part.text or "")
-                U.paintText(fs, text, st[5], 10.5)
+                U.paintText(fs, text, st[5], 10.5, "semibold", 0.3, 0.35)
                 local tw = U.measure(fs, text)
-                local cw = math.max(34, math.floor(tw + 20))
-                fs:SetWidth(cw)
-                fs:SetJustifyH("CENTER")
+                local cw = math.max(42, math.floor(tw + 28))
+                fs:SetWidth(cw - 20)
+                fs:SetJustifyH("LEFT")
                 if fs.ClearAllPoints then fs:ClearAllPoints() end
-                fs:SetPoint("CENTER", frame, "TOPLEFT", chipX + cw / 2, -(62 + 12))
+                fs:SetPoint("TOPLEFT", frame, "TOPLEFT", chipX + 20, -(62 + 6))
                 fs:Show()
                 U.surface(frame, mapPool, "BACKGROUND", 2, "chip" .. i, chipX, 62, cw, 24, 12,
                     st[1], st[2], st[3], st[4])
+                local dc = chipDots[kind] or chipDots.neutral
+                U.disc(frame, mapPool, "BACKGROUND", 3, "chipdot" .. i, chipX + 11, 74, 6,
+                    dc[1], dc[2], dc[3], dc[4])
                 chipX = chipX + cw + 8
                 U.stats.chips = i
-                U.stats.chipKinds[i] = part.kind or "neutral"
+                U.stats.chipKinds[i] = kind
             end
         end
     end
@@ -1425,6 +1498,7 @@ local function render()
         if U.dividerTex then U.dividerTex:Hide() end
         -- Crest: soft halo plate, accent-washed rounded tile, the addon logo.
         U.stats.heroCrest = true
+        U.glow(frame, mapPool, "ARTWORK", 0, "heroglow", 400, 70, 160, 160, accR, accG, accB, 0.30)
         U.surface(frame, mapPool, "ARTWORK", 1, "herohalo", 448, 118, 64, 64, 20,
             accR, accG, accB, 0.10)
         U.surface(frame, mapPool, "ARTWORK", 2, "herocrest", 456, 126, 48, 48, 13,
@@ -1436,12 +1510,12 @@ local function render()
         crestLogo:SetPoint("TOPLEFT", frame, "TOPLEFT", 463, -133)
         if crestLogo.SetTexture then pcall(crestLogo.SetTexture, crestLogo, U.logoPath) end
         mapPool[#mapPool + 1] = crestLogo
-        local function heroText(text, hex, size, top, width)
+        local function heroText(text, hex, size, top, width, weight, spacing, shadow)
             local fs = U.fontString(frame)
             fs:SetJustifyH("CENTER")
             fs:SetWidth(width)
             fs:SetPoint("TOPLEFT", frame, "TOPLEFT", (960 - width) / 2, -top)
-            U.paintText(fs, esc(text), hex, size)
+            U.paintText(fs, esc(text), hex, size, weight, spacing, shadow)
             mapPool[#mapPool + 1] = fs
             return fs
         end
@@ -1457,9 +1531,9 @@ local function render()
             ctaLabel = "Plan pickups"
             ctaOnClick = function() Sunken.Begin("before", false) end
         end
-        heroText("DUNGEON PREFLIGHT", accHex, 10, 202, 720)
-        heroText(heroTitle, C.text, 26, 220, 720)
-        heroText(heroBody, C.muted, 12.5, 264, 560)
+        heroText("DUNGEON PREFLIGHT", accHex, 10, 202, 720, "semibold", 2.0, 0.4)
+        heroText(heroTitle, C.text, 26, 220, 720, "semibold", 0.2, 0.55)
+        heroText(heroBody, C.muted, 12.5, 264, 560, "regular", 0, 0.4)
         local cta = U.acquire(tostring(frame) .. ":hero:" .. ctaLabel, function()
             return U.flatButton(frame, ctaLabel, "TOPLEFT", "TOPLEFT", 480 - 100, -346, 200, 34,
                 ctaOnClick, nil, "primary", true)
@@ -1476,13 +1550,17 @@ local function render()
         if U.mapScroll then U.mapScroll:Show() end
         if U.mapHolder then U.mapHolder:Show() end
         if U.dividerTex then U.dividerTex:Show() end
-        -- Floating action dock behind the footer buttons.
-        U.surface(frame, mapPool, "BACKGROUND", 0, "dock", 14, 534, 932, 42, 12,
-            0.045, 0.05, 0.065, 0.84)
+        -- Footer band (mockup .footer): full-width gradient rise with a
+        -- 1px top hairline behind the action buttons.
+        local dock = U.texture(frame, "BACKGROUND", 0, "dock")
+        dock:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, -544)
+        dock:SetSize(960, 44)
+        U.gradient(dock, "VERTICAL", 0.031, 0.039, 0.055, 0.12, 0.02, 0.027, 0.039, 0.80)
+        mapPool[#mapPool + 1] = dock
         local dockLine = U.texture(frame, "BACKGROUND", 1, "dockline")
-        dockLine:SetPoint("TOPLEFT", frame, "TOPLEFT", 26, -534)
-        dockLine:SetSize(908, 1)
-        U.gradient(dockLine, "HORIZONTAL", 1, 1, 1, 0.10, 1, 1, 1, 0.0)
+        dockLine:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, -544)
+        dockLine:SetSize(960, 1)
+        dockLine:SetColorTexture(1, 1, 1, 0.06)
         mapPool[#mapPool + 1] = dockLine
     end
 
@@ -1542,14 +1620,14 @@ local function render()
         local fs = U.fontString(listHolder)
         fs:SetJustifyH("LEFT")
         fs:SetPoint("TOPLEFT", listHolder, "TOPLEFT", 6, -y)
-        U.paintText(fs, esc(label), tHex, 11)
+        U.paintText(fs, esc(label), tHex, 10, "semibold", 1.3, 0.35)
         listPool[#listPool + 1] = fs
         local labelW = U.measure(fs, label)
         if count ~= nil then
             local cntText = tostring(count)
             local cnt = U.fontString(listHolder)
             cnt:SetJustifyH("LEFT")
-            U.paintText(cnt, cntText, C.dim, 10)
+            U.paintText(cnt, cntText, C.dim, 9.5, "semibold", 0.4, 0.3)
             listPool[#listPool + 1] = cnt
             local countW = U.measure(cnt, cntText)
             local pillX, pillY, pillW, pillH = 6 + labelW + 4, y - 3, countW + 8, 16
@@ -1726,6 +1804,12 @@ local function render()
         local cx = 6 + CARD_PADX + CHIP / 2
         local cy = y + TITLE_LINE / 2
         local top = cy - CHIP / 2
+        if not dimmed then
+            U.glow(listHolder, listPool, "ARTWORK", 0, "chipglow" .. (number or 0),
+                cx - 20, cy - 20, 40, 40, accR, accG, accB, 0.45)
+        end
+        -- dark outer ring, like the mockup medallion's 3px halo ring
+        disc(cx, top - 2, CHIP / 2 + 2, 0.031, 0.039, 0.055, 0.72, true)
         if dimmed then
             disc(cx, top, CHIP / 2, 0.055, 0.060, 0.075, 0.95, true)
         else
@@ -1735,7 +1819,7 @@ local function render()
         fs:SetWidth(CHIP)
         fs:SetJustifyH("CENTER")
         fs:SetPoint("CENTER", listHolder, "TOPLEFT", cx, -cy)
-        U.paintText(fs, tostring(number), dimmed and C.text or CHIP_DARK, 11.5)
+        U.paintText(fs, tostring(number), dimmed and C.text or CHIP_DARK, 11.5, "semibold", 0, false)
         listPool[#listPool + 1] = fs
         fs._qrChip = true
         return fs
@@ -1749,7 +1833,7 @@ local function render()
         fs:SetJustifyH("LEFT")
         fs:SetWidth(width)
         fs:SetPoint("TOPLEFT", listHolder, "TOPLEFT", 6 + indent, -y)
-        U.paintText(fs, esc(text), C.text, TITLE_SIZE)
+        U.paintText(fs, esc(text), C.text, TITLE_SIZE, "semibold", 0.1, 0.4)
         listPool[#listPool + 1] = fs
         if number then chip(fs, number, (number or 1) > 1 and not isCurrent) end
         local wraps = 1
@@ -1766,11 +1850,17 @@ local function render()
         local h = wraps == 1 and TITLE_LINE or wraps * TITLE_LINE - 2
         y = y + h
         if type(meta) == "string" and meta ~= "" then
+            -- location pin ring before the zone/coords line (mockup .pin)
+            local pinX, pinY = 6 + indent + 4, y + 8
+            U.disc(listHolder, listPool, "ARTWORK", 1, "metapin" .. (number or 0),
+                pinX, pinY, 8, 0.612, 0.588, 0.671, 0.85)
+            U.disc(listHolder, listPool, "ARTWORK", 2, "metapinin" .. (number or 0),
+                pinX, pinY, 5, 0.086, 0.096, 0.129, 1)
             local mfs = U.fontString(listHolder)
             mfs:SetJustifyH("LEFT")
-            mfs:SetWidth(width)
-            mfs:SetPoint("TOPLEFT", listHolder, "TOPLEFT", 6 + indent, -(y + 1))
-            U.paintText(mfs, esc(meta), C.dim, 10.5)
+            mfs:SetWidth(width - 11)
+            mfs:SetPoint("TOPLEFT", listHolder, "TOPLEFT", 6 + indent + 11, -(y + 1))
+            U.paintText(mfs, esc(meta), C.dim, 10.5, "regular", 0, 0.4)
             listPool[#listPool + 1] = mfs
             y = y + 15
         end
@@ -1808,6 +1898,15 @@ local function render()
         local wash = card._qrWash
         local seq = card._qrSeq
         local made = {}
+        if not card._qrMuted and card._qrCurrent then
+            U.glow(listHolder, listPool, "BACKGROUND", -3, "cardglow" .. seq,
+                CARD_X - 16, topY - 14, CARD_W + 32, h + 28, accR, accG, accB, 0.22)
+        end
+        -- 1px ring: accent 42% on the live card, white 6.5% otherwise
+        local eg = card._qrMuted and { 1, 1, 1, 0.04 }
+            or (card._qrCurrent and { accR, accG, accB, 0.42 } or { 1, 1, 1, 0.065 })
+        U.surface(listHolder, listPool, "BACKGROUND", -2, "cardedge" .. seq,
+            CARD_X - 1, topY - 1, CARD_W + 2, h + 2, 9, eg[1], eg[2], eg[3], eg[4])
         local kind = U.surface(listHolder, listPool, "BACKGROUND", -1, "cardbg" .. seq,
             CARD_X, topY, CARD_W, h, 8, wash[1], wash[2], wash[3], wash[4], made)
         if not card._qrMuted then
@@ -1966,7 +2065,7 @@ local function render()
                     nfs:SetJustifyH("CENTER")
                     nfs:SetWidth(nowW)
                     nfs:SetPoint("CENTER", listHolder, "TOPLEFT", CARD_X + CARD_W - 12 - nowW / 2, -(cardTop + 15))
-                    U.paintText(nfs, "NOW", U.GLASS.ink, 8.5)
+                    U.paintText(nfs, "NOW", U.GLASS.ink, 9, "semibold", 0.8, false)
                     listPool[#listPool + 1] = nfs
                     U.stats.nowPills = U.stats.nowPills + 1
                 end
@@ -1989,7 +2088,7 @@ local function render()
                             dfs:SetJustifyH("CENTER")
                             dfs:SetWidth(dw)
                             dfs:SetPoint("CENTER", listHolder, "TOPLEFT", CARD_X + CARD_W - 12 - dw / 2, -(lt + 9))
-                            U.paintText(dfs, dur, C.muted, 9.5)
+                            U.paintText(dfs, dur, C.muted, 9.5, "semibold", 0.2, 0.3)
                             listPool[#listPool + 1] = dfs
                         end
                     end
@@ -2167,13 +2266,15 @@ local function render()
     local topInfo = bestTop and mapInfo(bestTop) or nil
     local topName = (topInfo and topInfo.name) or "World map"
     if hasDun then
-        local mapTitleText = esc(topName) .. " - route overview"
-        U.paintText(mapCanvasTitle, mapTitleText, accHex, 10.5)
-        local tw = math.floor(U.measure(mapCanvasTitle, mapTitleText)) + 22
-        U.surface(mapCanvas, mapPool, "ARTWORK", 3, "mappill", 8, 6, tw, 22, 11,
-            0.02, 0.028, 0.042, 0.74)
+        local mapTitleText = string.upper(esc(topName)) .. " \194\183 ROUTE OVERVIEW"
+        U.paintText(mapCanvasTitle, mapTitleText, accHex, 9.5, "semibold", 1.25, 0.4)
+        local tw = math.floor(U.measure(mapCanvasTitle, mapTitleText)) + 48
+        U.surface(mapCanvas, mapPool, "ARTWORK", 3, "mappill", 10, 8, tw, 22, 6,
+            0.027, 0.035, 0.055, 0.78)
+        mapCanvasTitle:SetPoint("TOPLEFT", mapCanvas, "TOPLEFT", 29, -13)
+        U.disc(mapCanvas, mapPool, "ARTWORK", 4, "mapdot", 21, 19, 6, accR, accG, accB, 1)
     else
-        U.paintText(mapCanvasTitle, "", accHex, 10.5)
+        U.paintText(mapCanvasTitle, "", accHex, 9.5)
     end
 
     local layer = bestTop and artLayer(bestTop) or nil
@@ -2579,13 +2680,13 @@ local function render()
             local lfs = U.fontString(mapHolder)
             lfs:SetJustifyH("LEFT")
             lfs:SetPoint("LEFT", mapHolder, "TOPLEFT", lx + 27, -(mapY + 8))
-            U.paintText(lfs, item.label, C.dim, 10)
+            U.paintText(lfs, item.label, C.dim, 10.5, "regular", 0, 0.35)
             mapPool[#mapPool + 1] = lfs
             lx = lx + 34 + math.floor(U.measure(lfs, item.label)) + 14
         end
         local hint = U.fontString(mapHolder)
         hint:SetPoint("TOPLEFT", mapHolder, "TOPLEFT", 6, -(mapY + 23))
-        U.paintText(hint, "Wheel to zoom \194\183 drag to pan \194\183 double-click to reset", C.dim, 9.5)
+        U.paintText(hint, "Wheel to zoom \194\183 drag to pan \194\183 double-click to reset", C.faint, 10.5, "regular", 0, 0.25)
         mapPool[#mapPool + 1] = hint
         mapY = mapY + 38
         U.stats.legend = #swatches
@@ -2969,36 +3070,37 @@ function Sunken.Open()
         -- right of the art. Clicking reuses the same zoom/reset functions the
         -- wheel and double-click drive.
         do
-            local function zoomButton(kindName, rx, onClick)
-                local b = CreateFrame("Button", nil, mapCanvas)
-                b:SetSize(22, 20)
-                b:SetPoint("BOTTOMRIGHT", mapCanvas, "BOTTOMRIGHT", rx, 8)
+            -- One rounded container: [-] [fit] [+] 100% (mockup zoombar).
+            local barFrame = CreateFrame("Frame", nil, mapCanvas)
+            barFrame:SetSize(116, 24)
+            barFrame:SetPoint("BOTTOMRIGHT", mapCanvas, "BOTTOMRIGHT", -8, 8)
+            local bplates = {}
+            local function barPlate(i)
+                if not bplates[i] then
+                    bplates[i] = barFrame:CreateTexture(nil, "BACKGROUND")
+                end
+                return bplates[i]
+            end
+            if ns.Round and ns.Round.Rect then
+                ns.Round.Rect(barFrame, barPlate, 0, 0, 116, 24, 6, 0.027, 0.035, 0.055, 0.80)
+            else
+                local t = barPlate(1)
+                t:SetAllPoints(barFrame)
+                t:SetColorTexture(0.027, 0.035, 0.055, 0.80)
+            end
+            local function zoomButton(kindName, ox, onClick)
+                local b = CreateFrame("Button", nil, barFrame)
+                b:SetSize(26, 24)
+                b:SetPoint("LEFT", barFrame, "LEFT", ox, 0)
                 b.qrText = "zoom:" .. kindName
                 b._qrZoom = kindName
-                local plates, pkind = {}, nil
-                local function plateGet(i)
-                    local t = plates[i]
-                    if not t then
-                        t = b:CreateTexture(nil, "BACKGROUND")
-                        plates[i] = t
-                    end
-                    return t
-                end
-                if ns.Round and ns.Round.Rect then
-                    pkind = ns.Round.Rect(b, plateGet, 0, 0, 22, 20, 6, 0.02, 0.025, 0.035, 0.78)
-                else
-                    local t = plateGet(1)
-                    t:SetAllPoints(b)
-                    t:SetColorTexture(0.02, 0.025, 0.035, 0.78)
-                    pkind = "flat"
-                end
-                b._qrZoomBg = plates[1]
-                local function bar(w, h, ox, oy, col)
+                b._qrZoomBg = bplates[1]
+                local function bar(w, h, dx, dy, col)
                     local t = b:CreateTexture(nil, "OVERLAY")
                     t:SetSize(w, h)
-                    t:SetPoint("CENTER", b, "CENTER", ox or 0, oy or 0)
-                    t:SetColorTexture(col and col[1] or 0.85, col and col[2] or 0.87,
-                        col and col[3] or 0.92, 0.95)
+                    t:SetPoint("CENTER", b, "CENTER", dx or 0, dy or 0)
+                    t:SetColorTexture(col and col[1] or 0.84, col and col[2] or 0.85,
+                        col and col[3] or 0.89, 0.95)
                 end
                 if kindName == "in" then
                     bar(9, 2, 0, 0)
@@ -3007,7 +3109,7 @@ function Sunken.Open()
                     bar(9, 2, 0, 0)
                 else
                     -- Four corner brackets = "fit to view" (reset zoom).
-                    local c = { 0.85, 0.87, 0.92 }
+                    local c = { 0.84, 0.85, 0.89 }
                     bar(4, 1, -2.5, 4, c)
                     bar(1, 4, -4, 2.5, c)
                     bar(4, 1, 2.5, 4, c)
@@ -3021,14 +3123,15 @@ function Sunken.Open()
                 return b
             end
             U.zoomButtons = {
-                zoomButton("in", -8, function() U.zoomBy(1.25) end),
-                zoomButton("reset", -32, function() U.resetZoom() end),
-                zoomButton("out", -56, function() U.zoomBy(0.8) end),
+                zoomButton("out", 0, function() U.zoomBy(0.8) end),
+                zoomButton("reset", 26, function() U.resetZoom() end),
+                zoomButton("in", 52, function() U.zoomBy(1.25) end),
             }
-            local pct = mapCanvas:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-            pct:SetJustifyH("RIGHT")
-            pct:SetPoint("BOTTOMRIGHT", mapCanvas, "BOTTOMRIGHT", -84, 13)
-            U.paintText(pct, "100%", C.text, 9.5)
+            local pct = barFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            pct:SetJustifyH("CENTER")
+            pct:SetWidth(38)
+            pct:SetPoint("RIGHT", barFrame, "RIGHT", -20, 0)
+            U.paintText(pct, "100%", C.muted, 9.5, "semibold", 0.3, 0.3)
             U.zoomPct = pct
         end
 
@@ -3044,13 +3147,13 @@ function Sunken.Open()
         -- quiet; Cancel sits alone at the far right in a danger tint. The
         -- no-dungeon state draws its own centered CTA inside the list.
         U.actionButtons = {
-            flatButton(frame, "Plan pickups", "BOTTOMLEFT", "BOTTOMLEFT", 28, 17, 116, 32,
+            flatButton(frame, "Plan pickups", "BOTTOMLEFT", "BOTTOMLEFT", 16, 6, 116, 32,
                 function() Sunken.Begin("before", false) end, nil, "outline"),
-            flatButton(frame, "Go pickups", "BOTTOMLEFT", "BOTTOMLEFT", 152, 17, 120, 32,
+            flatButton(frame, "Go pickups", "BOTTOMLEFT", "BOTTOMLEFT", 140, 6, 120, 32,
                 Sunken.ReplanAndGo, nil, "primary"),
-            flatButton(frame, "Go hand-ins", "BOTTOMLEFT", "BOTTOMLEFT", 280, 17, 120, 32,
+            flatButton(frame, "Go hand-ins", "BOTTOMLEFT", "BOTTOMLEFT", 268, 6, 120, 32,
                 function() Sunken.Begin("after", true) end, nil, "quiet"),
-            flatButton(frame, "Cancel journey", "BOTTOMRIGHT", "BOTTOMRIGHT", -28, 17, 140, 32,
+            flatButton(frame, "Cancel journey", "BOTTOMRIGHT", "BOTTOMRIGHT", -16, 6, 140, 32,
                 function() Sunken.Cancel(); if ns.Clear then ns.Clear() end end, nil, "danger"),
         }
 

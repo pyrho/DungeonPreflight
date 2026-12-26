@@ -235,8 +235,8 @@ end
 assert(headChild and headChild._color and math.abs(headChild._color[1] - 0.22) < 0.001
     and math.abs(headChild._color[2] - 0.85) < 0.001, "header text uses the live EUI accent")
 assert(headChild and headChild._font and headChild._font[2] == 12
-    and type(headChild._font[3]) == "string" and headChild._font[3]:find("BOLD", 1, true),
-    "step header is 12px bold accent")
+    and type(headChild._font[1]) == "string" and headChild._font[1]:find("Inter-SemiBold", 1, true),
+    "step header is 12px Inter SemiBold accent")
 assert(titleChild and titleChild._color and math.abs(titleChild._color[1] - 1.0) < 0.001
     and math.abs(titleChild._color[2] - 0.910) < 0.001 and math.abs(titleChild._color[3] - 0.471) < 0.001,
     "step title uses the EUI tracker title gold (#FFE878)")
