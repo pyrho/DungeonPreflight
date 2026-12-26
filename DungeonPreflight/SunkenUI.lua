@@ -1529,7 +1529,7 @@ local function render()
                     dotCol = chipDots.accent
                 end
                 local padL = dotCol and 19 or 8
-                local cw = math.max(30, math.floor(tw + 0.4 * #text + padL + 9))
+                local cw = math.max(30, math.floor(tw + 0.4 * #text + padL + 16))
                 fs:SetWidth(cw - padL - 4)
                 fs:SetJustifyH("LEFT")
                 if fs.ClearAllPoints then fs:ClearAllPoints() end
@@ -1755,7 +1755,7 @@ local function render()
             U.paintText(cnt, cntText, C.dim, 9.5, "semibold", 0.4, 0.2)
             listPool[#listPool + 1] = cnt
             local countW = math.floor(U.measure(cnt, cntText))
-            local pw = countW + 14
+            local pw = countW + 20
             local px = x + labelW + 7
             U.surface(listHolder, listPool, "BACKGROUND", 0, "countring",
                 px - 1, y - 1, pw + 2, 18, 9, 1, 1, 1, 0.06)
@@ -1773,7 +1773,7 @@ local function render()
                 trailIsPill and 9.5 or 11, "semibold", trailIsPill and 0.5 or 0, 0.3)
             listPool[#listPool + 1] = trailFs
             local tw = math.floor(U.measure(trailFs, trail) + 0.6 * #trail + 2)
-            trailW = trailIsPill and (tw + 20) or 12
+            trailW = trailIsPill and (tw + 40) or 12
             if trailIsPill then
                 local px = U.GEO.listW - trailW
                 U.surface(listHolder, listPool, "BACKGROUND", 0, "savepill", px, y, trailW, 16, 8,
@@ -2244,7 +2244,7 @@ local function render()
                     local nfs = U.fontString(listHolder)
                     U.paintText(nfs, "NOW", U.GLASS.ink, 9, "semibold", 1.0, false)
                     listPool[#listPool + 1] = nfs
-                    local nowW = math.floor(U.measure(nfs, "NOW") + 14)
+                    local nowW = math.floor(U.measure(nfs, "NOW") + 24)
                     local nx = CARD_X + CARD_W - 12 - nowW
                     local ny = cardTop + CARD_PADT + 3
                     U.surface(listHolder, listPool, "ARTWORK", 2, "nowpill" .. i,
@@ -2273,7 +2273,7 @@ local function render()
                             local dfs = U.fontString(listHolder)
                             U.paintText(dfs, dur, C.muted, 9.5, "semibold", 0, 0.25)
                             listPool[#listPool + 1] = dfs
-                            local dw = math.floor(U.measure(dfs, dur) + 12)
+                            local dw = math.floor(U.measure(dfs, dur) + 22)
                             U.surface(listHolder, listPool, "ARTWORK", 1, "durpill" .. cardSeq .. "_" .. li,
                                 CARD_X + CARD_W - 12 - dw, lt + 1, dw, 14, 7, 0.165, 0.175, 0.21, 0.96)
                             dfs:SetJustifyH("CENTER")
@@ -2456,7 +2456,7 @@ local function render()
         local mapTitleText = string.upper(esc(topName)) .. " \194\183 ROUTE OVERVIEW"
         U.paintText(mapCanvasTitle, mapTitleText, accHex, 9.5, "semibold", 1.25, 0.35)
         local tw = math.floor(U.measure(mapCanvasTitle, mapTitleText) + 0.5 * #mapTitleText + 2)
-        local pw = 9 + 5 + 6 + tw + 9
+        local pw = 9 + 5 + 6 + tw + 9 + 20
         U.surface(mapCanvas, mapPool, "ARTWORK", 2, "mapringpill", 9, 9, pw + 2, 23, 7, 1, 1, 1, 0.09)
         U.surface(mapCanvas, mapPool, "ARTWORK", 3, "mappill", 10, 10, pw, 21, 6, 0.028, 0.036, 0.05, 0.96)
         mapCanvasTitle:SetPoint("LEFT", mapCanvas, "TOPLEFT", 30, -20.5)
