@@ -874,12 +874,6 @@ local function makeScroll(parent, x, y, width, height, showBar)
         -- mouse-down, then apply only the pointer movement. updateThumb floors
         -- the drawn thumb offset, so deriving scroll from the drawn thumb
         -- snapped content by up to one thumb pixel on a stationary re-grab.
-        local startV = 0
-        if scroll.GetVerticalScroll then
-            local okV, cur = pcall(scroll.GetVerticalScroll, scroll)
-            if okV and type(cur) == "number" then startV = cur end
-        end
-        self._qrDragV = startV
         self._qrDragPx = nil
         if scroll.GetTop and GetCursorPosition then
             local top = scroll:GetTop()
@@ -905,7 +899,19 @@ local function makeScroll(parent, x, y, width, height, showBar)
             if travel <= 0 then return end
             local delta = px - startPx
             if delta == 0 then return end
-            local vNew = (self._qrDragV or 0) + (delta / travel) * range
+            -- Apply the pointer delta to the CURRENT scroll offset, not a
+            -- value cached at mouse-down: a render during the hold (e.g.
+            -- pricing progress) resets the list to 0, and a cached base
+            -- would jump the content back by the old offset on the next px.
+            local curV = nil
+            if scroll.GetVerticalScroll then
+                local okV, cur = pcall(scroll.GetVerticalScroll, scroll)
+                if okV and type(cur) == "number" then curV = cur end
+            end
+            if curV == nil then
+                curV = self._qrDragV or 0
+            end
+            local vNew = curV + (delta / travel) * range
             if vNew < 0 then vNew = 0 elseif vNew > range then vNew = range end
             self._qrDragV = vNew
             scroll:SetVerticalScroll(vNew)

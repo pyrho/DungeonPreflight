@@ -975,6 +975,23 @@ pressAt(thumbTopOff() + 12 + 41)
 listThumb.scripts.OnUpdate(listThumb)
 assert(math.abs(listScrollFrame._qrV - (120 + 41 / 410 * 10000)) < 0.5,
     "delta drag from a fractional position (got " .. tostring(listScrollFrame._qrV) .. ")")
+-- A refresh during the hold resets the list scroll to 0 (render() does
+-- listScroll:SetVerticalScroll(0)); the next 1px pointer move must apply the
+-- delta to the live offset, not to the value cached at mouse-down.
+listThumb.scripts.OnMouseUp(listThumb, "LeftButton")
+listScrollFrame._qrRange = 10000
+listScrollFrame._qrV = 5000.7
+listScrollFrame.scripts.OnVerticalScroll(listScrollFrame)
+local grabPx = thumbTopOff() + 12
+pressAt(grabPx)
+listThumb.scripts.OnMouseDown(listThumb, "LeftButton")
+listScrollFrame._qrV = 0
+listScrollFrame.scripts.OnVerticalScroll(listScrollFrame)
+pressAt(grabPx + 1)
+listThumb.scripts.OnUpdate(listThumb)
+assert(math.abs(listScrollFrame._qrV - (1 / 410 * 10000)) < 0.5,
+    "refresh during drag: 1px move applies delta to the live scroll (got "
+    .. tostring(listScrollFrame._qrV) .. ")")
 listThumb.scripts.OnMouseUp(listThumb, "LeftButton")
 listScrollFrame._qrRange = 0
 listScrollFrame._qrV = 0
