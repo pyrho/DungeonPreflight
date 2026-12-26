@@ -1690,8 +1690,10 @@ local function render()
 
     do
         -- .hair: 16..944 at y=73, accent .55 -> .12 at 60% -> 0; .35 while a
-        -- journey is running (mockup s02).
+        -- journey is running (mockup s02); .3 in the empty-state hero
+        -- (mockup s03/s04 inline opacity:.3).
         local op = currentIndex and 0.35 or 1
+        if heroMode then op = 0.3 end
         if hairline then
             U.gradient(hairline, "HORIZONTAL", accR, accG, accB, 0.55 * op, accR, accG, accB, 0.12 * op)
         end
@@ -1920,10 +1922,11 @@ local function render()
         heroText("DUNGEON PREFLIGHT", accHex, 10, 277, 720, "semibold", 2.2, 0.4)
         heroText(heroTitle, C.text, 26, 300, 720, "semibold", 0.2, 0.55)
         -- Hero copy: line-height 1.62 (SetSpacing 0.44*size on top of the
-        -- ~1.18 base) and 556px max-width: CSS says 520px, but Inter runs
+        -- ~1.18 base) and 566px max-width: CSS says 520px, but Inter runs
         -- wider than the mockup's Liberation Sans and 520 broke both bodies
-        -- one word early; 556 reproduces the mockup's exact line breaks.
-        local heroBodyFs = heroText(heroBody, C.muted, 12.5, 340, 556, "regular", 0, 0.4)
+        -- one word early; 566 reproduces the mockup's exact line breaks
+        -- (nodun breaks after "button", noplan after "still").
+        local heroBodyFs = heroText(heroBody, C.muted, 12.5, 342, 566, "regular", 0, 0.4)
         if heroBodyFs and heroBodyFs.SetSpacing then
             pcall(heroBodyFs.SetSpacing, heroBodyFs, 12.5 * 0.44)
         end
