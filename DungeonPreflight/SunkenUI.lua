@@ -4001,7 +4001,11 @@ local function buildDJIconButton(parent)
         hasLogo = ok and res ~= false
     end
     if not hasLogo and logo.SetColorTexture then logo:SetColorTexture(1, 0.82, 0.27, 1) end
-    logo:SetSize(20, 20)
+    -- Logo.tga is itself a rounded dark badge with the gold mark (128px,
+    -- plate #1a2027, corner r~18%): draw it full-tile so the mark reads at
+    -- ~21px instead of an 8px speck inside a second tile, and match the fill
+    -- to the baked plate colour so hover/fallback never shows a seam.
+    logo:SetSize(29, 29)
     logo:SetPoint("CENTER", b, "CENTER", 0, 0)
 
     local function showAll(list)
@@ -4014,9 +4018,9 @@ local function buildDJIconButton(parent)
         if glow.SetVertexColor then
             pcall(glow.SetVertexColor, glow, DJ_ACC_R, DJ_ACC_G, DJ_ACC_B, hover and 0.44 or 0.26)
         end
-        local fr = hover and 0.105 or 0.070
-        local fg = hover and 0.132 or 0.090
-        local fb = hover and 0.172 or 0.122
+        local fr = hover and 0.125 or 0.102
+        local fg = hover and 0.155 or 0.125
+        local fb = hover and 0.190 or 0.153
         local fa = hover and 0.99 or 0.96
         local ra = hover and 0.98 or 0.58
         showAll(ringPlates)
@@ -4044,7 +4048,7 @@ local function buildDJIconButton(parent)
             t:SetSize(29, 29)
             if t.SetColorTexture then t:SetColorTexture(fr, fg, fb, fa) end
         end
-        if logo.SetVertexColor then pcall(logo.SetVertexColor, logo, 1, 1, 1, hover and 1 or 0.94) end
+        if logo.SetVertexColor then pcall(logo.SetVertexColor, logo, 1, 1, 1, hover and 1 or 0.92) end
     end
     b._qrPaint = paint
     paint(false)
