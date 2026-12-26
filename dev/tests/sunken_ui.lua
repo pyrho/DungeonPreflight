@@ -819,7 +819,7 @@ assert(textureCount - texBefore >= 15, "timeline discs, connectors and map pins 
 -- collapsed so their green dots are not drawn)
 -- + 2 stop badges x 2 discs + 2 locked future markers x 2 discs
 -- + 2 route number chip discs (masked circles, same helper as the leg dots)
-assert(maskCount - masksBefore == 14, "list glyphs, map pins, badges, halos and chip discs masked (delta " .. tostring(maskCount - masksBefore) .. ")")
+assert(maskCount - masksBefore == 15, "list glyphs, map pins, badges, halos, marker shadow and chip discs masked (delta " .. tostring(maskCount - masksBefore) .. ")")
 assert(markerSets - markerBefore == 0, "numbered marker badges replaced by card number tabs")
 local flyPos = text:find("Fly to Stormwind City", 1, true)
 assert(flyPos and eggPos < flyPos and flyPos < graysonPos, "travel legs render inside their destination card, under its title")

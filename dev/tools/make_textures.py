@@ -17,14 +17,23 @@ df-round.tga
     texture (see DungeonPreflight/Round.lua). Coverage is exact geometric
     supersampling (8x8 samples per pixel), so the arc is anti-aliased and the
     centre/edges are fully opaque.
+
+dev/wowlua/stub/EllesmereUI/media/micromenu/menu-map.png, menu-quests.png
+    Two 32x32 white glyphs (a map pin and an exclamation mark) for the
+    wowlua EllesmereUI stub: Hud.lua draws its header buttons with EUI's
+    micromenu icon paths, and the stub has no art, so the screenshot golden
+    would show missing-texture placeholders. Minimal original art, no EUI
+    files copied.
 """
 import os
 import struct
 import sys
+import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 MEDIA = os.path.join(REPO, "DungeonPreflight", "Media")
+STUB_ICONS = os.path.join(REPO, "dev", "wowlua", "stub", "EllesmereUI", "media", "micromenu")
 
 SIZE = 64
 RADIUS = 16
@@ -87,6 +96,62 @@ def bake_round(out="df-round.tga"):
     return path, data
 
 
+ICON_SIZE = 32
+
+
+def _icon_alpha(kind, size=ICON_SIZE, ss=6):
+    """Coverage bytes for a 32x32 glyph: 'map' (pin) or 'quest' (bang)."""
+    out = []
+    total = ss * ss
+    for y in range(size):
+        for x in range(size):
+            hits = 0
+            for sy in range(ss):
+                py = y + (sy + 0.5) / ss
+                for sx in range(ss):
+                    px = x + (sx + 0.5) / ss
+                    if kind == "map":
+                        # Round pin head + tapering stem.
+                        dx, dy = px - 16.0, py - 12.0
+                        inside = (dx * dx + dy * dy) <= 6.5 * 6.5
+                        if not inside and 12.0 <= py <= 29.0:
+                            half = 6.0 * (29.0 - py) / 17.0
+                            inside = abs(px - 16.0) <= half
+                    else:
+                        # Exclamation mark: rounded bar + dot.
+                        bar = abs(px - 16.0) <= 2.7 and 4.0 <= py <= 19.5
+                        dot = (px - 16.0) ** 2 + (py - 26.0) ** 2 <= 2.9 * 2.9
+                        inside = bar or dot
+                    if inside:
+                        hits += 1
+            out.append((hits * 255 + total // 2) // total)
+    return out
+
+
+def png_bytes(kind, size=ICON_SIZE):
+    alphas = _icon_alpha(kind, size)
+    raw = bytearray()
+    for y in range(size):
+        raw.append(0)  # filter type 0 (None)
+        for x in range(size):
+            raw.append(255)  # R
+            raw.append(255)  # G
+            raw.append(255)  # B
+            raw.append(alphas[y * size + x])
+
+    def chunk(tag, body):
+        return (struct.pack(">I", len(body)) + tag + body
+                + struct.pack(">I", zlib.crc32(tag + body) & 0xffffffff))
+
+    return (b"\x89PNG\r\n\x1a\n"
+            + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(bytes(raw), 9))
+            + chunk(b"IEND", b""))
+
+
+STUB_FILES = (("menu-map.png", "map"), ("menu-quests.png", "quest"))
+
+
 def main(argv):
     os.makedirs(MEDIA, exist_ok=True)
     check = "--check" in argv[1:]
@@ -103,8 +168,28 @@ def main(argv):
             print("STALE   %s differs from make_textures.py output" % path)
             return 1
         print("ok      %s matches make_textures.py (%d bytes)" % (path, len(data)))
+        for name, kind in STUB_FILES:
+            ipath = os.path.join(STUB_ICONS, name)
+            want = png_bytes(kind)
+            try:
+                with open(ipath, "rb") as fh:
+                    got = fh.read()
+            except OSError as exc:
+                print("MISSING %s (%s)" % (ipath, exc))
+                return 1
+            if got != want:
+                print("STALE   %s differs from make_textures.py output" % ipath)
+                return 1
+            print("ok      %s matches make_textures.py (%d bytes)" % (ipath, len(want)))
         return 0
     bake_round()
+    os.makedirs(STUB_ICONS, exist_ok=True)
+    for name, kind in STUB_FILES:
+        ipath = os.path.join(STUB_ICONS, name)
+        data = png_bytes(kind)
+        with open(ipath, "wb") as fh:
+            fh.write(data)
+        print("wrote %s (%dx%d, %d bytes)" % (ipath, ICON_SIZE, ICON_SIZE, len(data)))
     return 0
 
 

@@ -969,6 +969,17 @@ U.plotPlayerMarker = function(px, py)
     end
     tex:SetAllPoints(marker)
     tex:Show()
+    -- Soft dark halo behind the arrow so it stays readable on bright parchment.
+    local shadow = marker._qrShadow
+    if not shadow then
+        shadow = marker:CreateTexture(nil, "OVERLAY", nil, 7)
+        shadow:SetPoint("CENTER", marker, "CENTER", 0, 0)
+        shadow:SetSize(26, 26)
+        shadow:SetColorTexture(0.012, 0.018, 0.03, 0.5)
+        U.circleMask(marker, shadow)
+        marker._qrShadow = shadow
+    end
+    shadow:Show()
     local drawn = false
     if tex.SetTexture then
         local ok, res = pcall(tex.SetTexture, tex, "Interface\\Minimap\\MinimapArrow")
@@ -1005,10 +1016,11 @@ U.plotPlayerMarker = function(px, py)
     if not yl then
         yl = marker:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
         yl:SetJustifyH("CENTER")
+        if yl.SetDrawLayer then pcall(yl.SetDrawLayer, yl, "OVERLAY", 5) end
         marker._qrYouLabel = yl
     end
-    yl:SetPoint("CENTER", marker, "CENTER", -33, 0)
-    U.paintText(yl, "YOU", U.GLASS.chipAccentText, 8.5)
+    yl:SetPoint("CENTER", marker, "CENTER", -43, 0)
+    U.paintText(yl, "YOU", U.GLASS.chipAccentText, 9)
     U.aimArrow(tex)
     mapPool[#mapPool + 1] = marker
     mapPool[#mapPool + 1] = tex
@@ -1032,7 +1044,7 @@ local MODE_DOT = {
 -- Kept on U (not module locals) so render() stays inside Lua 5.1's 60-upvalue
 -- budget.
 U.ModeStyle = {
-    walk = { thick = 2, alpha = 0.5, color = "accent" },
+    walk = { thick = 2, alpha = 0.62, color = "accent" },
     flight = { thick = 4, alpha = 0.95, color = "accent" },
     boat = { thick = 3, alpha = 0.90, dash = 7, gap = 5, color = { 0.35, 0.70, 1.00 } },
     zeppelin = { thick = 3, alpha = 0.90, dash = 7, gap = 5, color = { 0.72, 0.72, 0.80 } },
@@ -2143,6 +2155,16 @@ local function render()
         plotH = math.floor(plotW * layer.layerHeight / layer.layerWidth)
     end
     if plotH < 170 then plotH = 170 elseif plotH > 420 then plotH = 420 end
+    -- Swatch legend + wheel hint live under the map inside the same scroll
+    -- viewport; keep ~46 px free so they are never clipped by the panel.
+    local showLegend = hasDun and #stops > 0
+    local legendH = showLegend and 46 or 0
+    if showLegend and not U.state.minimized then
+        local maxCanvasH = 454 - legendH
+        if PLOT_Y + plotH + 26 > maxCanvasH then
+            plotH = math.max(150, plotH - ((PLOT_Y + plotH + 26) - maxCanvasH))
+        end
+    end
     local canvasH = PLOT_Y + plotH + 26
     mapCanvas:SetSize(viewW, canvasH)
     curCanvasH = canvasH
@@ -2184,8 +2206,8 @@ local function render()
     if U.state.minimized then
         -- Map-only window: a 24px drag strip + the map column, no list or
         -- action buttons. Ctrl+wheel on the map changes the width (minW).
-        frame:SetSize(viewW + 16, 30 + canvasH + 8)
-        mapScroll:SetSize(viewW, canvasH)
+        frame:SetSize(viewW + 16, 30 + canvasH + legendH + 8)
+        mapScroll:SetSize(viewW, canvasH + legendH)
         if mapHolder then mapHolder:SetWidth(viewW) end
         -- Keep the drag strip clear of the Maximize button on the right.
         if minBar then minBar:SetSize(math.max(80, viewW - 92), 24) end
@@ -2295,6 +2317,15 @@ local function render()
     do
         local iconSeen = {}
         local function iconAt(px, py, kind)
+            -- Keep the number on a stop badge readable: when the icon lands on
+            -- a plotted stop, nest it just outside the badge rim.
+            for i = 1, #drawStops do
+                local p = plotted[i]
+                if p and math.abs(p.x - px) <= 1.5 and math.abs(p.y - py) <= 1.5 then
+                    px, py = px + 17, py - 15
+                    break
+                end
+            end
             local key = kind .. "@" .. math.floor(px + 0.5) .. "," .. math.floor(py + 0.5)
             if iconSeen[key] then return end
             iconSeen[key] = true
@@ -2342,8 +2373,12 @@ local function render()
             if type(style.color) == "table" then
                 cr, cg, cb = style.color[1], style.color[2], style.color[3]
             end
-            U.drawCurve(x1, y1, x2, y2, style.thick + 4, 4, 0.012, 0.018, 0.03, 0.5,
-                function(tex) mapPool[#mapPool + 1] = tex end)
+            -- Footpaths read as a soft accent line; rides and portals get the
+            -- dark casing so dashes and bright strokes stay crisp on parchment.
+            if mode ~= "walk" then
+                U.drawCurve(x1, y1, x2, y2, style.thick + 4, 4, 0.012, 0.018, 0.03, 0.5,
+                    function(tex) mapPool[#mapPool + 1] = tex end)
+            end
             U.drawCurve(x1, y1, x2, y2, style.thick, 5, cr, cg, cb, style.alpha,
                 function(tex) mapPool[#mapPool + 1] = tex end, style.dash, style.gap)
             hiSegment(dest, x1, y1, x2, y2)
@@ -2472,7 +2507,7 @@ local function render()
     end
 
     local mapY = curCanvasH + 8
-    if hasDun and #stops > 0 then
+    if showLegend then
         local swatches = {
             { label = "walk", kind = "walk" },
             { label = "flight", kind = "flight" },
@@ -2932,10 +2967,16 @@ function Sunken.Open()
                 elseif kindName == "out" then
                     bar(9, 2, 0, 0)
                 else
-                    bar(8, 1, 0, 3.5)
-                    bar(8, 1, 0, -3.5)
-                    bar(1, 8, -3.5, 0)
-                    bar(1, 8, 3.5, 0)
+                    -- Four corner brackets = "fit to view" (reset zoom).
+                    local c = { 0.85, 0.87, 0.92 }
+                    bar(4, 1, -2.5, 4, c)
+                    bar(1, 4, -4, 2.5, c)
+                    bar(4, 1, 2.5, 4, c)
+                    bar(1, 4, 4, 2.5, c)
+                    bar(4, 1, -2.5, -4, c)
+                    bar(1, 4, -4, -2.5, c)
+                    bar(4, 1, 2.5, -4, c)
+                    bar(1, 4, 4, -2.5, c)
                 end
                 b:SetScript("OnClick", onClick)
                 return b
