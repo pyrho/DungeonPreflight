@@ -1762,7 +1762,7 @@ local function render()
             U.surface(listHolder, listPool, "BACKGROUND", 1, "countpill",
                 px, y, pw, 16, 8, 0.155, 0.162, 0.19, 0.97)
             cnt:SetWidth(pw)
-            cnt:SetPoint("LEFT", listHolder, "TOPLEFT", px + pw / 2, -(y + rowH / 2))
+            cnt:SetPoint("LEFT", listHolder, "TOPLEFT", px, -(y + rowH / 2))
             ruleX = px + pw + 8
         end
         local trailFs, trailW, trailIsPill
@@ -1773,7 +1773,7 @@ local function render()
                 trailIsPill and 9.5 or 11, "semibold", trailIsPill and 0.5 or 0, 0.3)
             listPool[#listPool + 1] = trailFs
             local tw = math.floor(U.measure(trailFs, trail) + 0.6 * #trail + 2)
-            trailW = trailIsPill and (tw + 16) or 12
+            trailW = trailIsPill and (tw + 20) or 12
             if trailIsPill then
                 local px = U.GEO.listW - trailW
                 U.surface(listHolder, listPool, "BACKGROUND", 0, "savepill", px, y, trailW, 16, 8,
@@ -1784,7 +1784,7 @@ local function render()
                     sbR * 0.86 + accR * 0.14, sbG * 0.86 + accG * 0.14, sbB * 0.86 + accB * 0.14, 0.97)
                 trailFs:SetJustifyH("CENTER")
                 trailFs:SetWidth(trailW)
-                trailFs:SetPoint("LEFT", listHolder, "TOPLEFT", px + trailW / 2, -(y + rowH / 2))
+                trailFs:SetPoint("LEFT", listHolder, "TOPLEFT", px, -(y + rowH / 2))
             else
                 trailFs:SetJustifyH("RIGHT")
                 trailFs:SetWidth(trailW)
@@ -2251,7 +2251,7 @@ local function render()
                         nx, ny, nowW, 16, 8, accR, accG, accB, 0.95)
                     nfs:SetJustifyH("CENTER")
                     nfs:SetWidth(nowW)
-                    nfs:SetPoint("LEFT", listHolder, "TOPLEFT", nx + nowW / 2, -(ny + 8))
+                    nfs:SetPoint("LEFT", listHolder, "TOPLEFT", nx, -(ny + 8))
                     U.stats.nowPills = U.stats.nowPills + 1
                 end
                 local legs = plan and plan.travel and plan.travel[i] or nil
@@ -2455,7 +2455,7 @@ local function render()
         -- bg rgba(7,9,14,.72), 5px accent dot with glow, 9.5/700 +1.25 accent.
         local mapTitleText = string.upper(esc(topName)) .. " \194\183 ROUTE OVERVIEW"
         U.paintText(mapCanvasTitle, mapTitleText, accHex, 9.5, "semibold", 1.25, 0.35)
-        local tw = math.floor(U.measure(mapCanvasTitle, mapTitleText))
+        local tw = math.floor(U.measure(mapCanvasTitle, mapTitleText) + 0.5 * #mapTitleText + 2)
         local pw = 9 + 5 + 6 + tw + 9
         U.surface(mapCanvas, mapPool, "ARTWORK", 2, "mapringpill", 9, 9, pw + 2, 23, 7, 1, 1, 1, 0.09)
         U.surface(mapCanvas, mapPool, "ARTWORK", 3, "mappill", 10, 10, pw, 21, 6, 0.028, 0.036, 0.05, 0.96)
