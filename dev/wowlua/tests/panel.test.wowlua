@@ -328,6 +328,14 @@ local function djEntryTile()
         expect(slot:GetWidth()).toBe(29)
         expect(slot:GetHeight()).toBe(29)
     end
+    local logo29 = false
+    if slot then
+        for _, r in ipairs({ slot:GetRegions() }) do
+            local ok, w, h = pcall(function() return r:GetWidth(), r:GetHeight() end)
+            if ok and w == 29 and h == 29 then logo29 = true end
+        end
+    end
+    expect(logo29).toBe(true)
     local tip = _G["DungeonPreflightDJTutorial"]
     expect(tip).toBeTruthy()
     if tip then
