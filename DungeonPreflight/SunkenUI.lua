@@ -153,6 +153,7 @@ U.mapVigPath = ADDON_TEXTURE_DIR .. "df-mapvig"
 U.youPath = ADDON_TEXTURE_DIR .. "df-you"
 U.ringPath = ADDON_TEXTURE_DIR .. "df-ring"
 U.haloPath = ADDON_TEXTURE_DIR .. "df-halo"
+U.flamePath = ADDON_TEXTURE_DIR .. "df-flame"
 -- Mockup geometry (CSS px == game UI px at the 960x560 shell).
 U.GEO = {
     W = 960, H = 560, HDR = 74,
@@ -189,7 +190,6 @@ U.face = function(fs, weight, size, spacing, shadow)
     if path and fs.SetFont then
         pcall(fs.SetFont, fs, path, size or 11, "")
     end
-    if fs.SetSpacing then pcall(fs.SetSpacing, fs, spacing or 0) end
     if fs.SetShadowOffset then
         if shadow == false then
             pcall(fs.SetShadowColor, fs, 0, 0, 0, 0)
@@ -483,6 +483,8 @@ U.paintText = function(fs, text, hex, size, weight, spacing, shadow)
         elseif fs.SetVertexColor then fs:SetVertexColor(r, g, b, 1) end
     end)
     U.face(fs, weight, size, spacing, shadow)
+    -- CSS line-height 1.4-1.45: base line box is ~1.16*size, so add 0.27*size.
+    if fs.SetSpacing then pcall(fs.SetSpacing, fs, (size or 11) * 0.27) end
     return r, g, b
 end
 
@@ -1564,9 +1566,9 @@ local function render()
     if not U.state.minimized then
         -- .logo-wrap: 36x36 radius 9 at (16,13), accent ring .35, glow 18px,
         -- gradient fill (accent .16 -> .04) blended over the shell.
-        U.glow(frame, mapPool, "BACKGROUND", -7, "logoglow", 5, 2, 58, 58, accR, accG, accB, 0.30)
+        U.glow(frame, mapPool, "BACKGROUND", -7, "logoglow", 5, 2, 58, 58, accR, accG, accB, 0.22)
         U.ring(frame, mapPool, "BACKGROUND", -4, "logoting", 16, 13, 36, 36, 9,
-            accR, accG, accB, 0.35)
+            accR, accG, accB, 0.28)
         U.surface(frame, mapPool, "BACKGROUND", -6, "logodark", 17, 14, 34, 34, 8,
             0.045, 0.058, 0.082, 0.55)
         U.surfaceGrad(frame, mapPool, "BACKGROUND", -5, "logoinner", 17, 14, 34, 34, 8,
@@ -1951,7 +1953,16 @@ local function render()
         local rowH = 16
         local x = 0
         if icon and icon ~= "" then
-            if icon == "dot" then
+            if icon == "flame" then
+                -- .sec .g hearthstone SVG: 11-12px outlined flame + baseline
+                local fl = U.texture(listHolder, "ARTWORK", 2, "hiconflame")
+                if fl.SetTexture then pcall(fl.SetTexture, fl, U.flamePath) end
+                if fl.ClearAllPoints then fl:ClearAllPoints() end
+                fl:SetPoint("TOPLEFT", listHolder, "TOPLEFT", 0, -(y + rowH / 2 - 5.5))
+                fl:SetSize(11, 11)
+                if fl.SetVertexColor then pcall(fl.SetVertexColor, fl, tr, tg, tb, 1) end
+                listPool[#listPool + 1] = fl
+            elseif icon == "dot" then
                 -- drawn disc (Inter has no glyph for every section icon, and
                 -- the client renderer drops a few of them)
                 U.disc(listHolder, listPool, "ARTWORK", 2, "hicon" .. math.floor(y),
@@ -1996,8 +2007,11 @@ local function render()
             -- light text right-aligned on the heading row (no pill, no ring).
             trailIsPill = string.find(trail, "SAVES", 1, true) ~= nil
             trailFs = U.fontString(listHolder)
-            U.paintText(trailFs, trail, trailIsPill and "e6fbff" or C.dim,
-                trailIsPill and 11.5 or 11, "semibold", trailIsPill and 0.4 or 0, 0.3)
+            -- .sec .save has no CSS rule: it inherits body 16px regular, white
+            -- (measured 10px glyph height, 106px wide for "SAVES 6m 55s").
+            U.paintText(trailFs, trail, trailIsPill and "ffffff" or C.dim,
+                trailIsPill and 15 or 11, trailIsPill and "regular" or "semibold",
+                trailIsPill and 0.3 or 0, 0.3)
             listPool[#listPool + 1] = trailFs
             local tw = math.floor(U.measure(trailFs, trail))
             trailW = trailIsPill and tw or 12
@@ -2416,7 +2430,7 @@ local function render()
                         saves = "SAVES " .. mins .. "m " .. string.format("%02d", secs) .. "s"
                     end
                 end
-                heading("HEARTHSTONE", nil, nil, nil, saves, "dot")
+                heading("HEARTHSTONE", nil, nil, nil, saves, "flame")
                 local tipTop = y
                 local textX = CARD_X + 12 + 26 + 10
                 local textW = CARD_W - 12 - 26 - 10 - 12
@@ -2452,12 +2466,15 @@ local function render()
                     accR, accG, accB, 0.12)
                 U.ring(listHolder, listPool, "BACKGROUND", 5, "hearstri", tx - 1, ty - 1,
                     28, 28, 9, accR, accG, accB, 0.35)
-                U.glow(listHolder, listPool, "ARTWORK", 1, "hearthtileglow", tx + 1, ty + 1,
-                    24, 24, accR, accG, accB, 0.35)
-                U.disc(listHolder, listPool, "ARTWORK", 2, "heartdot", tx + 13, ty + 15, 10,
-                    accR, accG, accB, 1)
-                U.disc(listHolder, listPool, "ARTWORK", 3, "heartdotin", tx + 13, ty + 11, 5,
-                    0.06, 0.10, 0.14, 0.95)
+                U.glow(listHolder, listPool, "ARTWORK", 1, "hearthtileglow", tx + 2, ty + 2,
+                    22, 22, accR, accG, accB, 0.24)
+                local fl = U.texture(listHolder, "ARTWORK", 3, "hearthflame")
+                if fl.SetTexture then pcall(fl.SetTexture, fl, U.flamePath) end
+                if fl.ClearAllPoints then fl:ClearAllPoints() end
+                fl:SetPoint("TOPLEFT", listHolder, "TOPLEFT", tx + 6, -(ty + 6))
+                fl:SetSize(14, 14)
+                if fl.SetVertexColor then pcall(fl.SetVertexColor, fl, accR, accG, accB, 1) end
+                listPool[#listPool + 1] = fl
                 y = y + 10 + 12
             end
         end
@@ -2749,6 +2766,9 @@ local function render()
         mapPool[#mapPool + 1] = hint
     end
     curPlotW, curPlotH = plotW, plotH
+    -- .mapcard box-shadow: 0 14px 34px rgba(0,0,0,.5), on the panel frame so
+    -- it renders above the shell background and below the map scroll child.
+    U.glow(frame, mapPool, "BACKGROUND", 0, "mapshadow", 398, 86, 564, 366, 0, 0, 0, 0.50)
     -- .mapcard::after: baked radial + top/bottom linear vignette (df-mapvig.tga)
     -- stretched over the 536x338 card.
     do
@@ -3123,7 +3143,7 @@ local function render()
         for i, item in ipairs(swatches) do
             local function swTex(role, ox, w, h, r, g, b, a)
                 local t = U.texture(mapHolder, "ARTWORK", 1, "lg" .. i .. role)
-                t:SetPoint("TOPLEFT", mapHolder, "TOPLEFT", lx + ox, -(mapY + 7))
+                t:SetPoint("TOPLEFT", mapHolder, "TOPLEFT", lx + ox, -(mapY + 6))
                 t:SetSize(w, h)
                 t:SetColorTexture(r, g, b, a)
                 mapPool[#mapPool + 1] = t
@@ -3143,10 +3163,10 @@ local function render()
             end
             local lfs = U.fontString(mapHolder)
             lfs:SetJustifyH("LEFT")
-            U.place(lfs, "LEFT", mapHolder, "TOPLEFT", lx + 28, -(mapY + 7))
+            U.place(lfs, "LEFT", mapHolder, "TOPLEFT", lx + 28, -(mapY + 6))
             U.paintText(lfs, item.label, C.dim, 10.5, "regular", 0, 0.35)
             mapPool[#mapPool + 1] = lfs
-            lx = lx + 28 + math.floor(U.measure(lfs, item.label)) + 14
+            lx = lx + 28 + math.floor(U.measure(lfs, item.label) * 0.84) + 14
         end
         local hint = U.fontString(mapHolder)
         U.place(hint, "LEFT", mapHolder, "TOPLEFT", 0, -(mapY + 14 + 8 + 6))
@@ -3556,7 +3576,7 @@ function Sunken.Open()
             U.paintText(mfs, "100%", C.muted, 9.5, "semibold", 0.3, 0.3)
             local pctW = math.floor(U.measure(mfs, "100%") + 1.5) + 14
             mfs:Hide()
-            local barW = 80 + pctW
+            local barW = 76 + pctW
             local barFrame = CreateFrame("Frame", nil, mapCanvas)
             barFrame:SetSize(barW, 24)
             barFrame:SetPoint("BOTTOMRIGHT", mapCanvas, "BOTTOMRIGHT", -10, 10)

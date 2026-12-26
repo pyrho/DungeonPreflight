@@ -44,6 +44,13 @@ df-corner.tga
     drawn at the four map corners (texcoord-flipped) so the map card reads with
     rounded corners like the mockup.
 
+df-flame.tga
+    64x64 32-bit uncompressed TGA, white OUTLINE of the mockup hearthstone
+    glyph: teardrop flame path (M7 2c1.8 2 3.2 3.6 3.2 5.6a3.2 3.2 0 0 1-6.4 0
+    C3.8 5.6 5.2 4 7 2Z) + baseline (M2 12.4h9.2) in a 14x14 viewBox, stroke
+    1.3, 3x3 supersampled. Drawn 12px (section heading) / 14px (tip tile) and
+    tinted by vertex colour.
+
 df-ring.tga
     64x64 32-bit uncompressed TGA, white rounded-rect OUTLINE (corner radius
     16, stroke 2px at 64px, 4x4 supersampled). 9-sliced like df-round: drawn
@@ -419,6 +426,77 @@ def you_tga_bytes(size=64, ss=8):
     return header + bytes(body)
 
 
+def _flame_polylines():
+    pts = []
+
+    def cubic(p0, c1, c2, p1, n=22):
+        for i in range(n + 1):
+            t = i / n
+            u = 1 - t
+            pts.append((
+                u * u * u * p0[0] + 3 * u * u * t * c1[0] + 3 * u * t * t * c2[0] + t * t * t * p1[0],
+                u * u * u * p0[1] + 3 * u * u * t * c1[1] + 3 * u * t * t * c2[1] + t * t * t * p1[1]))
+
+    cubic((7, 2), (8.8, 4), (10.2, 5.6), (10.2, 7.6))
+    for i in range(1, 25):
+        a = math.pi * i / 24
+        pts.append((7 + 3.2 * math.cos(a), 7.6 + 3.2 * math.sin(a)))
+    cubic((3.8, 7.6), (3.8, 5.6), (5.2, 4), (7, 2))
+    # baseline: M2.4 12.4h9.2 (slightly trimmed so it sits inside the viewbox)
+    return pts, ((2.4, 12.3), (11.6, 12.3))
+
+
+def flame_tga_bytes(size=64, stroke=1.3, ss=3):
+    """Mockup hearthstone SVG glyph as an alpha outline mask."""
+    header = struct.pack("<BBBHHBHHHHBB", 0, 0, 2, 0, 0, 0, 0, 0, size, size, 32, 0x28)
+    body = bytearray(size * size * 4)
+    sc = size / 14.0
+    pts, base = _flame_polylines()
+    segs = []
+    for a, b in zip(pts, pts[1:]):
+        segs.append((a[0] * sc, a[1] * sc, b[0] * sc, b[1] * sc))
+    segs.append((base[0][0] * sc, base[0][1] * sc, base[1][0] * sc, base[1][1] * sc))
+    r = stroke * sc / 2.0
+    r2 = r * r
+    i = 0
+    n = ss * ss
+    for y in range(size):
+        for x in range(size):
+            hits = 0
+            for sy in range(ss):
+                for sx in range(ss):
+                    px = x + (sx + 0.5) / ss
+                    py = y + (sy + 0.5) / ss
+                    hit = False
+                    for x0, y0, x1, y1 in segs:
+                        dx = x1 - x0
+                        dy = y1 - y0
+                        dd = dx * dx + dy * dy
+                        if dd > 0:
+                            t = ((px - x0) * dx + (py - y0) * dy) / dd
+                            if t < 0:
+                                t = 0.0
+                            elif t > 1:
+                                t = 1.0
+                            qx = x0 + t * dx
+                            qy = y0 + t * dy
+                        else:
+                            qx, qy = x0, y0
+                        ex = px - qx
+                        ey = py - qy
+                        if ex * ex + ey * ey <= r2:
+                            hit = True
+                            break
+                    if hit:
+                        hits += 1
+            body[i] = 255
+            body[i + 1] = 255
+            body[i + 2] = 255
+            body[i + 3] = int(round(hits * 255.0 / n))
+            i += 4
+    return header + bytes(body)
+
+
 def ring_tga_bytes(size=64, radius=16.0, stroke=2.0, ss=4):
     """Rounded-rect outline: alpha 1 on the stroke band, 0 elsewhere."""
     header = struct.pack("<BBBHHBHHHHBB", 0, 0, 2, 0, 0, 0, 0, 0, size, size, 32, 0x28)
@@ -443,8 +521,10 @@ def ring_tga_bytes(size=64, radius=16.0, stroke=2.0, ss=4):
     return header + bytes(body)
 
 
-def halo_tga_bytes(size=64, radius=30.0, stroke=2.5, ss=4):
-    """Circle outline (annulus): alpha 1 between radius-stroke and radius."""
+def halo_tga_bytes(size=64, radius=31.5, stroke=2.5, ss=4):
+    """Circle outline (annulus): alpha 1 between radius-stroke and radius.
+    Radius 31.5 fills the 64px footprint so a 40px draw is the mockup's 40px
+    halo ring."""
     header = struct.pack("<BBBHHBHHHHBB", 0, 0, 2, 0, 0, 0, 0, 0, size, size, 32, 0x28)
     body = bytearray(size * size * 4)
     i = 0
@@ -589,7 +669,8 @@ def main(argv):
             return 1
         print("ok      %s matches make_textures.py (%d bytes)" % (shell_path, len(shell_data)))
         for fname, data in (("df-mapvig.tga", mapvig_tga_bytes()), ("df-you.tga", you_tga_bytes()),
-                            ("df-ring.tga", ring_tga_bytes()), ("df-halo.tga", halo_tga_bytes())):
+                            ("df-ring.tga", ring_tga_bytes()), ("df-halo.tga", halo_tga_bytes()),
+                            ("df-flame.tga", flame_tga_bytes())):
             fpath = os.path.join(MEDIA, fname)
             try:
                 with open(fpath, "rb") as fh:
@@ -619,7 +700,8 @@ def main(argv):
     for name, data in (("df-disc.tga", disc_tga_bytes()), ("df-glow.tga", glow_tga_bytes()),
                        ("df-corner.tga", corner_tga_bytes()), ("df-shell.tga", shell_tga_bytes()),
                        ("df-mapvig.tga", mapvig_tga_bytes()), ("df-you.tga", you_tga_bytes()),
-                       ("df-ring.tga", ring_tga_bytes()), ("df-halo.tga", halo_tga_bytes())):
+                       ("df-ring.tga", ring_tga_bytes()), ("df-halo.tga", halo_tga_bytes()),
+                       ("df-flame.tga", flame_tga_bytes())):
         apath = os.path.join(MEDIA, name)
         with open(apath, "wb") as fh:
             fh.write(data)
