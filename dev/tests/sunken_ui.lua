@@ -684,9 +684,9 @@ local markerBefore, framesBefore = markerSets, #frames
 -- checked again after another identical render.
 ns.SunkenUI.Refresh()
 local text = allFontText()
-assert(hasExactFontText("NEXT"), "next heading rendered")
+assert(hasExactFontText("\226\134\146 NEXT"), "next heading rendered")
 assert(hasExactFontText("2 STOPS"), "NEXT header carries its counted pill")
-assert(hasExactFontText("+ DONE") and hasExactFontText("2"),
+assert(hasExactFontText("\226\128\186") and hasExactFontText("\226\156\147 DONE") and hasExactFontText("2"),
     "DONE header carries its count and collapsed marker")
 assert(not text:find("Muigin and Larion", 1, true),
     "DONE section is collapsed by default (no completed rows rendered)")
@@ -702,7 +702,7 @@ assert(text:find("HEARTHSTONE", 1, true), "hearthstone heading rendered")
 assert(text:find("Bind your hearthstone at stop 2 (Brohann Caskbelly) at Innkeeper Shyria (31.0, 43.5) in Stormwind City", 1, true),
     "hearthstone hint says where (innkeeper + coords) and when")
 assert(text:find("about 10m00s saved", 1, true), "hearthstone hint quotes the saving")
-assert(text:find("HEARTHSTONE", 1, true) and hasExactFontText("NEXT")
+assert(text:find("HEARTHSTONE", 1, true) and hasExactFontText("\226\134\146 NEXT")
     and text:find("HEARTHSTONE", 1, true) < text:find("DONE", 1, true), "hint sits above the step list")
 local eggPos = text:find("Ancient Egg", 1, true)
 local graysonPos = text:find("Lord Grayson Shadowbreaker", 1, true)
@@ -724,7 +724,7 @@ local function colorIs(fs, r, g, b)
         and math.abs(fs._color[2] - g) < 0.01 and math.abs(fs._color[3] - b) < 0.01
         and fs._color[4] == 1
 end
-assert(colorIs(exactFont("NEXT"), 0.22, 0.85, 0.97),
+assert(colorIs(exactFont("\226\134\146 NEXT"), 0.22, 0.85, 0.97),
     "section headings use the live EUI accent")
 assert(colorIs(exactFont("2 STOPS"), 156/255, 150/255, 171/255),
     "section count pills are painted in the dim tone")
@@ -1098,7 +1098,7 @@ assert(doneToggle and doneToggle.scripts and doneToggle.scripts.OnClick,
 fontStrings = {}
 doneToggle.scripts.OnClick()
 local expandedText = allFontText()
-assert(hasExactFontText("- DONE") and hasExactFontText("2"),
+assert(hasExactFontText("\226\140\132") and hasExactFontText("\226\156\147 DONE") and hasExactFontText("2"),
     "expanded DONE header flips its marker")
 assert(DungeonPreflightDB.ui and DungeonPreflightDB.ui.doneCollapsed == false,
     "expanding DONE persists the state in DungeonPreflightDB.ui")
@@ -1123,12 +1123,12 @@ assert(greenExpanded == 2, "expanded DONE rows carry the green check-dot (got " 
 ns.SunkenUI.Open()
 fontStrings = {}
 ns.SunkenUI.Refresh()
-assert(hasExactFontText("- DONE") and allFontText():find("Muigin and Larion", 1, true),
+assert(hasExactFontText("\226\140\132") and allFontText():find("Muigin and Larion", 1, true),
     "expanded DONE survives reopening (state persisted in DungeonPreflightDB.ui)")
 fontStrings = {}
 buttonsByText()["DONE"].scripts.OnClick()
 local recollapsedText = allFontText()
-assert(hasExactFontText("+ DONE")
+assert(hasExactFontText("\226\128\186")
     and not recollapsedText:find("Muigin and Larion", 1, true),
     "second click collapses DONE again")
 assert(DungeonPreflightDB.ui and DungeonPreflightDB.ui.doneCollapsed == true,
@@ -1416,7 +1416,7 @@ do
         if fs._qrChip then chip = fs break end
     end
     assert(chip and chip._w == 22, "fake SetWidth records the route chip's 22px width")
-    local nextBefore = currentFont("NEXT")
+    local nextBefore = currentFont("\226\134\146 NEXT")
     assert(nextBefore and nextBefore._point, "NEXT heading rendered before hint")
     local nextTopBefore = nextBefore._point[5]
     -- keep + small_saving yields exactly two hint lines: HEADING + 2 lines
@@ -1426,7 +1426,7 @@ do
     fontStrings = {}
     ns.SunkenUI.Refresh()
     assert(hasExactFontText("HEARTHSTONE"), "async hearth hint heading rendered")
-    local nextAfter = currentFont("NEXT")
+    local nextAfter = currentFont("\226\134\146 NEXT")
     assert(nextAfter, "NEXT heading still rendered after hint")
     assert(nextAfter._point and nextAfter._point[5] < nextTopBefore,
         "the hearth hint shifts the NEXT heading down")
@@ -1438,7 +1438,7 @@ do
     local fontCallsBefore = #fontCalls
     fontStrings = {}
     looksChangedCb()
-    local skinnedNext = currentFont("NEXT")
+    local skinnedNext = currentFont("\226\134\146 NEXT")
     assert(skinnedNext and skinnedNext._w == 0,
         "EUI skin refresh preserves the reset NEXT width")
     assert(#fontCalls > fontCallsBefore, "EUI skin refresh repaints panel fonts through S.Font")

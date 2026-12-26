@@ -172,6 +172,7 @@ U.logoPath = ADDON_TEXTURE_DIR .. "Logo"
 -- smooth instead of the client's low-res portrait alpha mask.
 U.discPath = ADDON_TEXTURE_DIR .. "df-disc"
 U.glowPath = ADDON_TEXTURE_DIR .. "df-glow"
+U.cornerPath = ADDON_TEXTURE_DIR .. "df-corner"
 -- Inter (OFL) faces shipped in Media/Fonts: the mockup's clean sans with a
 -- semibold/medium/regular ladder. Skinning still sets the colour above it.
 U.fonts = {
@@ -1613,7 +1614,7 @@ local function render()
     -- Nightglass restyle: label tinted per section tone, count wrapped in a
     -- rounded count pill, and a 1px rule that fades out to the right edge of
     -- the column (flat fallback when the client has no gradient on textures).
-    local function heading(label, count, onToggle, toneHex)
+    local function heading(label, count, onToggle, toneHex, trail)
         if y > 0 then y = y + 8 end
         local tHex = toneHex or accHex
         local tr, tg, tb = U.hexRGB(tHex)
@@ -1642,6 +1643,13 @@ local function render()
         ul.qrSurface = "section-rule"
         U.gradient(ul, "HORIZONTAL", tr, tg, tb, 0.50, tr, tg, tb, 0.0)
         listPool[#listPool + 1] = ul
+        if trail then
+            local tfs = U.fontString(listHolder)
+            tfs:SetJustifyH("RIGHT")
+            tfs:SetPoint("TOPRIGHT", listHolder, "TOPLEFT", 346, -(y + 1))
+            U.paintText(tfs, trail, tHex, 10, "semibold", 1.0, 0.3)
+            listPool[#listPool + 1] = tfs
+        end
         if onToggle then
             -- Transparent hit target over the header row (the visible label
             -- stays the pooled FontString above).
@@ -2008,14 +2016,29 @@ local function render()
         if Sunken.lastHearth and ns.HearthHint and ns.HearthHint.Lines then
             local hintLines = ns.HearthHint.Lines(Sunken.lastHearth)
             if #hintLines > 0 then
-                heading("HEARTHSTONE")
+                local hh = Sunken.lastHearth
+                local saves = nil
+                if hh.action == "bind" and type(hh.saving) == "number" and hh.saving > 0 then
+                    saves = "SAVES " .. string.upper(fmtTime(hh.saving))
+                end
+                heading("HEARTHSTONE", nil, nil, nil, saves)
                 local tipTop = y - 2
                 for _, ln in ipairs(hintLines) do
-                    line(ln.text, ln.tone == "muted" and C.muted or C.text, 10)
+                    line(ln.text, ln.tone == "muted" and C.muted or C.text, 44)
                 end
                 local tipH = y - tipTop + 5
                 U.surface(listHolder, listPool, "BACKGROUND", 0, "hearthtip", CARD_X, tipTop,
                     CARD_W, tipH, 8, 0.075 + accR * 0.10, 0.085 + accG * 0.10, 0.10 + accB * 0.10, 0.86)
+                -- accent hearth icon tile at the tip card's left (mockup .tip .hs)
+                U.surface(listHolder, listPool, "BACKGROUND", 1, "hearstattile",
+                    CARD_X + 10, tipTop + 10, 24, 24, 8,
+                    0.06 + accR * 0.16, 0.07 + accG * 0.16, 0.09 + accB * 0.16, 0.95)
+                U.glow(listHolder, listPool, "ARTWORK", 0, "hearthglow",
+                    CARD_X + 6, tipTop + 6, 32, 32, accR, accG, accB, 0.40)
+                U.disc(listHolder, listPool, "ARTWORK", 1, "hearthdot",
+                    CARD_X + 22, tipTop + 23, 10, accR, accG, accB, 1)
+                U.disc(listHolder, listPool, "ARTWORK", 2, "hearthdotin",
+                    CARD_X + 22, tipTop + 26, 5, 0.05, 0.08, 0.11, 0.85)
                 y = y + 10
             end
         end
@@ -2024,7 +2047,7 @@ local function render()
             -- Collapsible DONE section, collapsed by default; the marker
             -- mirrors the state so the header reads as clickable.
             local collapsed = U.state.doneCollapsed ~= false
-            heading((collapsed and "+ DONE" or "- DONE"), #completedList, function()
+            heading("\226\156\147 DONE", #completedList, function()
                 U.state.doneCollapsed = not (U.state.doneCollapsed ~= false)
                 local db = DungeonPreflightDB
                 if type(db) == "table" then
@@ -2032,7 +2055,7 @@ local function render()
                     db.ui.doneCollapsed = U.state.doneCollapsed
                 end
                 render()
-            end)
+            end, nil, collapsed and "\226\128\186" or "\226\140\132")
             if not collapsed then
                 local doneR, doneG, doneB = U.hexRGB(C.done)
                 for _, q in ipairs(completedList) do
@@ -2045,7 +2068,7 @@ local function render()
         end
 
         if #stops > 0 then
-            heading("NEXT", #stops .. (#stops == 1 and " STOP" or " STOPS"))
+            heading("\226\134\146 NEXT", #stops .. (#stops == 1 and " STOP" or " STOPS"))
             for i, stop in ipairs(stops) do
                 local cardTop = y
                 local cardIsCurrent = (currentIndex ~= nil and i == currentIndex)
@@ -2117,7 +2140,7 @@ local function render()
                 finishCard(card, cardTop)
             end
         else
-            heading("NEXT")
+            heading("\226\134\146 NEXT")
             line("No routeable stops right now. See notes in chat.", C.muted)
         end
 
@@ -2334,6 +2357,43 @@ local function render()
         mapEdge:SetSize(plotW, 1)
         U.gradient(mapEdge, "HORIZONTAL", 1, 1, 1, 0.10, 1, 1, 1, 0.10)
         mapPool[#mapPool + 1] = mapEdge
+    end
+    -- Rounded map card corners (df-corner cut-outs tinted to the panel) and a
+    -- faint accent ring around the art, like the mockup's .mapcard.
+    do
+        local pr, pg, pb = U.panelColor()
+        local cs = 12
+        local corners = {
+            { "mapc-tl", PLOT_X, PLOT_Y, 0, 1, 0, 1 },
+            { "mapc-tr", PLOT_X + plotW - cs, PLOT_Y, 1, 0, 0, 1 },
+            { "mapc-bl", PLOT_X, PLOT_Y + plotH - cs, 0, 1, 1, 0 },
+            { "mapc-br", PLOT_X + plotW - cs, PLOT_Y + plotH - cs, 1, 0, 1, 0 },
+        }
+        for _, cc in ipairs(corners) do
+            local t = U.texture(mapCanvas, "ARTWORK", 6, cc[1])
+            t:SetPoint("TOPLEFT", mapCanvas, "TOPLEFT", cc[2], -cc[3])
+            t:SetSize(cs, cs)
+            local okC, resC = false, false
+            if t.SetTexture then okC, resC = pcall(t.SetTexture, t, U.cornerPath) end
+            if okC and resC ~= false then
+                if t.SetVertexColor then pcall(t.SetVertexColor, t, pr * 0.94, pg * 0.94, pb * 0.94, 1) end
+                if t.SetTexCoord then pcall(t.SetTexCoord, t, cc[4], cc[5], cc[6], cc[7]) end
+            else
+                t:SetColorTexture(pr * 0.94, pg * 0.94, pb * 0.94, 1)
+            end
+            mapPool[#mapPool + 1] = t
+        end
+        local function ringLine(role, x, y, w, h)
+            local t = U.texture(mapCanvas, "ARTWORK", 5, role)
+            t:SetPoint("TOPLEFT", mapCanvas, "TOPLEFT", x, -y)
+            t:SetSize(w, h)
+            t:SetColorTexture(accR, accG, accB, 0.16)
+            mapPool[#mapPool + 1] = t
+        end
+        ringLine("mapring-t", PLOT_X + cs, PLOT_Y, plotW - cs * 2, 1)
+        ringLine("mapring-b", PLOT_X + cs, PLOT_Y + plotH - 1, plotW - cs * 2, 1)
+        ringLine("mapring-l", PLOT_X, PLOT_Y + cs, 1, plotH - cs * 2)
+        ringLine("mapring-r", PLOT_X + plotW - 1, PLOT_Y + cs, 1, plotH - cs * 2)
     end
     if U.state.minimized then
         -- Map-only window: a 24px drag strip + the map column, no list or
@@ -3072,7 +3132,7 @@ function Sunken.Open()
         do
             -- One rounded container: [-] [fit] [+] 100% (mockup zoombar).
             local barFrame = CreateFrame("Frame", nil, mapCanvas)
-            barFrame:SetSize(116, 24)
+            barFrame:SetSize(128, 24)
             barFrame:SetPoint("BOTTOMRIGHT", mapCanvas, "BOTTOMRIGHT", -8, 8)
             local bplates = {}
             local function barPlate(i)
@@ -3082,7 +3142,7 @@ function Sunken.Open()
                 return bplates[i]
             end
             if ns.Round and ns.Round.Rect then
-                ns.Round.Rect(barFrame, barPlate, 0, 0, 116, 24, 6, 0.027, 0.035, 0.055, 0.80)
+                ns.Round.Rect(barFrame, barPlate, 0, 0, 128, 24, 6, 0.027, 0.035, 0.055, 0.80)
             else
                 local t = barPlate(1)
                 t:SetAllPoints(barFrame)
@@ -3129,8 +3189,8 @@ function Sunken.Open()
             }
             local pct = barFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
             pct:SetJustifyH("CENTER")
-            pct:SetWidth(38)
-            pct:SetPoint("RIGHT", barFrame, "RIGHT", -20, 0)
+            pct:SetWidth(44)
+            pct:SetPoint("RIGHT", barFrame, "RIGHT", -6, 0)
             U.paintText(pct, "100%", C.muted, 9.5, "semibold", 0.3, 0.3)
             U.zoomPct = pct
         end

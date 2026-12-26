@@ -30,6 +30,12 @@ df-glow.tga
     SetVertexColor as the soft accent halo behind the hero crest, the live map
     badge, the live card and the primary button.
 
+df-corner.tga
+    24x24 32-bit uncompressed TGA, inverse rounded corner (alpha 1 outside the
+    top-left arc of radius 12, 0 inside). Tinted with the panel colour and
+    drawn at the four map corners (texcoord-flipped) so the map card reads with
+    rounded corners like the mockup.
+
 dev/wowlua/stub/EllesmereUI/media/micromenu/menu-map.png, menu-quests.png
     Two 32x32 white glyphs (a map pin and an exclamation mark) for the
     wowlua EllesmereUI stub: Hud.lua draws its header buttons with EUI's
@@ -159,6 +165,37 @@ def glow_tga_bytes(size=SIZE, ss=SUPERSAMPLE):
     return header + bytes(body)
 
 
+CORNER_SIZE = 24
+CORNER_RADIUS = 12
+
+
+def corner_tga_bytes(size=CORNER_SIZE, radius=CORNER_RADIUS, ss=SUPERSAMPLE):
+    """Inverted rounded-corner mask: alpha 1 outside the arc, 0 inside."""
+    out = []
+    total = ss * ss
+    for y in range(size):
+        for x in range(size):
+            hits = 0
+            for sy in range(ss):
+                py = y + (sy + 0.5) / ss
+                for sx in range(ss):
+                    px = x + (sx + 0.5) / ss
+                    if px <= radius and py <= radius:
+                        dx = radius - px
+                        dy = radius - py
+                        if dx * dx + dy * dy > radius * radius:
+                            hits += 1
+            out.append((hits * 255 + total // 2) // total)
+    header = struct.pack("<BBBHHBHHHHBB", 0, 0, 2, 0, 0, 0, 0, 0, size, size, 32, 0x28)
+    body = bytearray(size * size * 4)
+    i = 0
+    for a in out:
+        body[i] = body[i + 1] = body[i + 2] = 255
+        body[i + 3] = a
+        i += 4
+    return header + bytes(body)
+
+
 def disc_tga_bytes(size=SIZE):
     alphas = disc_alpha(size, DISC_RADIUS, SUPERSAMPLE)
     header = struct.pack(
@@ -272,6 +309,18 @@ def main(argv):
             print("STALE   %s differs from make_textures.py output" % glow_path)
             return 1
         print("ok      %s matches make_textures.py (%d bytes)" % (glow_path, len(glow_data)))
+        corner_path = os.path.join(MEDIA, "df-corner.tga")
+        corner_data = corner_tga_bytes()
+        try:
+            with open(corner_path, "rb") as fh:
+                on_disk = fh.read()
+        except OSError as exc:
+            print("MISSING %s (%s)" % (corner_path, exc))
+            return 1
+        if on_disk != corner_data:
+            print("STALE   %s differs from make_textures.py output" % corner_path)
+            return 1
+        print("ok      %s matches make_textures.py (%d bytes)" % (corner_path, len(corner_data)))
         for name, kind in STUB_FILES:
             ipath = os.path.join(STUB_ICONS, name)
             want = png_bytes(kind)
@@ -287,7 +336,8 @@ def main(argv):
             print("ok      %s matches make_textures.py (%d bytes)" % (ipath, len(want)))
         return 0
     bake_round()
-    for name, data in (("df-disc.tga", disc_tga_bytes()), ("df-glow.tga", glow_tga_bytes())):
+    for name, data in (("df-disc.tga", disc_tga_bytes()), ("df-glow.tga", glow_tga_bytes()),
+                       ("df-corner.tga", corner_tga_bytes())):
         apath = os.path.join(MEDIA, name)
         with open(apath, "wb") as fh:
             fh.write(data)
