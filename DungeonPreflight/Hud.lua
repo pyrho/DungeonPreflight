@@ -942,14 +942,13 @@ local function createMarkButton(parent)
     -- symbol's texcoord cell, it does not assign the texture (calling it on an
     -- untextured region left the button blank in game).
     pcall(icon.SetTexture, icon, MARKER_ICON_SHEET)
-    local cell = false
     if type(SetRaidTargetIconTexture) == "function" then
-        local ok = pcall(SetRaidTargetIconTexture, icon, 1)
-        cell = ok
+        pcall(SetRaidTargetIconTexture, icon, 1)
     end
-    if not cell then
-        pcall(icon.SetTexCoord, icon, 0, 0.125, 0, 1)
-    end
+    -- Explicit Star cell: the API index has SetRaidTargetIconTexture but the
+    -- emulator stub only records the index, so without this the golden showed
+    -- the whole sheet.
+    if icon.SetTexCoord then pcall(icon.SetTexCoord, icon, 0, 0.125, 0, 1) end
     btn.icon = icon
     attachPlate(btn, "iconPlate")
     btn.tipText = "Tag your target with a Star target marker (right-click clears)"
