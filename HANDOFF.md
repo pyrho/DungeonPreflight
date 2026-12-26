@@ -1,5 +1,30 @@
 # Dungeon Preflight — handoff (was Quest Route until 0.8.61-dev)
 
+> **0.8.85-dev — 2026-12-26: roomier header/footer + anti-aliased round glyphs (player feedback on the 0.8.84 build).**
+> - **Panel is now 960×588** (was 560) with a **92 px header**: 42 px logo tile at (18,12), overline at
+>   (66,-13), 20 px title at (66,-25), chips at y=62 (24 px tall, 8 px gaps, 34 px min width, 20 px text pad);
+>   hairline at y=91; both scroll panes and the divider start at -92 (list/map 430 tall → bottom 522).
+>   **Footer dock** 932×42 at (14, 534); buttons are 32 px tall on a 17 px bottom offset (centered in the
+>   dock, 12 px side padding): Plan pickups x=28 w=116, Go pickups x=152 w=120, Go hand-ins x=280 w=120,
+>   Cancel journey right -28 w=140 (8 px gaps). Window buttons nudged to close (-12,-14) / minimize (-42,-14);
+>   `setMinimized(false)` restores (396,-92) 552×430 (the old -60/454 differed from the open layout).
+>   Logo texture anchored at -19 (a typo put it +19 above the panel; the v4 golden caught it).
+> - **No more masked discs:** new `DungeonPreflight/Media/df-disc.tga` (64×64 white circle, radius 30,
+>   8×8 supersampled anti-aliased alpha; baked by `dev/tools/make_textures.py`, checked by `--check`).
+>   `U.plotDisc`, the list `disc()` helper and the player-marker shadow now draw `df-disc` tinted with
+>   `SetVertexColor`; the old `TempPortraitAlphaMask` path stays only as the fallback when `SetTexture`
+>   fails. Mask count in a normal render is now 0 (test updated; the fallback block forces
+>   `failTileTextureID` = df-disc to keep exercising strips/mask fallback).
+> - **Goldens re-blessed on the game PC** (PASS=7 FAIL=0 SKIPPED=0): `panel-plan` 1170×998, `hud-plan`
+>   354×92 unchanged since 0.8.84. Golden pixel size follows the rendered content bbox (panel height
+>   + stray-logo regression made it 1021 in the interim).
+> - **Gate:** 21 Lua suites, luac5.1, foreverrules OK, wowlua PASS=5 FAIL=0 SKIPPED=2 on the gateway. Zip
+>   `DungeonPreflight-0.8.85-dev.zip` 312,526 bytes, SHA-256
+>   `00bf7921cd4f08e9e4d633cab75e2bac7f715b0301ebb7ebd4a1ee4ba2d2ff61`.
+> - **Probe owed:** install 0.8.85-dev, `/dp`: header spacing (logo tile + title + chips), footer dock
+>   buttons, badge/chip circles smooth (badge 1 numeral crisp), legend + hint inside the map column,
+>   journey `NOW` pill, HUD unchanged. Re-bless only on the game PC after layout tweaks.
+
 > **0.8.84-dev — 2026-12-26: Nightglass polish from the first blessed game-PC golden + goldens committed.**
 > First real-pixel bless happened on the game PC (wowlua 0.13.17 + the Forever install's CASC); the two
 > screenshot goldens now live in `dev/wowlua/tests/__screenshots__/` (a second bless on the same machine
