@@ -1922,11 +1922,11 @@ local function render()
         heroText("DUNGEON PREFLIGHT", accHex, 10, 277, 720, "semibold", 2.2, 0.4)
         heroText(heroTitle, C.text, 26, 300, 720, "semibold", 0.2, 0.55)
         -- Hero copy: line-height 1.62 (SetSpacing 0.44*size on top of the
-        -- ~1.18 base) and 566px max-width: CSS says 520px, but Inter runs
-        -- wider than the mockup's Liberation Sans and 520 broke both bodies
-        -- one word early; 566 reproduces the mockup's exact line breaks
-        -- (nodun breaks after "button", noplan after "still").
-        local heroBodyFs = heroText(heroBody, C.muted, 12.5, 342, 566, "regular", 0, 0.4)
+        -- ~1.18 base) and 574px max-width: CSS says 520px, but Inter runs
+        -- wider than the mockup's Liberation Sans; emulator widths are
+        -- nodun 566.97 (L1) / 581.74 (+" in"), noplan 554.67 / 587.49 (+" print"),
+        -- so 574 reproduces the mockup's exact line breaks.
+        local heroBodyFs = heroText(heroBody, C.muted, 12.5, 342, 574, "regular", 0, 0.4)
         if heroBodyFs and heroBodyFs.SetSpacing then
             pcall(heroBodyFs.SetSpacing, heroBodyFs, 12.5 * 0.44)
         end
