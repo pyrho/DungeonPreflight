@@ -1020,8 +1020,45 @@ local function render()
         end
     end
 
+    -- Current step of our active journey, read once per render from the
+    -- routing API. Secret indices/titles are treated as unavailable; any
+    -- error falls back to no current step.
+    local currentIndex, currentStopTitle
+    if type(ns.API) == "function" then
+        local okApi, api = pcall(ns.API)
+        if okApi and type(api) == "table" and type(api.CurrentStop) == "function" then
+            local okStop, stop = pcall(api.CurrentStop, "DungeonPreflight")
+            if okStop and type(stop) == "table" then
+                local function readableNumber(value)
+                    if type(value) ~= "number" then return nil end
+                    if type(issecretvalue) == "function" then
+                        local okS, secret = pcall(issecretvalue, value)
+                        if okS and secret then return nil end
+                    end
+                    return value
+                end
+                currentIndex = readableNumber(stop.index)
+                if currentIndex == nil or currentIndex < 1 then currentIndex = nil end
+                if type(stop.title) == "string" and stop.title ~= "" then
+                    local secret = false
+                    if type(issecretvalue) == "function" then
+                        local okS, isSecret = pcall(issecretvalue, stop.title)
+                        if okS and isSecret then secret = true end
+                    end
+                    if not secret then currentStopTitle = stop.title end
+                end
+            end
+        end
+    end
+
     local statusParts = {}
     if hasDun then
+        if currentIndex and #stops > 0 then
+            local npc = stops[currentIndex] and stops[currentIndex].npc
+            if (type(npc) ~= "string" or npc == "") then npc = currentStopTitle end
+            if (type(npc) ~= "string" or npc == "") then npc = "stop" end
+            statusParts[#statusParts + 1] = "Current: Stop " .. currentIndex .. " \226\128\148 " .. npc
+        end
         if plan and type(plan.seconds) == "number" then
             statusParts[#statusParts + 1] = "estimate " .. fmtTime(plan.seconds)
         end
@@ -1034,6 +1071,31 @@ local function render()
             if done > 0 then statusParts[#statusParts + 1] = done .. " done" end
             local unavail = secureCount(counts.unavailable)
             if unavail > 0 then statusParts[#statusParts + 1] = unavail .. " unavailable" end
+        end
+        if Sunken.pricing ~= nil then
+            statusParts[#statusParts + 1] = "Planning\226\128\166"
+        else
+            local nav = ns.Nav
+            local P
+            if nav and type(nav.PathLab) == "function" then
+                local okP, value = pcall(nav.PathLab)
+                if okP then P = value end
+            end
+            if P and type(P.GetGoal) == "function" then
+                local okG, goal = pcall(P.GetGoal)
+                if okG and type(goal) == "table" and goal.owner == "DungeonPreflight" then
+                    if goal.state == "planning" then
+                        statusParts[#statusParts + 1] = "ETA \226\128\166"
+                    elseif goal.state == "arrived" then
+                        statusParts[#statusParts + 1] = "Arrived"
+                    else
+                        local seconds = secureCount(goal.seconds)
+                        if seconds > 0.5 then
+                            statusParts[#statusParts + 1] = "ETA " .. fmtTime(seconds)
+                        end
+                    end
+                end
+            end
         end
     end
     if heroMode then
@@ -1376,7 +1438,7 @@ local function render()
     -- Card title row: the step title in a larger white face (13px vs 11px
     -- body) with the route number chip beside it, vertically centred on the
     -- title text itself.
-    local function titleRow(text, number)
+    local function titleRow(text, number, isCurrent)
         local indent = CARD_PADX + CHIP + 6
         local width = 340 - indent
         local fs = U.fontString(listHolder)
@@ -1385,7 +1447,7 @@ local function render()
         fs:SetPoint("TOPLEFT", listHolder, "TOPLEFT", 6 + indent, -y)
         U.paintText(fs, esc(text), C.text, TITLE_SIZE)
         listPool[#listPool + 1] = fs
-        if number then chip(fs, number, (number or 1) > 1) end
+        if number then chip(fs, number, (number or 1) > 1 and not isCurrent) end
         local wraps = 1
         local measured = false
         if fs.GetStringWidth then
@@ -1407,14 +1469,14 @@ local function render()
     -- textures on the card Button (a child frame, frame level above the
     -- holder) drew ON TOP of the holder's OVERLAY fontstrings and greyed
     -- every line inside a card regardless of the text colour.
-    local function cardFrame(dest, muted)
+    local function cardFrame(dest, muted, isCurrent)
         local card = U.button(listHolder, "card")
         card:SetSize(CARD_W, 1)
         card:SetPoint("TOPLEFT", listHolder, "TOPLEFT", CARD_X, -y)
         local wash
         if muted then
             wash = { 0.10, 0.10, 0.12, 0.55 }
-        elseif dest == 1 then
+        elseif isCurrent then
             wash = { 0.16 + accR * 0.11, 0.17 + accG * 0.11, 0.20 + accB * 0.11, 0.88 }
         else
             wash = { 0.13, 0.14, 0.165, 0.80 }
@@ -1431,7 +1493,7 @@ local function render()
             bar = U.texture(listHolder, "ARTWORK")
             bar:SetPoint("TOPLEFT", listHolder, "TOPLEFT", CARD_X, -y)
             bar:SetSize(2, 1)
-            bar:SetColorTexture(accR, accG, accB, dest == 1 and 0.95 or 0.50)
+            bar:SetColorTexture(accR, accG, accB, isCurrent and 0.95 or 0.50)
         end
         if dest then
             local highlights = hopHighlights
@@ -1543,13 +1605,15 @@ local function render()
             heading("NEXT", #stops .. (#stops == 1 and " STOP" or " STOPS"))
             for i, stop in ipairs(stops) do
                 local cardTop = y
-                local card = cardFrame(i, false)
+                local cardIsCurrent = (currentIndex ~= nil and i == currentIndex)
+                    or (currentIndex == nil and i == 1)
+                local card = cardFrame(i, false, cardIsCurrent)
                 y = y + CARD_PADT
                 local where = zoneName(stop.z)
                 if type(stop.x) == "number" and type(stop.y) == "number" then
                     where = where .. " " .. string.format("%.1f,%.1f", stop.x, stop.y)
                 end
-                titleRow((stop.npc or "stop") .. " - " .. where, i)
+                titleRow((stop.npc or "stop") .. " - " .. where, i, cardIsCurrent)
                 local legs = plan and plan.travel and plan.travel[i] or nil
                 if legs then
                     for _, leg in ipairs(legs) do
@@ -1607,6 +1671,18 @@ local function render()
                 local card = cardFrame(nil, true)
                 y = y + CARD_PADT
                 line((#stops + i) .. " \194\183 " .. step.name .. tail, C.dim, CARD_PADX, 12)
+                local lockReason
+                -- depth is chain depth (1 = root quest), not a stop number:
+                -- deeper steps wait on prerequisite quests, root steps are
+                -- simply not taken yet.
+                if type(step.depth) == "number" and step.depth > 1 then
+                    lockReason = "Unlocks after prerequisite quests"
+                elseif step.kind == "take" then
+                    lockReason = "Not taken yet"
+                end
+                if lockReason then
+                    line(lockReason, C.dim, CARD_PADX + CHIP + 6)
+                end
                 finishCard(card, cardTop)
             end
         end
@@ -2043,6 +2119,15 @@ local function render()
     end
 
     local mapY = curCanvasH + 8
+    if hasDun and #stops > 0 then
+        local legend = U.fontString(mapHolder)
+        legend:SetPoint("TOPLEFT", mapHolder, "TOPLEFT", 6, -mapY)
+        U.paintText(legend,
+            "Legend: \226\128\148 walk  \194\183  flight  \226\128\148 \226\128\148 boat / tram  \194\183\194\183\194\183 teleport",
+            C.muted, 11)
+        mapPool[#mapPool + 1] = legend
+        mapY = mapY + 17
+    end
     for _, name in ipairs(offOrder) do
         local fs = U.fontString(mapHolder)
         fs:SetPoint("TOPLEFT", mapHolder, "TOPLEFT", 6, -mapY)

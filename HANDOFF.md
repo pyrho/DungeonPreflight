@@ -45,11 +45,30 @@
 > **Probes dismissed, 2026-12-26:** the player dismissed the owed in-game probes for 0.8.75 / 0.8.76 / 0.8.77 /
 > 0.8.78-dev. Treat them as closed (not verified in game) — do not re-ask for them; a future build needs its own
 > probe against that build only.
->
-> **Pending branch, not merged:** `ui-improvements` worktree (`/home/pyrho/projects/questroute-ui-improvements`,
-> 0.8.79-dev off 3e0f650, uncommitted Hud.lua/SunkenUI.lua/toc/tests/HANDOFF edits — all seven UI-review items).
-> Waiting on: commit + gate rerun + merge to master, then its own probe (current stop/ETA/legend/LOCKED sublines/
-> HUD white first objective) and a `hud-plan` wowlua screenshot golden re-bless on the game PC.
+
+> **UI improvements, 2026-12-25 (0.8.79-dev; branch `ui-improvements` off master 3e0f650; not merged/pushed):**
+> All seven suggestions from the UI review implemented. Two already existed and were
+> verified, not duplicated: DONE is already collapsible by default and travel legs
+> already show durations. New: panel status shows `Current: Stop N — <npc>` from
+> `ns.API().CurrentStop` (secret-safe; missing/secret index = no current step) and
+> the current card gets the accent wash/bar while others stay neutral; panel status
+> shows owned-PathLab-goal ETA (`Planning…` / `ETA …` / `ETA <time>` / `Arrived`,
+> never `ETA -` for foreign goals); one muted map legend line under the canvas
+> (`— walk · flight — — boat / tram ··· teleport`); LOCKED sublines
+> (`Unlocks after prerequisite quests` when chain depth > 1 — depth is chain depth,
+> not a stop number — else `Not taken yet` for takes); HUD first objective is its
+> own white FontString, later objectives stay dim, total still capped at 2 lines.
+> `render()` stays at 60 upvalues. Tests: new blocks in `dev/tests/sunken_ui.lua`
+> (current step/ETA/legend/locked reasons) and `dev/tests/hud.lua` (first-line
+> white vs rest dim). Release gate: all 20 Lua suites, Lua 5.1 parse,
+> foreverrules OK, wowlua PASS=5 FAIL=0 SKIPPED=2 (screenshot goldens need the
+> game PC). Zip 299,096 bytes, SHA-256
+> `b96c02823c8133ffe4d55940547d92df8b173c54a92a3dd4574812a909fce26f`.
+> **Probe owed:** Install, `/reload`, `/dump (GetBuildInfo())`. Plan pickups then
+> Go pickups: status line should name the current stop and show ETA; current card
+> highlighted; legend under map; LOCKED sublines present; HUD first objective
+> white. Re-bless the `hud-plan` wowlua screenshot golden on the game PC (first
+> line is now white). Existing 0.8.77/0.8.78 probes still owed.
 
 > **Performance improvements, 2026-12-24 (0.8.78-dev; merged optimistically; partially tested in game):**
 > Player reports Forever 1.60.1, map zooming is much smoother, and Go pickups works.

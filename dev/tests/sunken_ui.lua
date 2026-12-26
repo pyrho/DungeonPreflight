@@ -1585,3 +1585,38 @@ panelFrame():Hide()
 panelFrame().scripts.OnHide(panelFrame())
 assert(not panelFrame().shown, "escape hides the panel")
 print("ok   empty state, close and escape")
+
+-- UI improvements: current-step status + owned-goal ETA, map legend and
+-- locked-step reasons. ns.API / ns.Nav are injected only for this block.
+ns.API = function()
+    return { CurrentStop = function() return { index = 2, total = 2, title = "Lord Grayson Shadowbreaker" } end }
+end
+ns.Nav = { PathLab = function()
+    return { GetGoal = function() return { owner = "DungeonPreflight", state = "route", seconds = 95 } end }
+end }
+ns.SunkenTemple.lastPlan = { seconds = 1622, origin = { z = 1444, x = 45.144, y = 25.366 },
+    stops = { eggStop, graysonStop } }
+ns.SunkenTemple.lastActions = { stops = { eggStop, graysonStop }, counts = { completed = 0 } }
+ns.SunkenTemple.lastForecast = { steps = {
+    { id = 5, name = "Deep Chain Quest", kind = "take", future = true, depth = 2,
+        location = { kind = "outside", z = 1444, x = 69.5, y = 40.4, npc = "Brohann Caskbelly" } },
+    { id = 6, name = "Root Quest", kind = "take", future = true, depth = 1,
+        location = { kind = "outside", z = 1446, x = 52.6, y = 45.8, npc = "Marvon Rivetseeker" } },
+} }
+fontStrings = {}
+ns.SunkenUI.Open()
+ns.SunkenUI.Refresh()
+local uiText = allFontText()
+assert(uiText:find("Current: Stop 2", 1, true), "status line names the current journey stop")
+assert(uiText:find("ETA 1m35s", 1, true) or uiText:find("ETA 1m 35s", 1, true),
+    "panel status shows owned-goal ETA (fmtTime shape): " .. uiText:sub(1, 200))
+assert(uiText:find("Legend:", 1, true) and uiText:find("teleport", 1, true),
+    "map legend drawn under the canvas")
+assert(uiText:find("Unlocks after prerequisite quests", 1, true),
+    "deep locked step explains its prerequisite gate")
+assert(uiText:find("Not taken yet", 1, true), "root locked take step says it is not taken yet")
+assert(not uiText:find("Unlocks after Stop", 1, true),
+    "chain depth is never printed as a stop number")
+ns.SunkenTemple.lastPlan, ns.SunkenTemple.lastActions, ns.SunkenTemple.lastForecast = nil, nil, nil
+ns.API, ns.Nav = nil, nil
+print("ok   current step, panel ETA, map legend and locked reasons")

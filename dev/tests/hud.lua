@@ -530,4 +530,28 @@ assert(hudText():find("STEP 1/1", 1, true), "facade event refreshes the HUD")
 assert(not unsubbed, "subscription stays live")
 print("ok   routing facade events refresh the HUD")
 
+-- 10. First objective reads louder: white first line, dim rest.
+goal = { owner = "DungeonPreflight", state = "route", seconds = 30 }
+api.CurrentStop = function()
+    return { index = 1, total = 1, map = 1444, title = "Giver", x = 0.45, y = 0.71 }
+end
+ns.SunkenTemple.lastPlan = { stops = {
+    { npc = "Giver", z = 1444, x = 45.2, y = 71.1, actions = { "take The Test", "turn in Other" } },
+} }
+ns.Hud.Refresh()
+local function fsByText(wanted)
+    for _, fs in ipairs(fontStrings) do
+        if fs.text == wanted then return fs end
+    end
+end
+local firstFs = fsByText("- Take The Test")
+local restFs = fsByText("- Turn in Other")
+assert(firstFs and firstFs._color and math.abs(firstFs._color[1] - 1.0) < 0.01
+    and math.abs(firstFs._color[2] - 1.0) < 0.01 and math.abs(firstFs._color[3] - 1.0) < 0.01,
+    "first objective painted white")
+assert(restFs and restFs._color and math.abs(restFs._color[1] - 0.8) < 0.01
+    and math.abs(restFs._color[2] - 0.8) < 0.01 and math.abs(restFs._color[3] - 0.8) < 0.01,
+    "later objectives stay dim")
+print("ok   first objective emphasised, later objectives dim")
+
 print("hud: all assertions passed")
