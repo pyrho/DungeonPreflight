@@ -44,6 +44,17 @@ df-corner.tga
     drawn at the four map corners (texcoord-flipped) so the map card reads with
     rounded corners like the mockup.
 
+df-mapvig.tga
+    268x169 32-bit uncompressed TGA (stretched to 536x338), the mockup map
+    card overlay: radial dark edge (ellipse 120% x 96% at 50% 46%, rgba(3,5,9,
+    .58) from 52% out) plus the top/bottom linear darkening (rgba(4,6,10,.55)
+    from the top to 20%, .60 at the bottom from 76%). Black-with-alpha.
+
+df-you.tga
+    64x64 32-bit uncompressed TGA of the mockup .you dot (drawn 18px):
+    radial gradient circle at 50% 50%: #ffffff 0..34%, accent #6FDCF0 36..58%,
+    accent at 25% alpha 60..100%. Anti-aliased outer edge.
+
 dev/wowlua/stub/EllesmereUI/media/micromenu/menu-map.png, menu-quests.png
     Two 32x32 white glyphs (a map pin and an exclamation mark) for the
     wowlua EllesmereUI stub: Hud.lua draws its header buttons with EUI's
@@ -313,6 +324,88 @@ def disc_tga_bytes(size=SIZE):
     return header + bytes(body)
 
 
+MAPVIG_W, MAPVIG_H = 268, 169
+
+
+def mapvig_tga_bytes():
+    """CSS .mapcard::after: radial dark edge + top/bottom linear darkening."""
+    W, H = MAPVIG_W, MAPVIG_H
+    header = struct.pack("<BBBHHBHHHHBB", 0, 0, 2, 0, 0, 0, 0, 0, W, H, 32, 0x28)
+    body = bytearray(W * H * 4)
+    i = 0
+    for y in range(H):
+        ny = (y + 0.5) / H
+        for x in range(W):
+            nx = (x + 0.5) / W
+            # radial-gradient(120% 96% at 50% 46%, transparent 52%, rgba(3,5,9,.58) 100%)
+            dx = (nx - 0.5) / 1.20
+            dy = (ny - 0.46) / 0.96
+            d = math.sqrt(dx * dx + dy * dy)
+            a_rad = 0.0
+            if d > 0.52:
+                t = min(1.0, (d - 0.52) / 0.48)
+                a_rad = 0.58 * t
+            # linear-gradient(180deg, rgba(4,6,10,.55), transparent 20%,
+            #                transparent 76%, rgba(4,6,10,.60))
+            a_lin = 0.0
+            if ny < 0.20:
+                a_lin = 0.55 * (1.0 - ny / 0.20)
+            elif ny > 0.76:
+                a_lin = 0.60 * ((ny - 0.76) / 0.24)
+            a = 1.0 - (1.0 - a_rad) * (1.0 - a_lin)
+            body[i] = 10   # B
+            body[i + 1] = 6  # G
+            body[i + 2] = 4  # R
+            body[i + 3] = int(round(min(1.0, a) * 255))
+            i += 4
+    return header + bytes(body)
+
+
+def you_tga_bytes(size=64, ss=8):
+    """CSS .you: radial-gradient(circle, #fff 0 34%, accent 36% 58%, accent .25 60% 100%)."""
+    AR, AG, AB = SHELL_ACCENT
+    header = struct.pack("<BBBHHBHHHHBB", 0, 0, 2, 0, 0, 0, 0, 0, size, size, 32, 0x28)
+    body = bytearray(size * size * 4)
+    half = size / 2.0
+    i = 0
+    for y in range(size):
+        for x in range(size):
+            r = 0.0
+            g = 0.0
+            b = 0.0
+            a = 0.0
+            # supersample for the outer edge and the ring transitions
+            for sy in range(ss):
+                for sx in range(ss):
+                    px = x + (sx + 0.5) / ss
+                    py = y + (sy + 0.5) / ss
+                    d = math.sqrt((px - half) ** 2 + (py - half) ** 2) / half
+                    if d > 1.0:
+                        continue
+                    if d <= 0.35:
+                        rr, gg, bb, aa = 1.0, 1.0, 1.0, 1.0
+                    elif d <= 0.59:
+                        rr, gg, bb, aa = AR / 255.0, AG / 255.0, AB / 255.0, 1.0
+                    else:
+                        rr, gg, bb, aa = AR / 255.0, AG / 255.0, AB / 255.0, 0.25
+                    r += rr * aa
+                    g += gg * aa
+                    b += bb * aa
+                    a += aa
+            n = ss * ss
+            a /= n
+            if a > 0:
+                r /= (a * n)
+                g /= (a * n)
+                b /= (a * n)
+            body[i] = int(round(min(1.0, b) * 255))
+            body[i + 1] = int(round(min(1.0, g) * 255))
+            body[i + 2] = int(round(min(1.0, r) * 255))
+            body[i + 3] = int(round(min(1.0, a) * 255))
+            i += 4
+    return header + bytes(body)
+
+
 ICON_SIZE = 32
 
 
@@ -433,6 +526,18 @@ def main(argv):
             print("STALE   %s differs from make_textures.py output" % shell_path)
             return 1
         print("ok      %s matches make_textures.py (%d bytes)" % (shell_path, len(shell_data)))
+        for fname, data in (("df-mapvig.tga", mapvig_tga_bytes()), ("df-you.tga", you_tga_bytes())):
+            fpath = os.path.join(MEDIA, fname)
+            try:
+                with open(fpath, "rb") as fh:
+                    on_disk = fh.read()
+            except OSError as exc:
+                print("MISSING %s (%s)" % (fpath, exc))
+                return 1
+            if on_disk != data:
+                print("STALE   %s differs from make_textures.py output" % fpath)
+                return 1
+            print("ok      %s matches make_textures.py (%d bytes)" % (fpath, len(data)))
         for name, kind in STUB_FILES:
             ipath = os.path.join(STUB_ICONS, name)
             want = png_bytes(kind)
@@ -449,7 +554,8 @@ def main(argv):
         return 0
     bake_round()
     for name, data in (("df-disc.tga", disc_tga_bytes()), ("df-glow.tga", glow_tga_bytes()),
-                       ("df-corner.tga", corner_tga_bytes()), ("df-shell.tga", shell_tga_bytes())):
+                       ("df-corner.tga", corner_tga_bytes()), ("df-shell.tga", shell_tga_bytes()),
+                       ("df-mapvig.tga", mapvig_tga_bytes()), ("df-you.tga", you_tga_bytes())):
         apath = os.path.join(MEDIA, name)
         with open(apath, "wb") as fh:
             fh.write(data)

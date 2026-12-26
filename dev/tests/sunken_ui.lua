@@ -1,6 +1,14 @@
 -- Panel contract: backdrop window, buttons, DungeonJournal header button,
 -- route/completed rendering and the single continent map, against a fake
 -- frame API plus EllesmereUI Skinning and C_Map stubs.
+-- ColorMixin stub: U.gradient prefers ColorMixin objects (retail SetGradient).
+function CreateColor(r, g, b, a)
+    return { r = r or 1, g = g or 1, b = b or 1, a = a or 1 }
+end
+
+-- Nightglass accent token: the panel is self-styled (no EUI colour lookup).
+local AR, AG, AB = 111 / 255, 220 / 255, 240 / 255
+
 local ns = { SunkenTemple = {} }
 local calls = {}
 for _, name in ipairs({ "Begin", "Send", "Cancel", "ReplanAndGo" }) do
@@ -176,6 +184,16 @@ local function newObject(kind, template)
     f.SetNonSpaceWrap = function() end
     f.SetTextColor = function(_, r, g, b, a) f._color = { r, g, b, a } end
     f.SetVertexColor = function(_, r, g, b, a) f._vcolor = { r, g, b, a } end
+    f.SetGradient = function(_, dir, c1r, c1g, c1b, c1a, c2r, c2g, c2b, c2a)
+        if type(c1r) == "table" then
+            local a, b = c1r, c1g
+            f._gradient = { dir, a.r or 1, a.g or 1, a.b or 1, a.a or 1,
+                b.r or 1, b.g or 1, b.b or 1, b.a or 1 }
+        else
+            f._gradient = { dir, c1r or 1, c1g or 1, c1b or 1, c1a or 1,
+                c2r or 1, c2g or 1, c2b or 1, c2a or 1 }
+        end
+    end
     f.SetAlpha = function(_, a) f._alpha = a end
     f.SetRotation = function(_, rad) f._rot = rad end
     f.SetDrawLayer = function(_, layer, sublevel)
@@ -368,35 +386,61 @@ assert(buttons["Go pickups"]._point[4] == buttons["Plan pickups"]._point[4] + bu
 assert(buttons["Cancel journey"]._point[1] == "BOTTOMRIGHT" and buttons["Cancel journey"]._point[4] == -16,
     "Cancel journey is anchored to the footer right edge")
 do
-    local primaryBg = buttons["Go pickups"]._qrPlates[10]
-    -- Primary = dark plate washed 22% with the live accent (mockup .btn.primary)
-    -- and a white label: never a full-bright accent slab with dark text.
-    local accR, accG, accB = 0.22, 0.85, 0.97
-    local pr = 0.075 * 0.78 + accR * 0.22
-    local pg = 0.085 * 0.78 + accG * 0.22
-    local pb = 0.105 * 0.78 + accB * 0.22
-    local pTint = primaryBg and (primaryBg._vcolor or primaryBg._rgba)
-    assert(pTint and math.abs(pTint[1] - pr) < 0.01
-        and math.abs(pTint[2] - pg) < 0.01 and math.abs(pTint[3] - pb) < 0.01,
-        "primary action plate is a dark plate washed with the live accent")
-    assert(pTint[1] < 0.2 and pTint[2] < 0.45,
-        "primary plate is not the raw bright accent fill")
-    assert(primaryBg._texturePath == "Interface\\AddOns\\DungeonPreflight\\Media\\df-round",
+    local b = buttons["Go pickups"]
+    local plates = b._qrPlates
+    -- primary fill = mockup .btn.primary linear-gradient(180deg, accent .30,
+    -- accent .16): fill slices are plates 10..18; slice 4 (middle-left) is
+    -- white-tinted with the vertical gradient, top row flat .30, bottom .16.
+    local mid = plates[13]
+    local g = mid and mid._gradient
+    assert(g and g[1] == "VERTICAL", "primary fill slice carries a vertical gradient")
+    -- U.gradient swaps VERTICAL stops so the engine's minimum (bottom) is first
+    assert(math.abs(g[2] - AR) < 0.01 and math.abs(g[3] - AG) < 0.01
+        and math.abs(g[4] - AB) < 0.01 and math.abs(g[5] - 0.16) < 0.01,
+        "primary gradient bottom stop is accent at 16%")
+    assert(math.abs(g[6] - AR) < 0.01 and math.abs(g[7] - AG) < 0.01
+        and math.abs(g[8] - AB) < 0.01 and math.abs(g[9] - 0.30) < 0.01,
+        "primary gradient top stop is accent at 30%")
+    local mv = mid and mid._vcolor
+    assert(mv and math.abs(mv[1] - 1) < 1e-6 and math.abs(mv[4] - 1) < 1e-6,
+        "gradient slice vertex colour is white so the gradient is the colour")
+    local topSlice = plates[10]
+    local botSlice = plates[16]
+    assert(topSlice and topSlice._vcolor and math.abs(topSlice._vcolor[4] - 0.30) < 0.01,
+        "primary top edge slice is accent 30%")
+    assert(botSlice and botSlice._vcolor and math.abs(botSlice._vcolor[4] - 0.16) < 0.01,
+        "primary bottom edge slice is accent 16%")
+    assert(plates[1]._texturePath == "Interface\\AddOns\\DungeonPreflight\\Media\\df-round",
         "button plates are the rounded 9-slice glass texture")
-    local pLabel = buttons["Go pickups"]._qrLabel and buttons["Go pickups"]._qrLabel._color
+    local glow = b._qrGlow
+    assert(glow and glow._texturePath and tostring(glow._texturePath):find("df%-glow"),
+        "primary button carries the accent glow behind it")
+    assert(glow._vcolor and math.abs(glow._vcolor[1] - AR) < 0.01
+        and math.abs(glow._vcolor[4] - 0.22) < 0.01,
+        "primary glow is the accent at 22%")
+    local pLabel = b._qrLabel and b._qrLabel._color
     assert(pLabel and pLabel[1] > 0.9 and pLabel[2] > 0.9 and pLabel[3] > 0.9,
         "primary action label is white (no dark text on the button)")
-    -- EUI restrips skinned buttons whenever loot/mail/calendar updates: ours
-    -- must hand the plate over as a kept region or the accent fill vanishes.
+    -- outline fill: flat translucent accent .07 with accent .45 ring
+    local ol = buttons["Plan pickups"]._qrPlates
+    assert(ol[10]._vcolor and math.abs(ol[10]._vcolor[1] - AR) < 0.01
+        and math.abs(ol[10]._vcolor[4] - 0.07) < 0.01, "outline fill is accent 7%")
+    assert(ol[1]._vcolor and math.abs(ol[1]._vcolor[4] - 0.45) < 0.01,
+        "outline ring is accent 45%")
+    -- danger fill: flat red .10, ring red .42
+    local dg = buttons["Cancel journey"]._qrPlates
+    assert(dg[10]._vcolor and math.abs(dg[10]._vcolor[1] - 232 / 255) < 0.01
+        and math.abs(dg[10]._vcolor[4] - 0.10) < 0.01, "danger fill is red 10%")
+    -- quiet fill: flat white .06, ring white .09
+    local qt = buttons["Go hand-ins"]._qrPlates
+    assert(qt[10]._vcolor and math.abs(qt[10]._vcolor[1] - 1) < 0.01
+        and math.abs(qt[10]._vcolor[4] - 0.06) < 0.01, "quiet fill is white 6%")
     euiRestrip()
     for _, name in ipairs({ "Plan pickups", "Go pickups", "Go hand-ins", "Cancel journey" }) do
-        local b = buttons[name]
-        assert(b.qrPlate and b.qrPlate == b._qrPlate and b.qrPlate._alpha ~= 0,
-            name .. " plate survives an EUI restrip (kept region)")
+        local bb = buttons[name]
+        assert(bb.qrPlate and bb.qrPlate == bb._qrPlate and bb.qrPlate._alpha ~= 0,
+            name .. " plate is untouched by EUI (panel is not skinned)")
     end
-    local pTint2 = primaryBg._vcolor or primaryBg._rgba
-    assert(math.abs(pTint2[1] - pr) < 0.01 and math.abs(pTint2[3] - pb) < 0.01,
-        "primary wash unchanged after restrip")
 end
 assert(not buttons["Dungeon: Sunken Temple"], "panel has no dungeon picker button")
 buttons["Plan pickups"].scripts.OnClick()
@@ -414,12 +458,14 @@ local function skinCallCount(name)
     for _, c in ipairs(skinCalls) do if c == name then n = n + 1 end end
     return n
 end
-assert(skinCallCount("RegisterSkin:DungeonPreflight") == 1, "panel registers with the EUI skinning API")
-assert(skinCallCount("Shell") == 0, "main frame uses the explicit 90% backdrop, not the themed Shell")
-assert(skinCallCount("Button") >= 4, "action buttons are skinned through EUI, not Blizzard templates")
-assert(skinCallCount("CloseButton") == 0, "window chrome draws its own icon glyphs; skin glyph unused")
-assert(skinCallCount("OnLooksChanged") == 1, "live accent changes are hooked")
-print("ok   EllesmereUI skinning API registration and primitives")
+assert(skinCallCount("RegisterSkin:DungeonPreflight") == 0,
+    "panel is self-styled (Nightglass) and does not register with EUI skinning")
+assert(skinCallCount("Button") == 0, "panel buttons are our own frames, not EUI-skinned")
+assert(skinCallCount("Font") == 0, "panel text uses the Inter face directly, not EUI S.Font")
+assert(skinCallCount("Shell") == 0 and skinCallCount("CloseButton") == 0,
+    "no EUI chrome primitives on the panel")
+assert(skinCallCount("OnLooksChanged") == 0, "panel does not hook EUI live-accent callbacks")
+print("ok   panel is self-styled (no EllesmereUI skin registration)")
 
 -- Solid 90% background, thin 1px border, padded header.
 local pf = panelFrame()
@@ -738,8 +784,8 @@ local function colorIs(fs, r, g, b)
         and math.abs(fs._color[2] - g) < 0.01 and math.abs(fs._color[3] - b) < 0.01
         and fs._color[4] == 1
 end
-assert(colorIs(exactFont("NEXT"), 0.22, 0.85, 0.97),
-    "section headings use the live EUI accent")
+assert(colorIs(exactFont("NEXT"), AR, AG, AB),
+    "section headings use the Nightglass accent token (#6FDCF0)")
 assert(colorIs(exactFont("2 STOPS"), 156/255, 150/255, 171/255),
     "section count pills are painted in the dim tone")
 assert(hasExactFontText("Stormwind City \194\183 48.4,50.2")
@@ -886,11 +932,7 @@ buttonsByText()["Plan pickups"].scripts.OnClick()
 assert(#calls == callsBeforeLock, "disabled action button ignores clicks")
 assert(buttonsByText()["Cancel journey"]._qrDisabled ~= true, "Cancel stays live while pricing")
 ns.SunkenTemple.pricing = nil
-local accentFontSeen = false
-for _, fc in ipairs(fontCalls) do
-    if fc.r == 0.22 and fc.g == 0.85 and fc.b == 0.97 then accentFontSeen = true end
-end
-assert(accentFontSeen, "title is set in the live EUI accent colour through S.Font")
+assert(#fontCalls == 0, "panel never routes text colour through EUI S.Font")
 -- Solid map lines: the bowed bezier drawn as short rotated segments (not a
 -- dotted grid, not one straight chord); the player is the classic minimap
 -- arrow; stop badges and locked markers are round.
@@ -945,11 +987,17 @@ do
     for _, f in ipairs(frames) do
         if f._qrBg and f._qrW == 374 and f._qrWash then
             local c = f._qrWash
-            if math.abs(c[1] - 0.125) < 0.01 and math.abs(c[2] - 0.17) < 0.01
-                and math.abs(c[3] - 0.21) < 0.01 then
+            -- cur: rgba(58,82,92,.66) -> rgba(18,24,32,.93)
+            if math.abs(c[1] - 58 / 255) < 0.01 and math.abs(c[2] - 82 / 255) < 0.01
+                and math.abs(c[3] - 92 / 255) < 0.01 and math.abs(c[4] - 0.66) < 0.01
+                and math.abs(c[5] - 18 / 255) < 0.01 and math.abs(c[6] - 24 / 255) < 0.01
+                and math.abs(c[7] - 32 / 255) < 0.01 and math.abs(c[8] - 0.93) < 0.01 then
                 tinted = tinted + 1
-            elseif math.abs(c[1] - 0.105) < 0.01 and math.abs(c[2] - 0.12) < 0.01
-                and math.abs(c[3] - 0.17) < 0.01 then
+            -- normal: rgba(36,41,56,.86) -> rgba(20,23,32,.90)
+            elseif math.abs(c[1] - 36 / 255) < 0.01 and math.abs(c[2] - 41 / 255) < 0.01
+                and math.abs(c[3] - 56 / 255) < 0.01 and math.abs(c[4] - 0.86) < 0.01
+                and math.abs(c[5] - 20 / 255) < 0.01 and math.abs(c[6] - 23 / 255) < 0.01
+                and math.abs(c[7] - 32 / 255) < 0.01 and math.abs(c[8] - 0.90) < 0.01 then
                 neutral = neutral + 1
             end
         end
@@ -966,8 +1014,8 @@ for _, f in ipairs(frames) do
             assert(f._qrBar._owner ~= f, "accent bar is on the holder, not the Button")
             assert(f._qrBar._layer == "ARTWORK", "accent bar sits above the card ground")
             assert(f._qrBar._w == 3 and f._qrBar._h == f._qrH - 14, "accent rail spans the card height")
-            assert(math.abs(f._qrBar._rgba[1] - 0.22) < 0.01 and math.abs(f._qrBar._rgba[2] - 0.85) < 0.01
-                and math.abs(f._qrBar._rgba[3] - 0.97) < 0.01, "accent bar uses the live accent")
+            assert(math.abs(f._qrBar._rgba[1] - AR) < 0.01 and math.abs(f._qrBar._rgba[2] - AG) < 0.01
+                and math.abs(f._qrBar._rgba[3] - AB) < 0.01, "accent bar uses the Nightglass accent")
         else
             assert(f._qrBg, "locked cards still have a ground")
         end
@@ -995,10 +1043,15 @@ end
 local panelTexs = collectTextures(panelFrame())
 local accentChips, darkChips, minimapBadges = {}, {}, 0
 for _, t in ipairs(panelTexs) do
-    if t._w == 24 and t._h == 24 and t._vcolor and t.kind == "Texture"
-        and t._texturePath == "Interface\\AddOns\\DungeonPreflight\\Media\\df-disc" then
-        if math.abs(t._vcolor[1] - 0.22) < 0.01 and math.abs(t._vcolor[2] - 0.85) < 0.01
-            and math.abs(t._vcolor[3] - 0.97) < 0.01 then
+    if t._w == 24 and t._h == 24 and t._gradient and t.kind == "Texture"
+        and t._texturePath == "Interface\\AddOns\\DungeonPreflight\\Media\\df-disc"
+        and t._gradient[1] == "VERTICAL" then
+        local g = t._gradient
+        -- .med.cur gradient #9cebf7 -> #5ccbde (min stop = bottom first)
+        if math.abs(g[2] - 92 / 255) < 0.01 and math.abs(g[3] - 203 / 255) < 0.01
+            and math.abs(g[4] - 222 / 255) < 0.01
+            and math.abs(g[6] - 156 / 255) < 0.01 and math.abs(g[7] - 235 / 255) < 0.01
+            and math.abs(g[8] - 247 / 255) < 0.01 then
             accentChips[#accentChips + 1] = t
         end
     end
@@ -1018,8 +1071,9 @@ assert(#accentChips >= 1 and #darkChips >= 1,
     .. #accentChips .. ", dark " .. #darkChips .. ")")
 assert(minimapBadges == 0, "chips no longer draw the dark minimap backdrop or its stray tracking ring")
 for _, t in ipairs(accentChips) do
-    assert(t._point and t._point[1] == "TOPLEFT" and t._point[3] == "TOPLEFT",
-        "chip disc is positioned in the card's left gutter")
+    assert(t._point and t._point[1] == "CENTER" and t._point[3] == "TOPLEFT"
+        and math.abs(t._point[4] - 23) < 0.01,
+        "chip gradient disc is centred on x=23 in the card's left gutter")
 end
 for _, fs in ipairs(chipFonts) do
     assert(fs._point and fs._point[1] == "CENTER" and fs._point[3] == "TOPLEFT"
@@ -1438,17 +1492,13 @@ do
         "the hearth hint shifts the NEXT heading down")
     assert(nextAfter._w == 0, "reused NEXT heading resets its FontString width to zero (got "
         .. tostring(nextAfter._w) .. ")")
-    -- EUI skin refresh runs render() again through OnLooksChanged; repeated
-    -- layout shifts under the skin must still clear pooled widths.
-    assert(type(looksChangedCb) == "function", "EUI OnLooksChanged callback captured")
-    local fontCallsBefore = #fontCalls
+    -- A further render (e.g. a plan refresh) must keep resetting pooled widths.
     fontStrings = {}
-    looksChangedCb()
-    local skinnedNext = currentFont("NEXT")
-    assert(skinnedNext and skinnedNext._w == 0,
-        "EUI skin refresh preserves the reset NEXT width")
-    assert(#fontCalls > fontCallsBefore, "EUI skin refresh repaints panel fonts through S.Font")
-    print("ok   reused FontStrings reset width across an async hint layout shift and EUI skin refresh")
+    ns.SunkenUI.Refresh()
+    local refreshedNext = currentFont("NEXT")
+    assert(refreshedNext and refreshedNext._w == 0,
+        "a later refresh preserves the reset NEXT width")
+    print("ok   reused FontStrings reset width across an async hint layout shift")
 end
 do
     -- A zoom-in render allocates extra rotated curve segments; zooming back
@@ -1462,7 +1512,7 @@ do
     ns.SunkenUI.Refresh()
     local ringBars, rotatedRings = 0, 0
     for _, t in ipairs(collectTextures(mapCanvasFrame)) do
-        if t.qrHighlight and t._rgba and colorNear(t, 0.22, 0.85, 0.97)
+        if t.qrHighlight and t._rgba and colorNear(t, AR, AG, AB)
             and ((t._w == 26 and t._h == 2) or (t._w == 2 and t._h == 26)) then
             ringBars = ringBars + 1
             if hasRot(t) then rotatedRings = rotatedRings + 1 end
