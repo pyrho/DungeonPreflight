@@ -287,9 +287,10 @@ def shell_tga_bytes():
                         if _in_round_rect(px, py, W, H, 12.0) <= 0.0:
                             hits += 1
                 alpha = int(round(hits * 255 / 16.0))
-            body[i] = int(round(min(255, max(0, r))))
+            # TGA stores true-colour pixels as B, G, R, A.
+            body[i] = int(round(min(255, max(0, b))))
             body[i + 1] = int(round(min(255, max(0, g))))
-            body[i + 2] = int(round(min(255, max(0, b))))
+            body[i + 2] = int(round(min(255, max(0, r))))
             body[i + 3] = alpha
             i += 4
     return header + bytes(body)

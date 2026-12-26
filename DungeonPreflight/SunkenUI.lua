@@ -332,6 +332,12 @@ end
 U.gradient = function(tex, dir, r1, g1, b1, a1, r2, g2, b2, a2)
     if not tex then return end
     if tex.SetGradient then
+        -- Retail-family SetGradient takes ColorMixin objects (CreateColor).
+        if type(CreateColor) == "function" then
+            local ok = pcall(tex.SetGradient, tex, dir,
+                CreateColor(r1, g1, b1, a1 or 1), CreateColor(r2, g2, b2, a2 or 1))
+            if ok then return end
+        end
         local ok = pcall(tex.SetGradient, tex, dir, r1, g1, b1, a1, r2, g2, b2, a2)
         if ok then return end
     end
@@ -1523,7 +1529,7 @@ local function render()
                     dotCol = chipDots.accent
                 end
                 local padL = dotCol and 19 or 8
-                local cw = math.max(30, math.floor(tw + padL + 9))
+                local cw = math.max(30, math.floor(tw + 0.4 * #text + padL + 9))
                 fs:SetWidth(cw - padL - 4)
                 fs:SetJustifyH("LEFT")
                 if fs.ClearAllPoints then fs:ClearAllPoints() end
@@ -1720,12 +1726,19 @@ local function render()
         local rowH = 16
         local x = 0
         if icon and icon ~= "" then
-            local ifs = U.fontString(listHolder)
-            ifs:SetJustifyH("CENTER")
-            ifs:SetWidth(11)
-            ifs:SetPoint("LEFT", listHolder, "TOPLEFT", 5.5, -(y + rowH / 2))
-            U.paintText(ifs, icon, tHex, 10, "semibold", 0, 0.3)
-            listPool[#listPool + 1] = ifs
+            if icon == "dot" then
+                -- drawn disc (Inter has no glyph for every section icon, and
+                -- the client renderer drops a few of them)
+                U.disc(listHolder, listPool, "ARTWORK", 2, "hicon" .. math.floor(y),
+                    5.5, y + rowH / 2, 6, tr, tg, tb, 1)
+            else
+                local ifs = U.fontString(listHolder)
+                ifs:SetJustifyH("CENTER")
+                ifs:SetWidth(11)
+                ifs:SetPoint("LEFT", listHolder, "TOPLEFT", 5.5, -(y + rowH / 2))
+                U.paintText(ifs, icon, tHex, 10, "semibold", 0, 0.3)
+                listPool[#listPool + 1] = ifs
+            end
             x = 18
         end
         local fs = U.fontString(listHolder)
@@ -1759,7 +1772,7 @@ local function render()
             U.paintText(trailFs, trail, trailIsPill and "e6fbff" or C.dim,
                 trailIsPill and 9.5 or 11, "semibold", trailIsPill and 0.5 or 0, 0.3)
             listPool[#listPool + 1] = trailFs
-            local tw = math.floor(U.measure(trailFs, trail))
+            local tw = math.floor(U.measure(trailFs, trail) + 0.6 * #trail + 2)
             trailW = trailIsPill and (tw + 16) or 12
             if trailIsPill then
                 local px = U.GEO.listW - trailW
@@ -2152,7 +2165,7 @@ local function render()
                 if hh.action == "bind" and type(hh.saving) == "number" and hh.saving > 0 then
                     saves = "SAVES " .. string.upper(fmtTime(hh.saving))
                 end
-                heading("HEARTHSTONE", nil, nil, nil, saves, "\226\151\134")
+                heading("HEARTHSTONE", nil, nil, nil, saves, "dot")
                 local tipTop = y
                 local textX = CARD_X + 12 + 26 + 10
                 local textW = CARD_W - 12 - 26 - 10 - 12
@@ -2178,12 +2191,12 @@ local function render()
                 local tR, tG, tB = U.shellTint(ty + 13)
                 U.surface(listHolder, listPool, "BACKGROUND", 4, "hearstattile", tx, ty, 26, 26, 8,
                     tR * 0.88 + accR * 0.12, tG * 0.88 + accG * 0.12, tB * 0.88 + accB * 0.12, 0.97)
-                local hfs = U.fontString(listHolder)
-                hfs:SetJustifyH("CENTER")
-                hfs:SetWidth(26)
-                hfs:SetPoint("LEFT", listHolder, "TOPLEFT", tx + 13, -(ty + 13))
-                U.paintText(hfs, "\226\151\134", accHex, 12, "semibold", 0, 0.3)
-                listPool[#listPool + 1] = hfs
+                U.glow(listHolder, listPool, "ARTWORK", 1, "hearthtileglow", tx + 1, ty + 1,
+                    24, 24, accR, accG, accB, 0.35)
+                U.disc(listHolder, listPool, "ARTWORK", 2, "heartdot", tx + 13, ty + 15, 10,
+                    accR, accG, accB, 1)
+                U.disc(listHolder, listPool, "ARTWORK", 3, "heartdotin", tx + 13, ty + 11, 5,
+                    0.06, 0.10, 0.14, 0.95)
                 y = y + 10 + 12
             end
         end
@@ -2265,7 +2278,7 @@ local function render()
                                 CARD_X + CARD_W - 12 - dw, lt + 1, dw, 14, 7, 0.165, 0.175, 0.21, 0.96)
                             dfs:SetJustifyH("CENTER")
                             dfs:SetWidth(dw)
-                            dfs:SetPoint("LEFT", listHolder, "TOPLEFT", CARD_X + CARD_W - 12 - dw / 2, -(lt + 8))
+                            dfs:SetPoint("LEFT", listHolder, "TOPLEFT", CARD_X + CARD_W - 12 - dw, -(lt + 8))
                         end
                     end
                 end
@@ -2307,7 +2320,7 @@ local function render()
         end
 
         if #futureSteps > 0 then
-            heading("LOCKED", #futureSteps, nil, C.dim, nil, "\226\151\143")
+            heading("LOCKED", #futureSteps, nil, C.dim, nil, "dot")
             for i, step in ipairs(futureSteps) do
                 local loc = step.location or {}
                 local tail = ""
@@ -2349,7 +2362,7 @@ local function render()
             end
         end
         if #inProgress > 0 then
-            heading("IN PROGRESS", #inProgress, nil, C.warn, nil, "\226\151\143")
+            heading("IN PROGRESS", #inProgress, nil, C.warn, nil, "dot")
             local group = insetStart(true)
             for _, q in ipairs(inProgress) do
                 local why = q.code or "in progress"
@@ -2364,7 +2377,7 @@ local function render()
         end
 
         if act and act.inside and #act.inside > 0 then
-            heading("INSIDE " .. string.upper((act.dungeonName or dungeonName()):gsub("|", "/")), #act.inside, nil, nil, nil, "\226\151\143")
+            heading("INSIDE " .. string.upper((act.dungeonName or dungeonName()):gsub("|", "/")), #act.inside, nil, nil, nil, "dot")
             local group = insetStart(false)
             for _, q in ipairs(act.inside) do
                 line(q.name .. " - inside (no outside stop)", C.muted, INSET_PADX)
@@ -2373,7 +2386,7 @@ local function render()
         end
 
         if act and act.itemSteps and #act.itemSteps > 0 then
-            heading("ITEM STEPS", #act.itemSteps, nil, C.warn, nil, "\226\151\143")
+            heading("ITEM STEPS", #act.itemSteps, nil, C.warn, nil, "dot")
             local group = insetStart(true)
             for _, s in ipairs(act.itemSteps) do
                 local itemName = (s.item and s.item.name) or s.name or ("item " .. tostring(s.id))
@@ -2384,7 +2397,7 @@ local function render()
         end
 
         if act and act.snapshotWarnings and #act.snapshotWarnings > 0 then
-            heading("WARNINGS", #act.snapshotWarnings, nil, C.warn, nil, "\226\151\143")
+            heading("WARNINGS", #act.snapshotWarnings, nil, C.warn, nil, "dot")
             local group = insetStart(true)
             for _, w in ipairs(act.snapshotWarnings) do
                 line(w, C.warn, INSET_PADX)
@@ -3271,13 +3284,15 @@ function Sunken.Open()
         do
             -- Mockup .zoombar: right 10 bottom 10, radius 7, ring white .10,
             -- 26x24 buttons [^f][fit][+] with 1px gaps then "100%".
-            local pct = mapCanvas:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-            U.paintText(pct, "100%", C.muted, 9.5, "semibold", 0.3, 0.3)
-            local pctW = math.floor(U.measure(pct, "100%")) + 14
+            local mfs = mapCanvas:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            U.paintText(mfs, "100%", C.muted, 9.5, "semibold", 0.3, 0.3)
+            local pctW = math.floor(U.measure(mfs, "100%") + 1.5) + 14
+            mfs:Hide()
             local barW = 80 + pctW
             local barFrame = CreateFrame("Frame", nil, mapCanvas)
             barFrame:SetSize(barW, 24)
             barFrame:SetPoint("BOTTOMRIGHT", mapCanvas, "BOTTOMRIGHT", -10, 10)
+            local pct = barFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
             local bOuter, bInner = {}, {}
             local function bGet(dest)
                 return function(i)
@@ -3344,6 +3359,7 @@ function Sunken.Open()
             pct:SetJustifyH("CENTER")
             pct:SetWidth(pctW)
             pct:SetPoint("LEFT", barFrame, "LEFT", 80, 0)
+            U.paintText(pct, "100%", C.muted, 9.5, "semibold", 0.3, 0.3)
             U.zoomPct = pct
         end
 
