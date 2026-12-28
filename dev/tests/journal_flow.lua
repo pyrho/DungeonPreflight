@@ -2,6 +2,8 @@
 local ns, messages, sent = {}, {}, nil
 DEFAULT_CHAT_FRAME = {AddMessage=function(_, s) messages[#messages+1]=s end}
 UnitLevel=function() return 50 end
+UnitName=function(unit) if unit=='player' then return 'Tester' end return nil end
+GetRealmName=function() return 'TestRealm' end
 UnitFactionGroup=function() return 'Alliance' end
 UnitClass=function() return 'Test', 'HUNTER', 3 end
 GetTime=function() return 0 end
@@ -230,28 +232,33 @@ assert(ns.SunkenTemple.lastPlan and #ns.SunkenTemple.lastPlan.stops == 2,
     'Sunken Temple planning works again after switching back')
 print('ok   dungeon switching replans against the selected dungeon only')
 
--- Reload: the chosen dungeon persists, and a saved plan restores only for
--- the dungeon it was planned for (older saves with no dungeon are dropped).
+-- Reload (P14 YES): a legacy saved preview is never imported or displayed and
+-- is kept byte-for-byte; the legacy account-wide dungeon selection is still
+-- honoured read-only. The player rebuilds the preview once with Plan pickups.
 _G.DungeonPreflightDB = { dungeon = 'Deadmines', savedState = { dungeon = 'Deadmines', plan = { marker = true } } }
 ns.SunkenTemple.currentDungeon = nil
 ns.SunkenTemple.lastPlan = nil
 ns.SunkenTemple.RestoreSaved()
 assert(ns.SunkenTemple.DungeonName() == 'Deadmines', 'selected dungeon restored after reload')
-assert(ns.SunkenTemple.lastPlan and ns.SunkenTemple.lastPlan.marker, 'matching saved plan restored')
+assert(ns.SunkenTemple.lastPlan == nil and _G.DungeonPreflightDB.savedState
+    and _G.DungeonPreflightDB.savedState.plan.marker == true,
+    'legacy saved preview is not displayed and stays byte-for-byte')
 _G.DungeonPreflightDB = { dungeon = 'Deadmines', savedState = { dungeon = 'Sunken Temple', plan = { marker = true } } }
 ns.SunkenTemple.currentDungeon = nil
 ns.SunkenTemple.lastPlan = nil
 ns.SunkenTemple.RestoreSaved()
 assert(ns.SunkenTemple.DungeonName() == 'Deadmines', 'selected dungeon restored')
-assert(ns.SunkenTemple.lastPlan == nil and _G.DungeonPreflightDB.savedState == nil,
-    'a saved plan for another dungeon is discarded')
+assert(ns.SunkenTemple.lastPlan == nil and _G.DungeonPreflightDB.savedState
+    and _G.DungeonPreflightDB.savedState.plan.marker == true,
+    'a legacy saved plan for another dungeon is not applied and is kept read-only')
 _G.DungeonPreflightDB = { savedState = { plan = { marker = true } } }
 ns.SunkenTemple.currentDungeon = nil
 ns.SunkenTemple.lastPlan = nil
 ns.SunkenTemple.RestoreSaved()
-assert(ns.SunkenTemple.DungeonName() == nil and ns.SunkenTemple.lastPlan == nil,
-    'no saved dungeon stays on the empty state; legacy plan dropped')
-print('ok   selected dungeon and its own saved plan persist across reloads')
+assert(ns.SunkenTemple.DungeonName() == nil and ns.SunkenTemple.lastPlan == nil
+    and _G.DungeonPreflightDB.savedState and _G.DungeonPreflightDB.savedState.plan.marker == true,
+    'no saved dungeon stays on the empty state; legacy plan is untouched and unused')
+print('ok   selected dungeon persists; legacy previews stay unused and byte-for-byte (P14)')
 
 -- 0.8.61 rename: /dp is the command, /qr and /questroute stay legacy aliases.
 assert(SLASH_DUNGEONPREFLIGHT1 == '/dp' and SLASH_DUNGEONPREFLIGHT2 == '/dungeonpreflight'

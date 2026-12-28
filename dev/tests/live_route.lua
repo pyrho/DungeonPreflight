@@ -208,6 +208,45 @@ ns.API = oldEstimate
 print("ok   exact ordering beats greedy nearest-neighbour")
 
 answer = nil
+ns.API = function() return { version = 2, minor = 18, Estimate = function(map, x, y, target, tx, ty)
+    local from, to = map == "player" and "player" or ids[x], ids[tx]
+    return costs[from][to]
+end } end
+ns.LiveRoute.Start(stops, nil, function(result, reason) answer = { result, reason } end,
+    nil, { forceFirst = 1 })
+pump()
+assert(answer and answer[1], "forced-first greedy route returned")
+assert(answer[1].stops[1] == stops[1] and answer[1].stops[2] == stops[2],
+    "forceFirst pins the chosen first stop even when another order is cheaper")
+assert(answer[1].seconds == 101, "forced-first total follows the pinned first leg")
+answer = nil
+ns.LiveRoute.Start(stops, nil, function(result, reason) answer = { result, reason } end,
+    nil, { forceFirst = 2 })
+pump()
+assert(answer and answer[1] and answer[1].stops[1] == stops[2] and answer[1].stops[2] == stops[1],
+    "forceFirst=2 pins the second stop without reordering the input array")
+assert(answer[1].seconds == 3, "unforced cheaper order remains available when not pinned")
+ns.API = oldEstimate
+print("ok   forced-first stop pins greedy ordering before scoring")
+
+answer = nil
+ns.API = function() return { version = 2, minor = 18, Estimate = function(map, x, y, target, tx, ty)
+    local from, to = map == "player" and "player" or ids[x], ids[tx]
+    if from == "player" then return exactPlayer[to] end
+    return exactDist[from][to]
+end } end
+ns.LiveRoute.Start(exactStops, nil, function(result, reason) answer = { result, reason } end,
+    nil, { forceFirst = 2 })
+pump()
+assert(answer and answer[1], "forced-first exact route returned")
+assert(answer[1].stops[1] == exactStops[2] and answer[1].stops[2] == exactStops[1]
+    and answer[1].stops[3] == exactStops[3] and answer[1].stops[4] == exactStops[4],
+    "exact Held-Karp solver keeps the forced first stop")
+assert(answer[1].seconds == 121, "forced-first exact total includes pinned origin-to-first leg")
+ns.API = oldEstimate
+print("ok   forced-first stop pins exact Held-Karp ordering")
+
+answer = nil
 local loadingCalls = 0
 ns.API = function() return { version = 2, minor = 18, Estimate = function(map, x, y, target, tx, ty)
     loadingCalls = loadingCalls + 1

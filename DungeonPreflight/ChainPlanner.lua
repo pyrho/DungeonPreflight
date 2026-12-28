@@ -434,6 +434,7 @@ local function normalizeQuest(key, raw, arrayMode)
         preInvalid = preInvalid,
         optional = raw.optional == true or raw.breadcrumb == true,
         breadcrumb = raw.breadcrumb == true,
+        repeatable = raw.repeatable == true or nil,
         choice = raw.choice,
         doneBy = idArray(raw.doneBy),
         doneByLog = idArray(raw.doneByLog),
@@ -1021,6 +1022,7 @@ local function addAction(result, quest, kind, location, depth, phase)
         phase = phase,
         depth = depth,
         label = label,
+        repeatable = quest.repeatable == true or nil,
         location = {
             kind = "outside",
             z = location.z,
@@ -1441,6 +1443,8 @@ local function buildStops(actions)
                 npc = location.npc or "Quest stop",
                 actions = {},
                 questIDs = {},
+                acceptIDs = {},
+                activeAcceptIDs = {},
                 handins = {},
                 substeps = {},
             }
@@ -1460,6 +1464,20 @@ local function buildStops(actions)
             if questID == action.id then seen = true; break end
         end
         if not seen then stop.questIDs[#stop.questIDs + 1] = action.id end
+        if action.kind == "take" then
+            local acceptSeen = false
+            for _, questID in ipairs(stop.acceptIDs) do
+                if questID == action.id then acceptSeen = true; break end
+            end
+            if not acceptSeen then stop.acceptIDs[#stop.acceptIDs + 1] = action.id end
+            if action.repeatable then
+                local activeSeen = false
+                for _, questID in ipairs(stop.activeAcceptIDs) do
+                    if questID == action.id then activeSeen = true; break end
+                end
+                if not activeSeen then stop.activeAcceptIDs[#stop.activeAcceptIDs + 1] = action.id end
+            end
+        end
         if action.kind == "handin" then
             local already = false
             for _, questID in ipairs(stop.handins) do if questID == action.id then already = true end end

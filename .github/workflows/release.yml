@@ -24,12 +24,15 @@ jobs:
         run: |
           set -o pipefail
           for t in run ui travel_contract live_route sunken_source journal_data journal_data_perf questie_supplement \
-                   chain_planner character_state journal_flow auto_replan auto_flow \
+                   chain_planner character_state journal_flow quest_event_freshness preview_store auto_replan auto_flow \
                    round sunken_ui hud hearth_hint pathlab_nav travel_data travel_engine \
                    travel_context; do
             echo "== $t"
             lua5.1 "dev/tests/$t.lua" | tail -1
           done
+
+      - name: Check baked shell texture pixels
+        run: python3 dev/tests/shell_texture.py
 
       - name: Build addon zip
         id: build

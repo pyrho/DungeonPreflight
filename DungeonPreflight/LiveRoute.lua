@@ -9,9 +9,17 @@ local activeCancel
 -- wall-clock) keeps each slice short regardless of client timing precision.
 local EXACT_WORK_PER_TICK = 2048
 
-function LiveRoute.Start(stops, finish, callback, progressCb)
+function LiveRoute.Start(stops, finish, callback, progressCb, options)
     if activeCancel then activeCancel() end
     local progress = type(progressCb) == "function" and progressCb or nil
+    local forceFirst
+    if type(options) == "table" then
+        local first = options.forceFirst
+        if type(first) == "number" and first >= 1 and first <= #stops
+            and first == math.floor(first) then
+            forceFirst = first
+        end
+    end
     local cancelled, finished = false, false
     local function cancel() cancelled = true end
     activeCancel = cancel
@@ -131,9 +139,12 @@ function LiveRoute.Start(stops, finish, callback, progressCb)
             done({ stops = finish and { finish } or {}, seconds = finish and matrix[0][1] or 0 })
             return
         end
-        -- Nearest-neighbour from each possible first stop, scored all the way to the exit.
+        -- Nearest-neighbour from each possible first stop (or only the forced
+        -- first stop), scored all the way to the exit.
         local best, bestCost
-        for first = 1, n do
+        local firstFrom, firstTo = 1, n
+        if forceFirst then firstFrom, firstTo = forceFirst, forceFirst end
+        for first = firstFrom, firstTo do
             local used, order, total = { [first] = true }, { first }, matrix[0][first]
             local last = first
             for _ = 2, total and n or 1 do
@@ -165,12 +176,21 @@ function LiveRoute.Start(stops, finish, callback, progressCb)
             local function hasBit(mask, i)
                 return math.floor(mask / pow2[i]) % 2 == 1
             end
-            for i = 1, n do
-                local c = matrix[0][i]
+            if forceFirst then
+                local c = matrix[0][forceFirst]
                 if type(c) == "number" then
-                    local mask = pow2[i]
-                    dp[mask] = { [i] = c }
-                    parent[mask] = { [i] = 0 }
+                    local mask = pow2[forceFirst]
+                    dp[mask] = { [forceFirst] = c }
+                    parent[mask] = { [forceFirst] = 0 }
+                end
+            else
+                for i = 1, n do
+                    local c = matrix[0][i]
+                    if type(c) == "number" then
+                        local mask = pow2[i]
+                        dp[mask] = { [i] = c }
+                        parent[mask] = { [i] = 0 }
+                    end
                 end
             end
             local full = size - 1

@@ -319,9 +319,11 @@ def shell_tga_bytes():
                 r = r * 0.93 + 255 * 0.07
                 g = g * 0.93 + 255 * 0.07
                 b = b * 0.93 + 255 * 0.07
-            # anti-aliased outer edge (4x4 supersample of the rounded rect)
-            alpha = 255
-            if -1.5 < sd < 1.5:
+            # anti-aliased outer edge (4x4 supersample of the rounded rect);
+            # pixels fully outside the rounded rect (sd >= 1.5) are transparent
+            if sd >= 1.5:
+                alpha = 0
+            elif sd > -1.5:
                 hits = 0
                 for sy in range(4):
                     for sx in range(4):
@@ -330,6 +332,8 @@ def shell_tga_bytes():
                         if _in_round_rect(px, py, W, H, 12.0) <= 0.0:
                             hits += 1
                 alpha = int(round(hits * 255 / 16.0))
+            else:
+                alpha = 255
             # TGA stores true-colour pixels as B, G, R, A.
             body[i] = int(round(min(255, max(0, b))))
             body[i + 1] = int(round(min(255, max(0, g))))

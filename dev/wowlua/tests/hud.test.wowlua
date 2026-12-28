@@ -20,6 +20,90 @@ local function ns()
     return _G["DungeonPreflight"]
 end
 
+local realAPI = ns().API
+local realGetBestMap = C_Map and C_Map.GetBestMapForUnit
+local realGetPlayerMapPosition = C_Map and C_Map.GetPlayerMapPosition
+
+-- HUD Blackrock Depths fixture: same mock plan family as panel.test.wowlua
+-- (seven stops around Ironforge / Dun Morogh / Burning Steppes, stop 1
+-- Royal Historian Archesonus picking up The Smoldering Ruins of Thaurissan,
+-- 16m07s estimate). Names, zone ids and coordinates are synthetic mock data
+-- grounded in the addon's old BRD quest table and the player's 0.8.92 BRD
+-- screenshot - not a claim about a live quest log.
+local function mockHudBrdPlan()
+    local stops = {
+        { z = 1455, x = 38.4, y = 55.4, npc = "Royal Historian Archesonus",
+          actions = { "take The Smoldering Ruins of Thaurissan" }, questIDs = { 3701 } },
+        { z = 1426, x = 46.8, y = 52.4, npc = "Ragnar Thunderbrew",
+          actions = { "take Hurley Blackbreath" }, questIDs = { 4126 } },
+        { z = 1428, x = 84.7, y = 68.9, npc = "Marshal Maxwell",
+          actions = { "take The True Masters" }, questIDs = { 4224 } },
+        { z = 1428, x = 84.6, y = 68.6, npc = "Oralius",
+          actions = { "take The Good Stuff" }, questIDs = { 4286 } },
+        { z = 1428, x = 85.4, y = 69.9, npc = "Jalinda Sprig",
+          actions = { "take Incendius!" }, questIDs = { 4263 } },
+        { z = 1428, x = 95.0, y = 31.6, npc = "Cyrus Therepentous",
+          actions = { "take A Taste of Flame" }, questIDs = { 4024 } },
+        { z = 1455, x = 39.3, y = 55.9, npc = "King Magni Bronzebeard",
+          actions = { "take Kharan Mighthammer" }, questIDs = { 4341 } },
+    }
+    ns().SunkenTemple.lastPlan = {
+        seconds = 967, origin = { z = 1453, x = 61.0, y = 49.0 }, stops = stops,
+    }
+end
+
+-- Screenshot-only routing facade override for the HUD "STEP i/n" state.
+local function mockHudActiveJourney(index)
+    local base = realAPI and realAPI() or {}
+    local proxy = {}
+    for k, v in pairs(base) do proxy[k] = v end
+    proxy.CurrentStop = function(owner)
+        if owner ~= "DungeonPreflight" then return nil, "none" end
+        local plan = ns().SunkenTemple.lastPlan
+        local stop = plan and plan.stops and plan.stops[index]
+        return {
+            index = index, total = 7,
+            title = stop and stop.npc or "stop",
+            map = stop and stop.z or nil,
+            x = stop and type(stop.x) == "number" and stop.x / 100 or nil,
+            y = stop and type(stop.y) == "number" and stop.y / 100 or nil,
+        }
+    end
+    ns().API = function() return proxy end
+end
+
+-- Player position stubs used by the expanded HUD map (the emulator has no
+-- live player); reset() restores the client's C_Map functions.
+local function stubPlayerAt(z, x, y)
+    C_Map.GetBestMapForUnit = function(unit)
+        if unit == "player" then return z end
+        if realGetBestMap then return realGetBestMap(unit) end
+    end
+    C_Map.GetPlayerMapPosition = function(mapID, unit)
+        if mapID == z and unit == "player" then
+            return CreateVector2D(x / 100, y / 100)
+        end
+        if realGetPlayerMapPosition then return realGetPlayerMapPosition(mapID, unit) end
+    end
+end
+
+local function restorePlayerMap()
+    C_Map.GetBestMapForUnit = realGetBestMap
+    C_Map.GetPlayerMapPosition = realGetPlayerMapPosition
+end
+
+local function hudButton(label)
+    if not hud() then return nil end
+    for _, c in ipairs({ hud():GetChildren() }) do
+        if c.qrText == label then return c end
+    end
+end
+
+local function collapseHudMap()
+    local btn = hudButton("Map")
+    if btn and hud() and hud():GetHeight() > 150 then mock.click(btn) end
+end
+
 local function shownFontTexts(root)
     local out = {}
     for _, r in ipairs({ root:GetRegions() }) do
@@ -37,10 +121,43 @@ local function hasText(root, needle)
     return false
 end
 
+-- The HUD's direct 3px-wide TOPLEFT textures anchored to the frame: the 3
+-- accent rail pieces (top corner, middle strip, bottom corner). Width + anchor
+-- identify them without depending on how a solid-colour middle strip reports
+-- GetVertexColor.
+local function railRegions(root)
+    local out = {}
+    for _, r in ipairs({ root:GetRegions() }) do
+        if r:GetObjectType() == "Texture" and r:GetWidth() == 3 then
+            local ok, p, rel, relPoint = pcall(function() return r:GetPoint(1) end)
+            if ok and p == "TOPLEFT" and rel == root and relPoint == "TOPLEFT" then
+                out[#out + 1] = r
+            end
+        end
+    end
+    return out
+end
+
+local function railPieces(root)
+    local top, mid, bot
+    for _, r in ipairs(railRegions(root)) do
+        local _, _, _, _, py = r:GetPoint(1)
+        if py == 0 then top = r elseif math.abs(py + 9) < 0.01 then mid = r else bot = r end
+    end
+    return top, mid, bot, railRegions(root)
+end
+
 @beforeEach
 local function reset()
     local f = hud()
-    if f and f:IsShown() then f:Hide() end
+    if f and f:IsShown() then
+        collapseHudMap()
+        f:Hide()
+    elseif f then
+        collapseHudMap()
+    end
+    ns().API = realAPI
+    restorePlayerMap()
     ns().SunkenTemple.lastPlan = nil
 end
 
@@ -60,16 +177,171 @@ local function nextStop()
     expect(hasText(hud(), "Ancient Egg")).toBe(true)
 end
 
-@test("screenshot: HUD with mock plan at 2560x1440 / UI scale 0.65")
-local function shot()
+@test("HUD follows the live EUI accent and clips its rail at both rounded ends")
+local function accentRail()
+    local eui = _G["EllesmereUI"]
+    local liveR, liveG, liveB = eui.GetAccentColor()
+    expect(math.abs(liveR - 111 / 255) < 0.002).toBe(true)
     ns().SunkenTemple.lastPlan = { seconds = 1622, origin = { z = 1444, x = 45.144, y = 25.366 },
         stops = {
             { z = 1425, x = 57.6, y = 86.8, npc = "Ancient Egg",
                 actions = { "objective: The Ancient Egg" }, questIDs = { 3447 } },
         } }
     ns().Hud.Refresh()
+    expect(#mock.errors()).toBe(0)
+    expect(hud()).toBeShown()
+    local header
+    for _, reg in ipairs({ hud():GetRegions() }) do
+        if reg:GetObjectType() == "FontString" and reg:GetText() == "NEXT 1/1" then header = reg end
+    end
+    expect(header).toBeTruthy()
+    if header then
+        local r, g, b = header:GetTextColor()
+        expect(math.abs(r - liveR) < 0.01 and math.abs(g - liveG) < 0.01
+            and math.abs(b - liveB) < 0.01).toBe(true)
+    end
+    local h = hud():GetHeight()
+    local top, mid, bot, all = railPieces(hud())
+    expect(#all).toBe(3)
+    expect(top).toBeTruthy()
+    expect(mid).toBeTruthy()
+    expect(bot).toBeTruthy()
+    if top and mid and bot then
+        expect(top:GetWidth()).toBe(3)
+        expect(top:GetHeight()).toBe(9)
+        expect(mid:GetWidth()).toBe(3)
+        expect(mid:GetHeight()).toBe(h - 18)
+        expect(bot:GetWidth()).toBe(3)
+        expect(bot:GetHeight()).toBe(9)
+        local _, _, _, tx, ty = top:GetPoint(1)
+        local _, _, _, bx, by = bot:GetPoint(1)
+        expect(tx == 0 and ty == 0).toBe(true)
+        expect(bx == 0 and math.abs(by + (h - 9)) < 0.01).toBe(true)
+        local r, g, b = top:GetVertexColor()
+        expect(math.abs(r - liveR) < 0.01 and math.abs(g - liveG) < 0.01
+            and math.abs(b - liveB) < 0.01).toBe(true)
+    end
+    -- Expanded map: the bottom corner follows the taller card.
+    local mapBtn
+    for _, c in ipairs({ hud():GetChildren() }) do
+        if c.qrText == "Map" then mapBtn = c end
+    end
+    expect(mapBtn).toBeTruthy()
+    if mapBtn then
+        mock.click(mapBtn)
+        expect(#mock.errors()).toBe(0)
+        local h1 = hud():GetHeight()
+        expect(h1 > h).toBe(true)
+        local _, mid2, bot2 = railPieces(hud())
+        expect(mid2).toBeTruthy()
+        expect(bot2).toBeTruthy()
+        if mid2 and bot2 then
+            expect(mid2:GetHeight()).toBe(h1 - 18)
+            local _, _, _, _, by = bot2:GetPoint(1)
+            expect(math.abs(by + (h1 - 9)) < 0.01).toBe(true)
+        end
+        mock.click(mapBtn)
+        expect(#mock.errors()).toBe(0)
+        expect(hud():GetHeight()).toBe(h)
+    end
+    -- A live EUI accent change repaints the rail/header (not hardcoded cyan).
+    local savedGetAccent = eui.GetAccentColor
+    eui.GetAccentColor = function() return 220 / 255, 167 / 255, 127 / 255 end
+    ns().Hud.Refresh()
+    expect(#mock.errors()).toBe(0)
+    if header then
+        local r, g, b = header:GetTextColor()
+        expect(math.abs(r - 220 / 255) < 0.01 and math.abs(g - 167 / 255) < 0.01
+            and math.abs(b - 127 / 255) < 0.01).toBe(true)
+    end
+    eui.GetAccentColor = savedGetAccent
+    ns().Hud.Refresh()
+    expect(#mock.errors()).toBe(0)
+end
+
+@test("HUD with the BRD mock plan shows stop 1 and toggles the expanded map")
+local function brdHudPlan()
+    mockHudBrdPlan()
+    ns().Hud.Refresh()
+    expect(#mock.errors()).toBe(0)
+    expect(hasText(hud(), "NEXT 1/7")).toBe(true)
+    expect(hasText(hud(), "Royal Historian Archesonus - Ironforge 38.4,55.4")).toBe(true)
+    expect(hasText(hud(), "Take The Smoldering Ruins of Thaurissan")).toBe(true)
+    local h0 = hud():GetHeight()
+    local mapBtn = hudButton("Map")
+    expect(mapBtn).toBeTruthy()
+    if mapBtn then
+        mock.click(mapBtn)
+        expect(#mock.errors()).toBe(0)
+        local h1 = hud():GetHeight()
+        expect(h1 > h0).toBe(true)
+        expect(h1 > 150).toBe(true)
+        mock.click(mapBtn)
+        expect(#mock.errors()).toBe(0)
+        expect(hud():GetHeight()).toBe(h0)
+    end
+end
+
+@test("HUD active journey fixture shows STEP and returns to NEXT after restoring the facade")
+local function brdHudStep()
+    mockHudBrdPlan()
+    mockHudActiveJourney(2)
+    ns().Hud.Refresh()
+    expect(#mock.errors()).toBe(0)
+    expect(hasText(hud(), "STEP 2/7")).toBe(true)
+    expect(hasText(hud(), "Ragnar Thunderbrew - Dun Morogh 46.8,52.4")).toBe(true)
+    expect(hasText(hud(), "Take Hurley Blackbreath")).toBe(true)
+    ns().API = realAPI
+    ns().Hud.Refresh()
+    expect(#mock.errors()).toBe(0)
+    expect(hasText(hud(), "NEXT 1/7")).toBe(true)
+    expect(hasText(hud(), "Royal Historian Archesonus - Ironforge 38.4,55.4")).toBe(true)
+end
+
+@test("screenshot: HUD with mock plan at 2560x1440 / UI scale 0.65")
+local function shot()
+    mockHudBrdPlan()
+    ns().Hud.Refresh()
+    expect(#mock.errors()).toBe(0)
     expect(hud()).toMatchScreenshot("hud-plan")
     expect(#mock.errors()).toBe(0)
 end
 
-if not machine.clientTextures then skip(machine.pixelReason)(shot) end
+@test("screenshot: HUD expanded map with mock plan at 2560x1440 / UI scale 0.65")
+local function shotExpanded()
+    mockHudBrdPlan()
+    stubPlayerAt(1453, 61.0, 49.0)
+    ns().Hud.Refresh()
+    expect(#mock.errors()).toBe(0)
+    local h0 = hud():GetHeight()
+    local mapBtn = hudButton("Map")
+    expect(mapBtn).toBeTruthy()
+    if mapBtn then mock.click(mapBtn) end
+    expect(#mock.errors()).toBe(0)
+    expect(hud():GetHeight() > h0).toBe(true)
+    expect(hud()).toMatchScreenshot("hud-map")
+    expect(#mock.errors()).toBe(0)
+    local collapse = hudButton("Map")
+    if collapse then mock.click(collapse) end
+    restorePlayerMap()
+    expect(hud():GetHeight()).toBe(h0)
+    expect(#mock.errors()).toBe(0)
+end
+
+@test("screenshot: HUD active journey step at 2560x1440 / UI scale 0.65")
+local function shotStep()
+    mockHudBrdPlan()
+    mockHudActiveJourney(1)
+    ns().Hud.Refresh()
+    expect(#mock.errors()).toBe(0)
+    expect(hasText(hud(), "STEP 1/7")).toBe(true)
+    expect(hud()).toMatchScreenshot("hud-step")
+    expect(#mock.errors()).toBe(0)
+    ns().API = realAPI
+end
+
+if not machine.clientTextures then
+    skip(machine.pixelReason)(shot)
+    skip(machine.pixelReason)(shotExpanded)
+    skip(machine.pixelReason)(shotStep)
+end

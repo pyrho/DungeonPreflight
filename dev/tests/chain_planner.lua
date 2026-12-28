@@ -42,6 +42,7 @@ local function quest(id, name, opts)
         hand = opts.hand,
         objective = opts.objective,
         objectivePoints = opts.objectivePoints,
+        repeatable = opts.repeatable,
         missing = opts.missing,
     }
 end
@@ -650,6 +651,37 @@ do
         "shared stop keeps both actions and both quest IDs")
     ok(shared and shared.questIDs[1] == 1301 and shared.questIDs[2] == 1302,
         "grouped quest IDs stay separate and ordered")
+    ok(shared and type(shared.acceptIDs) == "table" and #shared.acceptIDs == 2
+        and shared.acceptIDs[1] == 1301 and shared.acceptIDs[2] == 1302,
+        "shared pickup stop lists every take quest in acceptIDs")
+
+    local readyHand = quest(1332, "Ready Hand", {
+        take = loc("outside", 1446, 50, 50, "Shared", 9500),
+        hand = loc("outside", 1446, 50, 50, "Shared", 9500),
+    })
+    local activeObj = quest(1333, "Active Obj", {
+        take = loc("outside", 1446, 50, 50, "Shared", 9500),
+        objective = loc("outside", 1446, 50, 50, "Shared", 9500),
+    })
+    local mixedTake = quest(1331, "Mixed Take", {
+        take = loc("outside", 1446, 50, 50, "Shared", 9500),
+    })
+    local mixedOut = run(snap({ mixedTake, readyHand, activeObj }, { 1331, 1332, 1333 }), "before",
+        state({ quests = { [1332] = "active_complete", [1333] = "active" } }))
+    local mixedStop = stopWith(mixedOut, 1332)
+    ok(mixedStop and mixedStop == stopWith(mixedOut, 1331)
+        and mixedStop == stopWith(mixedOut, 1333),
+        "mixed take/hand-in/objective actions at one location share a stop")
+    ok(mixedStop and #mixedStop.acceptIDs == 1 and mixedStop.acceptIDs[1] == 1331,
+        "acceptIDs includes only the take substep, never hand-in or objective IDs")
+    ok(mixedStop and #mixedStop.handins == 1 and mixedStop.handins[1] == 1332
+        and #mixedStop.questIDs == 3,
+        "hand-in metadata and full questIDs stay unchanged beside acceptIDs")
+    local handOnly = run(snap({ readyHand }, { 1332 }), "before",
+        state({ quests = { [1332] = "active_complete" } }))
+    ok(handOnly.stops[1] and type(handOnly.stops[1].acceptIDs) == "table"
+        and #handOnly.stops[1].acceptIDs == 0,
+        "hand-in-only stop has no acceptIDs gate")
 
     local a = quest(1311, "A", { take = loc("outside", 1446, 10, 10, "A", 9101) })
     local b = quest(1312, "B", { pre = { 1311 }, take = loc("outside", 1446, 20, 20, "B", 9102) })
@@ -1282,6 +1314,30 @@ do
     local out3 = run(snap({ bad }, { 9303 }), "before", state({ quests = { [9303] = "active" } }))
     ok(#out3.actions == 0 and blocked(out3, 9303) and blocked(out3, 9303).code == "objective_unknown",
         "points without coordinates fall back to an unknown-objective blocker")
+end
+
+-- 26. Repeatable pickup stops carry an active-log gate marker ------------------
+do
+    local q = quest(9401, "Repeatable Pickup", {
+        repeatable = true,
+        take = loc("outside", 1436, 44.6, 20.0, "Repeat Giver"),
+    })
+    local out = run(snap({ q }, { 9401 }), "before", state({ quests = { [9401] = "available" } }))
+    local a = action(out, 9401, "take")
+    ok(a ~= nil, "repeatable take action is planned when live state says available")
+    ok(a and a.repeatable == true, "take action marks repeatable quests")
+    ok(#out.stops == 1 and out.stops[1].acceptIDs and out.stops[1].acceptIDs[1] == 9401,
+        "repeatable pickup stop still records its take quest id")
+    ok(out.stops[1].activeAcceptIDs and out.stops[1].activeAcceptIDs[1] == 9401,
+        "repeatable pickup stop marks the id as requiring an active log entry")
+    local normal = quest(9402, "Normal Pickup", {
+        take = loc("outside", 1436, 45.0, 20.0, "Normal Giver"),
+    })
+    local out2 = run(snap({ normal }, { 9402 }), "before", state({ quests = { [9402] = "available" } }))
+    ok(#out2.stops == 1 and out2.stops[1].acceptIDs and out2.stops[1].acceptIDs[1] == 9402,
+        "normal pickup stop records its take quest id")
+    ok(not out2.stops[1].activeAcceptIDs or #out2.stops[1].activeAcceptIDs == 0,
+        "normal pickup stops do not require an active log entry")
 end
 
 print(string.format("\n%d checks, %d failures", checks, fails))

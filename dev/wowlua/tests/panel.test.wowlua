@@ -32,7 +32,11 @@ local function shownFontTexts(root)
         if f.GetRegions then
             for _, r in ipairs({ f:GetRegions() }) do
                 if r:GetObjectType() == "FontString" and r:IsShown() and r.GetText and r:GetText() ~= "" then
-                    out[#out + 1] = r:GetText()
+                    -- IsShown is the region's own flag; IsVisible also checks
+                    -- hidden parents (e.g. the bottom action bar in hero mode).
+                    if not r.IsVisible or r:IsVisible() then
+                        out[#out + 1] = r:GetText()
+                    end
                 end
             end
         end
@@ -53,6 +57,83 @@ local function hasText(root, needle)
     return false
 end
 
+local function countText(root, needle)
+    local n, seen = 0, {}
+    for _, t in ipairs(shownFontTexts(root)) do
+        local stripped = t:gsub("\226\128\138", "")
+        if (stripped:find(needle, 1, true) or t:find(needle, 1, true)) and not seen[t] then
+            seen[t] = true
+            n = n + 1
+        end
+    end
+    return n
+end
+
+local function findVisibleFont(root, wanted)
+    local found
+    local function walk(f)
+        if found then return end
+        if f.GetRegions then
+            for _, r in ipairs({ f:GetRegions() }) do
+                if r:GetObjectType() == "FontString" and r:IsShown() and r.GetText then
+                    local txt = r:GetText():gsub("\226\128\138", "")
+                    if txt == wanted and (not r.IsVisible or r:IsVisible()) then
+                        found = r
+                        return
+                    end
+                end
+            end
+        end
+        if f.GetChildren then
+            for _, c in ipairs({ f:GetChildren() }) do walk(c) end
+        end
+    end
+    walk(root)
+    return found
+end
+
+local function findVisibleFontLike(root, prefix)
+    local found
+    local function walk(f)
+        if found then return end
+        if f.GetRegions then
+            for _, r in ipairs({ f:GetRegions() }) do
+                if r:GetObjectType() == "FontString" and r:IsShown() and r.GetText then
+                    local txt = r:GetText():gsub("\226\128\138", "")
+                    if txt:find(prefix, 1, true) and (not r.IsVisible or r:IsVisible()) then
+                        found = r
+                        return
+                    end
+                end
+            end
+        end
+        if f.GetChildren then
+            for _, c in ipairs({ f:GetChildren() }) do walk(c) end
+        end
+    end
+    walk(root)
+    return found
+end
+
+local function isValidUtf8(s)
+    local i, n = 1, #s
+    while i <= n do
+        local c = s:byte(i)
+        local extra
+        if c < 128 then extra = 0
+        elseif c >= 194 and c <= 223 then extra = 1
+        elseif c >= 224 and c <= 239 then extra = 2
+        elseif c >= 240 and c <= 244 then extra = 3
+        else return false end
+        for j = 1, extra do
+            local cc = s:byte(i + j)
+            if not cc or cc < 128 or cc > 191 then return false end
+        end
+        i = i + extra + 1
+    end
+    return true
+end
+
 -- C_Map stub: two continents under one world, zone rects on the continent,
 -- one art layer of 8 tiles -- the same shape dev/tests/sunken_ui.lua uses, so
 -- the continent map really draws in the emulator.
@@ -69,6 +150,8 @@ local realC_Map = {
     GetMapArtLayers = C_Map.GetMapArtLayers,
     GetMapArtLayerTextures = C_Map.GetMapArtLayerTextures,
 }
+local realGetBindLocation = _G["GetBindLocation"]
+local realAPI = ns().API
 local mapInfos = {
     [1444] = { mapID = 1444, name = "Stormwind City", mapType = 2, parentMapID = 1450, flags = 0 },
     [1425] = { mapID = 1425, name = "The Hinterlands", mapType = 2, parentMapID = 1450, flags = 0 },
@@ -101,6 +184,18 @@ C_Map.GetMapArtLayers = function()
     return { { layerWidth = 1000, layerHeight = 500, tileWidth = 250, tileHeight = 250, minScale = 1, maxScale = 8, additionalZoomSteps = 0 } }
 end
 C_Map.GetMapArtLayerTextures = function() return { 11, 12, 13, 14, 15, 16, 17, 18 } end
+local stubC_Map = {
+    GetMapInfo = C_Map.GetMapInfo,
+    GetMapRectOnMap = C_Map.GetMapRectOnMap,
+    GetMapArtLayers = C_Map.GetMapArtLayers,
+    GetMapArtLayerTextures = C_Map.GetMapArtLayerTextures,
+}
+local function restoreStubMap()
+    C_Map.GetMapInfo = stubC_Map.GetMapInfo
+    C_Map.GetMapRectOnMap = stubC_Map.GetMapRectOnMap
+    C_Map.GetMapArtLayers = stubC_Map.GetMapArtLayers
+    C_Map.GetMapArtLayerTextures = stubC_Map.GetMapArtLayerTextures
+end
 
 -- The mock priced plan (same shape as dev/tests/sunken_ui.lua): two stops,
 -- flight/walk/boat/teleport travel, inside + locked + done sections.
@@ -138,10 +233,188 @@ local function mockPlan()
         sameZoneHands = 1, saving = 600, priced = true, stopCount = 2 }
 end
 
+-- Blackrock Depths screenshot fixture: seven BRD pickups and hand-ins around
+-- Ironforge, Dun Morogh and Burning Steppes, a tram journey from Stormwind
+-- to Ironforge, and the 18 locked / 9 done / 10 unavailable counts and
+-- hearthstone hint from the player's 0.8.92 in-game BRD screenshot.
+-- Quest names, NPCs, map ids and percentages are mock data drawn from the
+-- addon's old BRD quest table (Data.lua) and that real screenshot, not a
+-- claim about any player's live quest log. Zone map ids match the Forever
+-- C_Map data (1453 Stormwind City, 1455 Ironforge, 1426 Dun Morogh,
+-- 1428 Burning Steppes, 1418 Badlands, 1419 Blasted Lands, 1458 Undercity).
+local function mockBrdPlan()
+    local S = ns().SunkenTemple
+    S.SetDungeon("Blackrock Depths")
+    _G["GetBindLocation"] = function() return "Wildhammer Keep" end
+    local stops = {
+        { z = 1455, x = 38.4, y = 55.4, npc = "Royal Historian Archesonus",
+          actions = { "take The Smoldering Ruins of Thaurissan" }, questIDs = { 3701 } },
+        { z = 1426, x = 46.8, y = 52.4, npc = "Ragnar Thunderbrew",
+          actions = { "take Hurley Blackbreath" }, questIDs = { 4126 } },
+        { z = 1428, x = 84.7, y = 68.9, npc = "Marshal Maxwell",
+          actions = { "take The True Masters" }, questIDs = { 4224 } },
+        { z = 1428, x = 84.6, y = 68.6, npc = "Oralius",
+          actions = { "take The Good Stuff" }, questIDs = { 4286 } },
+        { z = 1428, x = 85.4, y = 69.9, npc = "Jalinda Sprig",
+          actions = { "take Incendius!" }, questIDs = { 4263 } },
+        { z = 1428, x = 95.0, y = 31.6, npc = "Cyrus Therepentous",
+          actions = { "take A Taste of Flame" }, questIDs = { 4024 } },
+        { z = 1455, x = 39.3, y = 55.9, npc = "King Magni Bronzebeard",
+          actions = { "take Kharan Mighthammer" }, questIDs = { 4341 } },
+    }
+    local locked = {
+        { id = 4242, name = "Abandoned Hope", kind = "take", future = true, depth = 2,
+          location = { kind = "outside", z = 1428, x = 84.7, y = 68.9, npc = "Marshal Maxwell" } },
+        { id = 4241, name = "Marshal Windsor", kind = "take", future = true, depth = 2,
+          location = { kind = "outside", z = 1428, x = 84.7, y = 68.9, npc = "Marshal Maxwell" } },
+        { id = 7201, name = "The Last Element", kind = "take", future = true, depth = 2,
+          location = { kind = "outside", z = 1418, x = 3.0, y = 47.7, npc = "Shadowmage Vivian Lagrave" } },
+        { id = 4128, name = "Ragnar Thunderbrew", kind = "take", future = true, depth = 2,
+          location = { kind = "outside", z = 1419, x = 63.7, y = 20.6, npc = "Enohar Thunderbrew" } },
+        { id = 4123, name = "The Heart of the Mountain", kind = "take", future = true, depth = 2,
+          location = { kind = "outside", z = 1428, x = 65.2, y = 23.8, npc = "Maxwort Uberglint" } },
+        { id = 4083, name = "The Spectral Chalice", kind = "take", future = true, depth = 2 },
+        { id = 4264, name = "A Crumpled Up Note", kind = "objective", future = true, depth = 3 },
+        { id = 4282, name = "A Shred of Hope", kind = "take", future = true, depth = 4,
+          location = { kind = "outside", z = 1428, x = 84.7, y = 68.9, npc = "Marshal Maxwell" } },
+        { id = 4322, name = "Jail Break!", kind = "take", future = true, depth = 5,
+          location = { kind = "outside", z = 1428, x = 84.7, y = 68.9, npc = "Marshal Maxwell" } },
+        { id = 3906, name = "Disharmony of Flame", kind = "take", future = true, depth = 2,
+          location = { kind = "outside", z = 1418, x = 3.3, y = 48.3, npc = "Thunderheart" } },
+        { id = 3907, name = "Disharmony of Fire", kind = "take", future = true, depth = 2,
+          location = { kind = "outside", z = 1418, x = 3.4, y = 48.2, npc = "Thunderheart" } },
+        { id = 4133, name = "Vivian Lagrave", kind = "take", future = true, depth = 2,
+          location = { kind = "outside", z = 1458, x = 49.8, y = 68.2, npc = "Apothecary Zinge" } },
+        { id = 4342, name = "Kharan's Tale", kind = "take", future = true, depth = 2 },
+        { id = 4361, name = "The Bearer of Bad News", kind = "take", future = true, depth = 2,
+          location = { kind = "outside", z = 1455, x = 39.3, y = 55.9, npc = "King Magni Bronzebeard" } },
+        { id = 4362, name = "The Fate of the Kingdom", kind = "take", future = true, depth = 2,
+          location = { kind = "outside", z = 1455, x = 39.3, y = 55.9, npc = "King Magni Bronzebeard" } },
+        { id = 4363, name = "The Princess's Surprise", kind = "take", future = true, depth = 2,
+          location = { kind = "outside", z = 1455, x = 39.3, y = 55.9, npc = "King Magni Bronzebeard" } },
+        { id = 4122, name = "Grark Lorkrub", kind = "take", future = true, depth = 2,
+          location = { kind = "outside", z = 1418, x = 5.8, y = 47.6, npc = "Lexlort" } },
+        { id = 4121, name = "Precarious Predicament", kind = "take", future = true, depth = 2,
+          location = { kind = "outside", z = 1428, x = 40.2, y = 34.2, npc = "Grark Lorkrub" } },
+    }
+    S.lastActions = {
+        dungeonName = "Blackrock Depths",
+        stops = stops,
+        completed = {
+            { id = 3801, name = "Dark Iron Legacy" },
+            { id = 4136, name = "Ribbly Screwspigot" },
+            { id = 4324, name = "Yuka Screwspigot" },
+            { id = 4262, name = "Overmaster Pyron" },
+            { id = 8961, name = "Three Kings of Flame" },
+            { id = 9015, name = "The Challenge" },
+            { id = 4081, name = "KILL ON SIGHT: Dark Iron Dwarves" },
+            { id = 4002, name = "The Eastern Kingdoms" },
+            { id = 4134, name = "Lost Thunderbrew Recipe" },
+        },
+        inProgress = {},
+        inside = {
+            { id = 4201, name = "The Love Potion", kind = "objective" },
+            { id = 7604, name = "A Binding Contract", kind = "take" },
+            { id = 0, name = "Ever After", kind = "objective" },
+        },
+        itemSteps = {
+            { id = 11316, name = "Dark Iron Ale Mug",
+              item = { id = 11316, name = "Dark Iron Ale Mug" },
+              forQuest = "The Good Stuff", inside = true },
+        },
+        snapshotWarnings = {},
+        counts = { completed = 9, unavailable = 10, blocked = 18, inProgress = 0,
+            stops = 7, quests = 48 },
+        notes = {},
+    }
+    S.lastForecast = { steps = locked }
+    S.lastPlan = {
+        seconds = 967,
+        origin = { z = 1453, x = 61.0, y = 49.0 },
+        stops = stops,
+        travel = {
+            [1] = {
+                { mode = "walk", text = "Walk to Passage to Deeprun Tram (Stormwind)", seconds = 17 },
+                { mode = "teleport", text = "Passage to Deeprun Tram (Stormwind)", seconds = 5 },
+                { mode = "walk", text = "Walk to Deeprun Tram", seconds = 13 },
+                { mode = "tram", text = "Take the Deeprun Tram", seconds = 130,
+                  from = { z = 1453, x = 61.0, y = 49.0 }, to = { z = 1455, x = 38.4, y = 55.4 } },
+                { mode = "walk", text = "Walk to Passage to Ironforge", seconds = 14 },
+                { mode = "teleport", text = "Passage to Ironforge", seconds = 5 },
+                { mode = "walk", text = "Walk to Ironforge", seconds = 43 },
+            },
+            [2] = {
+                { mode = "walk", text = "Walk to Kharanos", seconds = 180,
+                  from = { z = 1455, x = 38.4, y = 55.4 }, to = { z = 1426, x = 46.8, y = 52.4 } },
+            },
+            [3] = {
+                { mode = "flight", text = "Fly to Morgan's Vigil", seconds = 150,
+                  from = { z = 1426, x = 46.8, y = 52.4 }, to = { z = 1428, x = 84.7, y = 68.9 } },
+            },
+            [4] = {
+                { mode = "walk", text = "Walk to Oralius", seconds = 8,
+                  from = { z = 1428, x = 84.7, y = 68.9 }, to = { z = 1428, x = 84.6, y = 68.6 } },
+            },
+            [5] = {
+                { mode = "walk", text = "Walk to Jalinda Sprig", seconds = 9,
+                  from = { z = 1428, x = 84.6, y = 68.6 }, to = { z = 1428, x = 85.4, y = 69.9 } },
+            },
+            [6] = {
+                { mode = "walk", text = "Walk to Cyrus Therepentous", seconds = 143,
+                  from = { z = 1428, x = 85.4, y = 69.9 }, to = { z = 1428, x = 95.0, y = 31.6 } },
+            },
+            [7] = {
+                { mode = "walk", text = "Return to Morgan's Vigil", seconds = 90,
+                  from = { z = 1428, x = 95.0, y = 31.6 }, to = { z = 1428, x = 85.4, y = 69.9 } },
+                { mode = "flight", text = "Fly to Ironforge", seconds = 160,
+                  from = { z = 1428, x = 85.4, y = 69.9 }, to = { z = 1455, x = 39.3, y = 55.9 } },
+            },
+        },
+    }
+    S.lastHearth = {
+        action = "bind", zone = 1455, zoneName = "Ironforge", stopIndex = 1,
+        npc = "Royal Historian Archesonus", when = "stop", dungeon = "Blackrock Depths",
+        inn = { name = "Innkeeper Firebrew", z = 1455, x = 18.1, y = 51.5 },
+        sameZoneHands = 1, saving = 199, priced = true, stopCount = 7,
+        bindName = "Wildhammer Keep",
+    }
+end
+
+-- Screenshot-only facade override: mark stop `index` as the active journey
+-- (CurrentStop is the public seam SunkenUI and the HUD read). Everything else
+-- forwards to the addon's own routing facade; reset() restores ns.API.
+local function mockActiveJourney(index)
+    local base = realAPI and realAPI() or {}
+    local proxy = {}
+    for k, v in pairs(base) do proxy[k] = v end
+    local total = math.max(index, 7)
+    proxy.CurrentStop = function(owner)
+        if owner ~= "DungeonPreflight" then return nil, "none" end
+        local plan = ns().SunkenTemple.lastPlan
+        local stop = plan and plan.stops and plan.stops[index]
+        return {
+            index = index, total = total,
+            title = stop and stop.npc or "stop",
+            map = stop and stop.z or nil,
+            x = stop and type(stop.x) == "number" and stop.x / 100 or nil,
+            y = stop and type(stop.y) == "number" and stop.y / 100 or nil,
+        }
+    end
+    ns().API = function() return proxy end
+end
+
+local resetPanelView -- assigned after the map/card helpers (forward for reset)
+
 @beforeEach
 local function reset()
     local f = panel()
-    if f and f:IsShown() then f:Hide() end
+    if f and f:IsShown() then
+        if resetPanelView then resetPanelView() end
+        f:Hide()
+    end
+    restoreStubMap()
+    _G["GetBindLocation"] = realGetBindLocation
+    ns().API = realAPI
     ns().SunkenTemple.lastPlan, ns().SunkenTemple.lastActions,
     ns().SunkenTemple.lastForecast, ns().SunkenTemple.lastHearth = nil, nil, nil, nil
 end
@@ -179,6 +452,414 @@ local function planRenders()
     expect(hasText(panel(), "WARNINGS")).toBe(true)
 end
 
+@test("map legend uses real measured widths, even gaps, and wraps at 320px")
+local function legendGeometry()
+    mockPlan()
+    mock.slash("/dp")
+    ns().SunkenUI.Refresh()
+    expect(#mock.errors()).toBe(0)
+    local st = ns().SunkenUI.Stats()
+    local items = st.legendItems
+    expect(items).toBeTruthy()
+    expect(#items).toBe(5)
+    expect(st.legendRows).toBe(1)
+    expect(st.legendW <= 536).toBe(true)
+    local labels = { "walk", "flight", "boat / tram", "portal", "locked" }
+    local fsList = {}
+    local holder
+    for i, item in ipairs(items) do
+        expect(item.label).toBe(labels[i])
+        local fs = findVisibleFont(panel(), item.label)
+        expect(fs).toBeTruthy()
+        if fs then
+            fsList[i] = fs
+            holder = holder or fs:GetParent()
+            expect(fs:GetParent()).toBe(holder)
+            local measured = fs:GetStringWidth()
+            expect(measured > 0).toBe(true)
+            expect(math.abs(item.w - measured) <= 1).toBe(true)
+            local p, rel, relPoint, px, py = fs:GetPoint(1)
+            expect(p).toBe("LEFT")
+            expect(rel).toBe(holder)
+            expect(relPoint).toBe("TOPLEFT")
+            expect(math.abs(px - item.x) < 0.01).toBe(true)
+            local pad = type(st.mapPad) == "number" and st.mapPad or 0
+            expect(math.abs(-py - (349 + pad + item.rowY)) < 0.01).toBe(true)
+            for _, s in ipairs(item.swatches) do
+                local found
+                for _, r in ipairs({ holder:GetRegions() }) do
+                    if r.GetObjectType and r:GetObjectType() == "Texture" then
+                        local rp, rrel, _, rx, ry = r:GetPoint(1)
+                        if rp == "TOPLEFT" and rrel == holder
+                            and math.abs(rx - s.x) < 0.01
+                            and math.abs(-ry - (349 + pad + s.y)) < 0.01
+                            and math.abs(r:GetWidth() - s.w) < 0.01
+                            and math.abs(r:GetHeight() - s.h) < 0.01 then
+                            found = r
+                        end
+                    end
+                end
+                expect(found).toBeTruthy()
+                if found then
+                    local _, _, _, _, ry = found:GetPoint(1)
+                    expect(math.abs(((-ry) + found:GetHeight() / 2) - (-py)) < 0.01).toBe(true)
+                    expect(s.x >= 0 and s.x + s.w <= 536.01).toBe(true)
+                end
+            end
+        end
+        if i > 1 and items[i - 1].row == item.row then
+            expect(item.swatchX - (items[i - 1].x + items[i - 1].w)).toBe(14)
+        end
+    end
+    expect(items[4].swatchX - (items[3].x + items[3].w)).toBe(14)
+    for i = 2, #items do
+        local prev = items[i - 1]
+        local pfs = fsList[i - 1]
+        if pfs and prev.row == items[i].row then
+            local gap = items[i].swatchX - (prev.x + pfs:GetStringWidth())
+            expect(gap >= 14 - 0.01 and gap <= 15 + 0.01).toBe(true)
+        end
+    end
+
+    -- Minimized at the 320px minimum width: wrap rows, grow the viewport.
+    local function findCanvas()
+        local function walk(f)
+            if f.GetScript then
+                local ok, script = pcall(f.GetScript, f, "OnMouseWheel")
+                local okDown, down = pcall(f.GetScript, f, "OnMouseDown")
+                if ok and script and okDown and down and f.GetWidth
+                    and f:GetWidth() == 536 and f.GetHeight and f:GetHeight() == 338 then
+                    return f
+                end
+            end
+            if f.GetChildren then
+                for _, c in ipairs({ f:GetChildren() }) do
+                    local hit = walk(c)
+                    if hit then return hit end
+                end
+            end
+        end
+        return walk(panel())
+    end
+    local canvas = findCanvas()
+    expect(canvas).toBeTruthy()
+    if canvas then
+        ns().SunkenUI.ToggleMinimized()
+        expect(ns().SunkenUI.Minimized()).toBe(true)
+        mock.setModifiers({ ctrl = true })
+        for _ = 1, 12 do
+            if panel():GetWidth() <= 336 then break end
+            mock.wheel(canvas, -1)
+        end
+        mock.setModifiers({})
+        ns().SunkenUI.Refresh()
+        expect(#mock.errors()).toBe(0)
+        local mini = ns().SunkenUI.Stats()
+        expect(mini.legendRows >= 2).toBe(true)
+        expect(mini.legendW <= 320.01).toBe(true)
+        expect(panel():GetWidth()).toBe(336)
+        local miniItems = mini.legendItems
+        expect(#miniItems).toBe(5)
+        for i, item in ipairs(miniItems) do
+            expect(item.x + item.w <= 320.01).toBe(true)
+            if i > 1 and miniItems[i - 1].row == item.row then
+                expect(item.swatchX - (miniItems[i - 1].x + miniItems[i - 1].w)).toBe(14)
+            end
+        end
+        local walkFs = findVisibleFont(panel(), "walk")
+        expect(walkFs).toBeTruthy()
+        if walkFs then
+            local holderM = walkFs:GetParent()
+            local scrollM = holderM:GetParent()
+            expect(scrollM:GetHeight() >= 338 + 46 + 18).toBe(true)
+            for _, item in ipairs(miniItems) do
+                local fs = findVisibleFont(panel(), item.label)
+                expect(fs).toBeTruthy()
+                if fs then
+                    local p, _, _, px, py = fs:GetPoint(1)
+                    expect(p).toBe("LEFT")
+                    expect(px >= 28 - 0.01 and px + fs:GetStringWidth() <= 320.01).toBe(true)
+                    expect((-py) + fs:GetHeight() / 2 <= scrollM:GetHeight() + 0.01).toBe(true)
+                end
+            end
+            local hint = findVisibleFontLike(panel(), "Wheel to zoom")
+            expect(hint).toBeTruthy()
+            if hint then
+                local p, rel, _, px = hint:GetPoint(1)
+                expect(p).toBe("LEFT")
+                expect(rel).toBe(holderM)
+                expect(px >= 0 and px + hint:GetStringWidth() <= 320.01).toBe(true)
+            end
+        end
+        mock.setModifiers({ ctrl = true })
+        for _ = 1, 12 do
+            if panel():GetWidth() >= 552 then break end
+            mock.wheel(canvas, 1)
+        end
+        mock.setModifiers({})
+        ns().SunkenUI.ToggleMinimized()
+        expect(ns().SunkenUI.Minimized()).toBe(false)
+        expect(panel():GetWidth()).toBe(960)
+        local db = _G["DungeonPreflightDB"]
+        if type(db) == "table" and type(db.ui) == "table" then db.ui.minW = nil end
+        ns().SunkenUI.Refresh()
+        expect(#mock.errors()).toBe(0)
+    end
+end
+
+@test("clear map keeps the YOU pill at its lower-left default with dot clearance")
+local function clearYouPillDefault()
+    mockPlan()
+    mock.slash("/dp")
+    mapInfos[1498] = { mapID = 1498, name = "Open Field", mapType = 2,
+        parentMapID = 1450, flags = 0 }
+    mapRects[1498] = { 0.62, 0.66, 0.80, 0.84 }
+    -- The panel falls back to the plan origin when PlayerSpot is absent; put
+    -- that origin in the open field so the YOU label has a clear default slot.
+    local savedOrigin = ns().SunkenTemple.lastPlan.origin
+    ns().SunkenTemple.lastPlan.origin = { z = 1498, x = 50, y = 50 }
+    ns().SunkenUI.Refresh()
+    expect(#mock.errors()).toBe(0)
+    local st = ns().SunkenUI.Stats()
+    local cue = ns().SunkenUI.MapCue()
+    expect(st.markerPill ~= nil).toBe(true)
+    if st.markerPill then
+        expect(st.markerPill.side).toBe("ll")
+        expect(cue.free).toBe(true)
+        expect(cue.score >= 2).toBe(true)
+        expect(st.markerPill.x >= 4).toBe(true)
+        expect(st.markerPill.y >= 4).toBe(true)
+        expect(st.markerPill.x + st.markerPill.w <= 532).toBe(true)
+        expect(st.markerPill.y + st.markerPill.h <= 334).toBe(true)
+    end
+    -- Restore the shared client for the later screenshot/hero tests.
+    ns().SunkenTemple.lastPlan.origin = savedOrigin
+    ns().SunkenUI.Refresh()
+    expect(#mock.errors()).toBe(0)
+end
+
+@test("zoomed/offscreen route endpoints keep a clipped visible leg in the emulator")
+local function offscreenClippedLeg()
+    mockPlan()
+    mock.slash("/dp")
+    -- 0..1 world canvas + a far same-top zone whose point projects far off
+    -- the right edge; the visible stop-to-far boat leg must still draw its
+    -- clipped span, while the far stop's badge/edge icon stay hidden.
+    mapInfos[2000] = { mapID = 2000, name = "Test Canvas", mapType = 2,
+        parentMapID = 1451, flags = 0 }
+    worldRects[2000] = { 0.0, 1.0, 0.0, 1.0 }
+    mapInfos[2003] = { mapID = 2003, name = "Far Zone", mapType = 2,
+        parentMapID = 1451, flags = 0 }
+    worldRects[2003] = { 0.90, 1.00, 0.50, 0.60 }
+    local center = { z = 2000, x = 50, y = 50, npc = "Centre Stop",
+        actions = { "objective: Centre Stop" }, questIDs = { 9001 } }
+    local far = { z = 2003, x = 50, y = 50, npc = "Far Stop",
+        actions = { "objective: Far Stop" }, questIDs = { 9002 } }
+    ns().SunkenTemple.lastActions = { dungeonName = "Sunken Temple",
+        stops = { center, far }, completed = {}, inProgress = {}, inside = {},
+        itemSteps = {}, snapshotWarnings = {},
+        counts = { completed = 0, unavailable = 0, blocked = 0, inProgress = 0,
+            stops = 2, quests = 2 }, notes = {} }
+    ns().SunkenTemple.lastForecast = { steps = {} }
+    ns().SunkenTemple.lastPlan = { seconds = 900,
+        origin = { z = 2000, x = 50, y = 45 }, stops = { center, far },
+        travel = { [2] = { { mode = "boat", text = "Boat", seconds = 60,
+            from = { z = 2000, x = 50, y = 50 },
+            to = { z = 2003, x = 50, y = 50 } } } } }
+    ns().SunkenTemple.lastHearth = nil
+    ns().PlayerSpot = nil
+    ns().SunkenUI.Refresh()
+    ns().SunkenUI.Refresh()
+    expect(#mock.errors()).toBe(0)
+    local st = ns().SunkenUI.Stats()
+    expect(#st.mapBadges).toBe(1)
+    expect(#st.mapIcons).toBe(1)
+    local function findCanvas()
+        local function walk(f)
+            if f.GetScript then
+                local ok, script = pcall(f.GetScript, f, "OnMouseWheel")
+                local okDown, down = pcall(f.GetScript, f, "OnMouseDown")
+                if ok and script and okDown and down and f.GetWidth
+                    and f:GetWidth() == 536 and f.GetHeight and f:GetHeight() == 338 then
+                    return f
+                end
+            end
+            if f.GetChildren then
+                for _, c in ipairs({ f:GetChildren() }) do
+                    local hit = walk(c)
+                    if hit then return hit end
+                end
+            end
+        end
+        return walk(panel())
+    end
+    local canvas = findCanvas()
+    expect(canvas).toBeTruthy()
+    if canvas then
+        local function boatPieces()
+            local n = 0
+            for _, r in ipairs({ canvas:GetRegions() }) do
+                if r.GetObjectType and r:GetObjectType() == "Texture" and r:IsShown() then
+                    local okW, w = pcall(function() return r:GetWidth() end)
+                    local okH, h = pcall(function() return r:GetHeight() end)
+                    local okR, rot = false, nil
+                    if r.GetRotation then
+                        okR, rot = pcall(function() return r:GetRotation() end)
+                    end
+                    if okW and okH and okR and type(w) == "number" and type(h) == "number"
+                        and h > 2.5 and h < 3.5 and w < 400 then
+                        n = n + 1
+                    end
+                end
+            end
+            return n
+        end
+        expect(boatPieces() > 0).toBe(true)
+        local regionsBefore = #canvas:GetRegions()
+        for _ = 1, 3 do ns().SunkenUI.Refresh() end
+        expect(#mock.errors()).toBe(0)
+        expect(#canvas:GetRegions()).toBe(regionsBefore)
+        -- Both far-zone endpoints outside the card: no route boat textures.
+        ns().SunkenTemple.lastPlan.stops = { far, far }
+        ns().SunkenTemple.lastActions.stops = { far, far }
+        ns().SunkenTemple.lastPlan.travel = { [2] = { { mode = "boat",
+            text = "Boat", seconds = 60, from = { z = 2003, x = 10, y = 50 },
+            to = { z = 2003, x = 90, y = 50 } } } }
+        ns().SunkenUI.Refresh()
+        ns().SunkenUI.Refresh()
+        expect(#mock.errors()).toBe(0)
+        expect(boatPieces()).toBe(0)
+        expect(#ns().SunkenUI.Stats().mapBadges).toBe(0)
+    end
+    ns().PlayerSpot = nil
+    ns().SunkenTemple.lastPlan, ns().SunkenTemple.lastActions,
+    ns().SunkenTemple.lastForecast, ns().SunkenTemple.lastHearth = nil, nil, nil, nil
+    ns().SunkenUI.Refresh()
+    expect(#mock.errors()).toBe(0)
+end
+
+@test("overlapping map badges separate and carry objective tooltip payloads")
+local function separatedBadgeTooltips()
+    mockPlan()
+    mock.slash("/dp")
+    local shared1 = { z = 1444, x = 48.4, y = 50.2, npc = "Crowded Giver",
+        substeps = { { id = 1, kind = "take", label = "First shared objective" },
+            { id = 2, kind = "handin", label = "Second shared objective" } },
+        actions = { "fallback action one", "fallback action two" }, questIDs = { 9101 } }
+    local shared2 = { z = 1444, x = 48.4, y = 50.2, npc = "Second Giver",
+        actions = { "Only action objective" }, questIDs = { 9102 } }
+    ns().SunkenTemple.lastPlan.stops = { shared1, shared2 }
+    ns().SunkenTemple.lastPlan.travel = {}
+    ns().SunkenTemple.lastActions.stops = { shared1, shared2 }
+    ns().SunkenTemple.lastActions.counts = { completed = 0, stops = 2, quests = 2 }
+    ns().SunkenTemple.lastForecast = { steps = {
+        { id = 6, name = "Locked Chain Quest", kind = "take", future = true, depth = 2,
+          location = { kind = "outside", z = 1425, x = 60, y = 70, npc = "Locked Giver" } },
+    } }
+    ns().PlayerSpot = nil
+    ns().SunkenUI.Refresh()
+    ns().SunkenUI.Refresh()
+    expect(#mock.errors()).toBe(0)
+    local st = ns().SunkenUI.Stats()
+    expect(#st.mapBadges).toBe(2)
+    local dim, cur = st.mapBadges[1], st.mapBadges[2]
+    expect(cur.current).toBe(true)
+    expect(dim.current).toBe(false)
+    -- True anchor coordinates are preserved for every badge.
+    expect(math.abs(dim.x - cur.x) < 0.01 and math.abs(dim.y - cur.y) < 0.01).toBe(true)
+    -- Display coordinates are separated and the current badge stays at the anchor.
+    local ddx, ddy = cur.dx - dim.dx, cur.dy - dim.dy
+    expect(math.sqrt(ddx * ddx + ddy * ddy) >= 20 + 16 + 2 - 0.01).toBe(true)
+    expect(math.abs(cur.dx - cur.x) < 0.01 and math.abs(cur.dy - cur.y) < 0.01).toBe(true)
+    expect(dim.displaced).toBe(true)
+    expect(st.mapAnchors == 1 and st.mapLeaders == 1).toBe(true)
+    local layout = ns().SunkenUI.MapLayout()
+    expect(layout and layout.badges and #layout.badges).toBe(2)
+    local byLabel = {}
+    for _, b in ipairs(layout.badges) do byLabel[b.label] = b end
+    local function tipText(tip)
+        local out = { tip.title }
+        for _, ln in ipairs(tip.lines) do out[#out + 1] = ln.text end
+        return table.concat(out, "\n")
+    end
+    local t1 = tipText(byLabel[1].tip)
+    expect(t1:find("First shared objective", 1, true) ~= nil).toBe(true)
+    expect(t1:find("Second shared objective", 1, true) ~= nil).toBe(true)
+    expect(t1:find("fallback action one", 1, true) == nil).toBe(true)
+    expect(t1:find("Current step", 1, true) ~= nil).toBe(true)
+    expect(t1:find("Crowded Giver", 1, true) ~= nil).toBe(true)
+    local t2 = tipText(byLabel[2].tip)
+    expect(t2:find("Only action objective", 1, true) ~= nil).toBe(true)
+    expect(t2:find("Upcoming step", 1, true) ~= nil).toBe(true)
+    expect(t2:find("Second Giver", 1, true) ~= nil).toBe(true)
+    expect(layout.locked and #layout.locked == 1).toBe(true)
+    if layout.locked and layout.locked[1] then
+        local tl = tipText(layout.locked[1].tip)
+        expect(tl:find("Locked", 1, true) ~= nil).toBe(true)
+        expect(tl:find("Locked Chain Quest", 1, true) ~= nil).toBe(true)
+        expect(tl:find("Locked Giver", 1, true) ~= nil).toBe(true)
+    end
+    -- Deterministic across repeated renders with no frame growth.
+    local dx0, dy0 = dim.dx, dim.dy
+    ns().SunkenUI.Refresh()
+    ns().SunkenUI.Refresh()
+    expect(#mock.errors()).toBe(0)
+    local st2 = ns().SunkenUI.Stats()
+    local dim2
+    for _, b in ipairs(st2.mapBadges) do if b.label == 2 then dim2 = b end end
+    expect(dim2 and math.abs(dim2.dx - dx0) < 0.01 and math.abs(dim2.dy - dy0) < 0.01).toBe(true)
+    -- Restore state for the tests that follow.
+    ns().PlayerSpot = nil
+    ns().SunkenTemple.lastPlan, ns().SunkenTemple.lastActions, ns().SunkenTemple.lastForecast,
+    ns().SunkenTemple.lastHearth = nil, nil, nil, nil
+    ns().SunkenUI.Refresh()
+    expect(#mock.errors()).toBe(0)
+end
+
+@test("header title stays left-aligned and ellipsis-fits long UTF-8 dungeon names")
+local function headerTitleFit()
+    mockPlan()
+    mock.slash("/dp")
+    ns().SunkenUI.Refresh()
+    expect(#mock.errors()).toBe(0)
+    local normal = findVisibleFont(panel(), "Sunken Temple")
+    expect(normal).toBeTruthy()
+    if normal then
+        expect(normal:GetJustifyH()).toBe("LEFT")
+        expect(normal:GetWidth()).toBe(800)
+        expect(normal:GetStringWidth() <= 800).toBe(true)
+    end
+    local prevDungeon = ns().SunkenTemple.currentDungeon
+    local longName = string.rep(
+        "The Extremely Long Sunken Temple of the Atal'ai \226\128\148 Caf\195\169 "
+        .. "\195\156berland \195\177and\195\186 ", 4)
+    ns().SunkenTemple.currentDungeon = longName
+    ns().SunkenUI.Refresh()
+    expect(#mock.errors()).toBe(0)
+    local title = findVisibleFontLike(panel(), "The Extremely Long Sunken")
+    expect(title).toBeTruthy()
+    if title then
+        local txt = title:GetText()
+        expect(title:GetJustifyH()).toBe("LEFT")
+        expect(title:GetWidth()).toBe(800)
+        expect(txt ~= longName and #txt < #longName).toBe(true)
+        expect(txt:sub(-3) == "\226\128\166").toBe(true)
+        expect(isValidUtf8(txt)).toBe(true)
+        local measured = title:GetStringWidth()
+        expect(measured > 400 and measured <= 800).toBe(true)
+        expect(title:GetNumLines()).toBe(1)
+    end
+    -- Restore the shared client's state for the following tests.
+    ns().SunkenTemple.currentDungeon = prevDungeon
+    ns().SunkenUI.Refresh()
+    expect(#mock.errors()).toBe(0)
+    local restored = findVisibleFont(panel(), prevDungeon)
+    expect(restored).toBeTruthy()
+    expect(restored:GetJustifyH()).toBe("LEFT")
+    local p = panel()
+    if p and p:IsShown() then p:Hide() end
+end
+
 local function clearDungeonAndPlan()
     ns().SunkenTemple.lastPlan, ns().SunkenTemple.lastActions,
     ns().SunkenTemple.lastForecast, ns().SunkenTemple.lastHearth = nil, nil, nil, nil
@@ -199,6 +880,61 @@ local function restoreRealMap()
     end
 end
 
+local function findMapCanvas()
+    local function walk(f)
+        if f.GetScript then
+            local ok, script = pcall(f.GetScript, f, "OnMouseWheel")
+            local okDown, down = pcall(f.GetScript, f, "OnMouseDown")
+            if ok and script and okDown and down and f.GetWidth and f.GetHeight then
+                if f:GetWidth() == 536 and f:GetHeight() == 338 then return f end
+            end
+        end
+        if f.GetChildren then
+            for _, c in ipairs({ f:GetChildren() }) do
+                local hit = walk(c)
+                if hit then return hit end
+            end
+        end
+    end
+    return walk(panel())
+end
+
+local function findQrButton(root, label)
+    local found
+    local function walk(f)
+        if found then return end
+        if f.qrText == label then found = f end
+        if f.GetChildren then
+            for _, c in ipairs({ f:GetChildren() }) do walk(c) end
+        end
+    end
+    walk(root)
+    return found
+end
+
+local function findStopCard(root, dest)
+    local found
+    local function walk(f)
+        if found then return end
+        if f._qrDest == dest then found = f end
+        if f.GetChildren then
+            for _, c in ipairs({ f:GetChildren() }) do walk(c) end
+        end
+    end
+    walk(root)
+    return found
+end
+
+resetPanelView = function()
+    mock.hover(nil)
+    local p = panel()
+    if not (p and p:IsShown()) then return end
+    local rz = findQrButton(p, "zoom:reset")
+    if rz and rz.IsShown and rz:IsShown() and rz.IsVisible and rz:IsVisible() then
+        mock.click(rz)
+    end
+end
+
 @test("empty state: no dungeon selected shows the Pick a dungeon hero")
 local function heroNoDungeon()
     clearDungeonAndPlan()
@@ -207,8 +943,536 @@ local function heroNoDungeon()
     expect(#mock.errors()).toBe(0)
     expect(hasText(panel(), "Pick a dungeon")).toBe(true)
     expect(hasText(panel(), "Open Dungeon Journal")).toBe(true)
+    expect(hasText(panel(), "Open the Dungeon Journal, choose a dungeon, then click the Dungeon Preflight logo button. In Preflight, press Plan pickups to build a route.")).toBe(true)
+    local body = findVisibleFont(panel(), "Open the Dungeon Journal, choose a dungeon, then click the Dungeon Preflight logo button. In Preflight, press Plan pickups to build a route.")
+    expect(body).toBeTruthy()
+    if body then
+        expect(body:GetWidth()).toBe(574)
+        expect(body:GetNumLines()).toBe(2)
+        -- two wrapped lines (~30px) leave the CTA at y=413 clear
+        expect(body:GetHeight() <= 34).toBe(true)
+    end
+    expect(hasText(panel(), "gold")).toBe(false)
+    expect(hasText(panel(), "in its header")).toBe(false)
+    expect(hasText(panel(), "plan and preview")).toBe(false)
+    expect(countText(panel(), "Open Dungeon Journal")).toBe(1)
+    expect(hasText(panel(), "Go pickups")).toBe(false)
+    expect(hasText(panel(), "Go hand-ins")).toBe(false)
+    expect(hasText(panel(), "Cancel journey")).toBe(false)
     expect(hasText(panel(), "No plan yet")).toBe(false)
     expect(hasText(panel(), "HEARTHSTONE")).toBe(false)
+end
+
+@test("panel titlebars show the loaded addon version and center the map group")
+local function versionAndCenteredMap()
+    local ca = _G["C_AddOns"]
+    local tocVersion
+    if type(ca) == "table" and type(ca.GetAddOnMetadata) == "function" then
+        tocVersion = ca.GetAddOnMetadata("DungeonPreflight", "Version")
+    end
+    if not tocVersion and type(_G["GetAddOnMetadata"]) == "function" then
+        tocVersion = _G["GetAddOnMetadata"]("DungeonPreflight", "Version")
+    end
+    expect(type(tocVersion)).toBe("string")
+    expect(#tocVersion > 0).toBe(true)
+
+    mockPlan()
+    mock.slash("/dp")
+    ns().SunkenUI.Refresh()
+    expect(#mock.errors()).toBe(0)
+    local version = findVisibleFont(panel(), tocVersion)
+    expect(version).toBeTruthy()
+    if version then
+        local p, rel, relPoint, px, py = version:GetPoint(1)
+        expect(p).toBe("TOPLEFT")
+        expect(rel).toBe(panel())
+        expect(relPoint).toBe("TOPLEFT")
+        expect(py).toBe(-12)
+        expect(version:GetJustifyH()).toBe("LEFT")
+        expect(version:GetStringWidth() <= version:GetWidth() + 1).toBe(true)
+        local brand = findVisibleFont(panel(), "DUNGEON PREFLIGHT")
+        expect(brand).toBeTruthy()
+        if brand then
+            expect(px >= 62 + brand:GetStringWidth() + 8).toBe(true)
+        end
+        expect(px + version:GetWidth() <= 862).toBe(true)
+        expect(version:GetStringWidth() >= 4).toBe(true)
+    end
+    expect(findVisibleFont(panel(), "Sunken Temple")).toBeTruthy()
+
+    -- Map group (card + legend + hint) is balanced inside the visible viewport.
+    local st = ns().SunkenUI.Stats()
+    expect(type(st.mapPad)).toBe("number")
+    expect(st.mapPad > 0).toBe(true)
+    local function findCanvas()
+        local function walk(f)
+            if f.GetScript then
+                local ok, script = pcall(f.GetScript, f, "OnMouseWheel")
+                local okDown, down = pcall(f.GetScript, f, "OnMouseDown")
+                if ok and script and okDown and down and f.GetWidth and f.GetHeight then
+                    local w = f:GetWidth()
+                    local h = f:GetHeight()
+                    if w == 536 and h == 338 then return f end
+                end
+            end
+            if f.GetChildren then
+                for _, c in ipairs({ f:GetChildren() }) do
+                    local hit = walk(c)
+                    if hit then return hit end
+                end
+            end
+        end
+        return walk(panel())
+    end
+    local canvas = findCanvas()
+    expect(canvas).toBeTruthy()
+    local hint = findVisibleFontLike(panel(), "Wheel to zoom")
+    expect(hint).toBeTruthy()
+    if canvas and hint then
+        local _, _, _, cpx, cpy = canvas:GetPoint(1)
+        expect(math.abs(cpx) < 0.01).toBe(true)
+        expect(math.abs(-cpy - st.mapPad) < 0.01).toBe(true)
+        local holder = hint:GetParent()
+        local scroll = holder and holder:GetParent()
+        expect(holder and scroll).toBeTruthy()
+        local _, _, _, _, hpy = hint:GetPoint(1)
+        local hintBottom = -hpy + hint:GetHeight() / 2
+        local viewH = scroll:GetHeight()
+        local topGap = st.mapPad
+        local bottomGap = viewH - hintBottom
+        expect(topGap >= -0.01 and bottomGap >= -0.01).toBe(true)
+        expect(math.abs(topGap - bottomGap) <= 1.0).toBe(true)
+        expect(hint:IsVisible()).toBe(true)
+    end
+
+    -- Version remains visible in both empty (hero) states and map-only mode.
+    clearDungeonAndPlan()
+    if panel() and panel():IsShown() then panel():Hide() end
+    mock.slash("/dp")
+    ns().SunkenUI.Refresh()
+    expect(#mock.errors()).toBe(0)
+    expect(hasText(panel(), "Pick a dungeon")).toBe(true)
+    expect(findVisibleFont(panel(), tocVersion)).toBeTruthy()
+    ns().SunkenTemple.SetDungeon("Sunken Temple")
+    ns().SunkenUI.Refresh()
+    expect(#mock.errors()).toBe(0)
+    expect(hasText(panel(), "No plan yet")).toBe(true)
+    expect(findVisibleFont(panel(), tocVersion)).toBeTruthy()
+
+    mockPlan()
+    ns().SunkenUI.Refresh()
+    ns().SunkenUI.ToggleMinimized()
+    ns().SunkenUI.Refresh()
+    expect(#mock.errors()).toBe(0)
+    expect(ns().SunkenUI.Minimized()).toBe(true)
+    local minVersion = findVisibleFont(panel(), tocVersion)
+    expect(minVersion).toBeTruthy()
+    local minLabel = findVisibleFontLike(panel(), "Dungeon Preflight - ")
+    expect(minLabel).toBeTruthy()
+    if minVersion and minLabel then
+        expect(minVersion:GetJustifyH()).toBe("RIGHT")
+        expect(minLabel:GetJustifyH()).toBe("LEFT")
+        local p, _, rp, px = minVersion:GetPoint(1)
+        expect(p).toBe("RIGHT")
+        expect(rp).toBe("RIGHT")
+        expect(px).toBe(-4)
+        local parent = minVersion:GetParent()
+        expect(parent).toBeTruthy()
+        if parent then
+            local lx = select(4, minLabel:GetPoint(1))
+            local labelRight = lx + minLabel:GetWidth()
+            local versionLeft = parent:GetWidth() - 4 - minVersion:GetWidth()
+            expect(labelRight <= versionLeft - 2).toBe(true)
+        end
+    end
+    local prevDungeon = ns().SunkenTemple.currentDungeon
+    ns().SunkenTemple.currentDungeon = string.rep(
+        "The Extremely Long Sunken Temple of the Atal'ai ", 3)
+    ns().SunkenUI.Refresh()
+    expect(#mock.errors()).toBe(0)
+    expect(findVisibleFont(panel(), tocVersion)).toBeTruthy()
+    local longLabel = findVisibleFontLike(panel(), "Dungeon Preflight - ")
+    expect(longLabel).toBeTruthy()
+    if longLabel then
+        local txt = longLabel:GetText()
+        expect(txt:sub(-3) == "\226\128\166").toBe(true)
+        expect(txt:find("Dungeon Preflight - ", 1, true) ~= nil).toBe(true)
+    end
+    ns().SunkenTemple.currentDungeon = prevDungeon
+    ns().SunkenUI.ToggleMinimized()
+    expect(ns().SunkenUI.Minimized()).toBe(false)
+    ns().SunkenTemple.lastPlan, ns().SunkenTemple.lastActions,
+    ns().SunkenTemple.lastForecast, ns().SunkenTemple.lastHearth = nil, nil, nil, nil
+    ns().SunkenUI.Refresh()
+    expect(#mock.errors()).toBe(0)
+    local p = panel()
+    if p and p:IsShown() then p:Hide() end
+end
+
+@test("minimize control retired; full panel close, Toggle and saved state open full")
+local function minimizeControlRetired()
+    mockPlan()
+    mock.slash("/dp")
+    ns().SunkenUI.Refresh()
+    expect(#mock.errors()).toBe(0)
+    local function findButtonByQr(root, label)
+        local found
+        local function walk(f)
+            if found then return end
+            if f.qrText == label then found = f end
+            if f.GetChildren then
+                for _, c in ipairs({ f:GetChildren() }) do walk(c) end
+            end
+        end
+        walk(root)
+        return found
+    end
+    expect(ns().SunkenUI.IsOpen()).toBe(true)
+    expect(ns().SunkenUI.Minimized()).toBe(false)
+    expect(panel():GetWidth()).toBe(960)
+    expect(panel():GetHeight()).toBe(560)
+    expect(findButtonByQr(panel(), "minimize")).toBe(nil)
+    local closeBtn = findButtonByQr(panel(), "close")
+    expect(closeBtn).toBeTruthy()
+    if closeBtn then
+        expect(closeBtn:IsShown()).toBe(true)
+        mock.click(closeBtn)
+    end
+    expect(#mock.errors()).toBe(0)
+    expect(panel():IsShown()).toBe(false)
+    expect(ns().SunkenUI.IsOpen()).toBe(false)
+
+    ns().SunkenUI.Toggle()
+    expect(panel():IsShown()).toBe(true)
+    expect(ns().SunkenUI.Minimized()).toBe(false)
+    expect(panel():GetWidth()).toBe(960)
+    expect(findButtonByQr(panel(), "minimize")).toBe(nil)
+
+    ns().SunkenUI.ToggleMinimized()
+    expect(ns().SunkenUI.Minimized()).toBe(true)
+    expect(panel():GetWidth() < 960).toBe(true)
+    ns().SunkenUI.Toggle()
+    expect(panel():IsShown()).toBe(false)
+    -- A legacy saved-minimized flag must not force a normal open minimized.
+    local db = _G["DungeonPreflightDB"]
+    if type(db) == "table" then
+        db.ui = db.ui or {}
+        db.ui.minimized = true
+        db.ui.minW = 320
+    end
+    ns().SunkenUI.Toggle()
+    expect(#mock.errors()).toBe(0)
+    expect(panel():IsShown()).toBe(true)
+    expect(ns().SunkenUI.Minimized()).toBe(false)
+    expect(panel():GetWidth()).toBe(960)
+    expect(panel():GetHeight()).toBe(560)
+    expect(findButtonByQr(panel(), "minimize")).toBe(nil)
+    expect(findButtonByQr(panel(), "close")).toBeTruthy()
+    if type(db) == "table" and type(db.ui) == "table" then
+        db.ui.minimized = nil
+        db.ui.minW = nil
+    end
+
+    ns().SunkenUI.ToggleMinimized()
+    expect(ns().SunkenUI.Minimized()).toBe(true)
+    ns().SunkenUI.Open()
+    expect(ns().SunkenUI.Minimized()).toBe(false)
+    expect(panel():GetWidth()).toBe(960)
+    expect(#mock.errors()).toBe(0)
+    local p = panel()
+    if p and p:IsShown() then p:Hide() end
+end
+
+@test("map hover takes hidden foreign tooltip and never steals visible foreign tooltip")
+local function tooltipForeignOwner()
+    mockPlan()
+    mock.slash("/dp")
+    ns().SunkenUI.Refresh()
+    expect(#mock.errors()).toBe(0)
+    local function findCanvas()
+        local found
+        local function walk(f)
+            if found then return end
+            if f.GetScript then
+                local ok, wheel = pcall(f.GetScript, f, "OnMouseWheel")
+                local ok2, down = pcall(f.GetScript, f, "OnMouseDown")
+                if ok and wheel and ok2 and down and f.GetWidth and f.GetHeight then
+                    local w = f:GetWidth()
+                    local h = f:GetHeight()
+                    if w == 536 and h == 338 then found = f end
+                end
+            end
+            if f.GetChildren then
+                for _, c in ipairs({ f:GetChildren() }) do walk(c) end
+            end
+        end
+        walk(panel())
+        return found
+    end
+    local canvas = findCanvas()
+    expect(canvas).toBeTruthy()
+    if not canvas then return end
+    local other = CreateFrame("Frame", nil, UIParent)
+    other:SetSize(20, 20)
+    GameTooltip:SetOwner(other, "ANCHOR_RIGHT")
+    GameTooltip:SetText("Foreign visible")
+    GameTooltip:Show()
+    mock.hover(canvas)
+    mock.advanceTime(0.3)
+    expect(GameTooltip:IsShown()).toBe(true)
+    expect(GameTooltip:GetOwner() == other).toBe(true)
+    local title = _G["GameTooltipTextLeft1"] and _G["GameTooltipTextLeft1"]:GetText() or ""
+    expect(title == "Foreign visible").toBe(true)
+    mock.hover(nil)
+    mock.advanceTime(0.2)
+    expect(GameTooltip:IsShown()).toBe(true)
+    expect(GameTooltip:GetOwner() == other).toBe(true)
+    GameTooltip:Hide()
+    expect(GameTooltip:IsShown()).toBe(false)
+    expect(GameTooltip:GetOwner() == other).toBe(true)
+    mock.hover(canvas)
+    mock.advanceTime(0.3)
+    expect(GameTooltip:IsShown()).toBe(true)
+    expect(GameTooltip:GetOwner() == canvas).toBe(true)
+    title = _G["GameTooltipTextLeft1"] and _G["GameTooltipTextLeft1"]:GetText() or ""
+    expect(title ~= "Foreign visible").toBe(true)
+    mock.hover(nil)
+    mock.advanceTime(0.2)
+    expect(GameTooltip:IsShown()).toBe(false)
+    -- Hidden foreign owner retained by real Hide(): map hover takes ownership.
+    GameTooltip:SetOwner(other, "ANCHOR_RIGHT")
+    GameTooltip:SetText("Hidden foreign")
+    GameTooltip:Show()
+    GameTooltip:Hide()
+    expect(GameTooltip:IsShown()).toBe(false)
+    expect(GameTooltip:GetOwner() == other).toBe(true)
+    mock.hover(canvas)
+    mock.advanceTime(0.3)
+    expect(GameTooltip:IsShown()).toBe(true)
+    expect(GameTooltip:GetOwner() == canvas).toBe(true)
+    title = _G["GameTooltipTextLeft1"] and _G["GameTooltipTextLeft1"]:GetText() or ""
+    expect(title ~= "Hidden foreign").toBe(true)
+    mock.hover(nil)
+    mock.advanceTime(0.2)
+    GameTooltip:Hide()
+    expect(#mock.errors()).toBe(0)
+    local p = panel()
+    if p and p:IsShown() then p:Hide() end
+end
+
+@test("map drag ends on leave and flushes throttled final pan")
+local function dragTermination()
+    mockPlan()
+    mock.slash("/dp")
+    ns().SunkenUI.Refresh()
+    expect(#mock.errors()).toBe(0)
+    local function findCanvas()
+        local found
+        local function walk(f)
+            if found then return end
+            if f.GetScript then
+                local ok, wheel = pcall(f.GetScript, f, "OnMouseWheel")
+                local ok2, down = pcall(f.GetScript, f, "OnMouseDown")
+                if ok and wheel and ok2 and down and f.GetWidth and f.GetHeight then
+                    local w = f:GetWidth()
+                    local h = f:GetHeight()
+                    if w == 536 and h == 338 then found = f end
+                end
+            end
+            if f.GetChildren then
+                for _, c in ipairs({ f:GetChildren() }) do walk(c) end
+            end
+        end
+        walk(panel())
+        return found
+    end
+    local function findButton(label)
+        local found
+        local function walk(f)
+            if found then return end
+            if f.qrText == label then found = f end
+            if f.GetChildren then
+                for _, c in ipairs({ f:GetChildren() }) do walk(c) end
+            end
+        end
+        walk(panel())
+        return found
+    end
+    local canvas = findCanvas()
+    expect(canvas).toBeTruthy()
+    if not canvas then return end
+    local scale = canvas:GetEffectiveScale()
+    local function abs(x, y)
+        return (canvas:GetLeft() + x) * scale, (canvas:GetTop() - y) * scale
+    end
+    mock.hover(canvas)
+    local sx, sy = abs(268, 169)
+    mock.setCursorPosition(sx, sy)
+    mock.advanceTime(0.6)
+    local z0, px0, py0 = ns().SunkenTemple.MapView()
+    mock.script(canvas, "OnMouseDown", "LeftButton")
+    local nx, ny = abs(150, 100)
+    mock.setCursorPosition(nx, ny)
+    mock.advanceFrames(1)
+    local _, px1, py1 = ns().SunkenTemple.MapView()
+    expect(px1 ~= px0 or py1 ~= py0).toBe(true)
+    mock.hover(nil)
+    mock.advanceFrames(3)
+    local _, px2, py2 = ns().SunkenTemple.MapView()
+    expect(px2 == px1 and py2 == py1).toBe(true)
+    expect(canvas:GetScript("OnUpdate")).toBe(nil)
+
+    local rz = findButton("zoom:reset")
+    expect(rz).toBeTruthy()
+    if rz then mock.click(rz) end
+    expect(#mock.errors()).toBe(0)
+    mock.hover(canvas)
+    sx, sy = abs(268, 169)
+    mock.setCursorPosition(sx, sy)
+    mock.advanceTime(0.6)
+    mock.script(canvas, "OnMouseDown", "LeftButton")
+    local m1x, m1y = abs(220, 169)
+    mock.setCursorPosition(m1x, m1y)
+    mock.advanceFrames(1, 16)
+    local _, qx1, qy1 = ns().SunkenTemple.MapView()
+    local layout1 = ns().SunkenUI.MapLayout()
+    local m2x, m2y = abs(170, 169)
+    mock.setCursorPosition(m2x, m2y)
+    mock.advanceFrames(1, 10)
+    local _, qx2, qy2 = ns().SunkenTemple.MapView()
+    expect(qx2 ~= qx1 or qy2 ~= qy1).toBe(true)
+    local layoutThrottled = ns().SunkenUI.MapLayout()
+    expect(layoutThrottled == layout1).toBe(true)
+    mock.script(canvas, "OnMouseUp", "LeftButton")
+    expect(#mock.errors()).toBe(0)
+    expect(canvas:GetScript("OnUpdate")).toBe(nil)
+    local _, qx3, qy3 = ns().SunkenTemple.MapView()
+    expect(qx3 == qx2 and qy3 == qy2).toBe(true)
+    local layoutFinal = ns().SunkenUI.MapLayout()
+    expect(layoutFinal).toBeTruthy()
+    expect(layoutFinal ~= layoutThrottled).toBe(true)
+    mock.hover(nil)
+    local p = panel()
+    if p and p:IsShown() then p:Hide() end
+end
+
+@test("full panel off-map overflow wheel reaches rows without stealing map zoom")
+local function offmapOverflowWheel()
+    mapInfos[2301] = { mapID = 2301, name = "First World", mapType = 0, parentMapID = 0, flags = 0 }
+    mapInfos[2302] = { mapID = 2302, name = "First Off Zone", mapType = 2, parentMapID = 2301, flags = 0 }
+    worldRects[2302] = { 0.1, 0.3, 0.1, 0.3 }
+    mapInfos[2311] = { mapID = 2311, name = "Second World", mapType = 0, parentMapID = 0, flags = 0 }
+    mapInfos[2312] = { mapID = 2312, name = "Second Off Zone", mapType = 2, parentMapID = 2311, flags = 0 }
+    worldRects[2312] = { 0.15, 0.35, 0.15, 0.35 }
+    mapInfos[2321] = { mapID = 2321, name = "Third World", mapType = 0, parentMapID = 0, flags = 0 }
+    mapInfos[2322] = { mapID = 2322, name = "Third Off Zone", mapType = 2, parentMapID = 2321, flags = 0 }
+    worldRects[2322] = { 0.2, 0.4, 0.2, 0.4 }
+    local function mkStop(z, x, y, npc)
+        return { z = z, x = x, y = y, npc = npc, actions = { "objective: " .. npc }, questIDs = { 9400 + z } }
+    end
+    local stops = {
+        mkStop(1444, 48.4, 50.2, "Stormwind Stop"),
+        mkStop(2302, 50, 50, "First Off Stop"),
+        mkStop(2312, 50, 50, "Second Off Stop"),
+        mkStop(2322, 50, 50, "Third Off Stop"),
+    }
+    ns().SunkenTemple.SetDungeon("Sunken Temple")
+    ns().SunkenTemple.lastActions = {
+        dungeonName = "Sunken Temple", stops = stops,
+        completed = {}, inProgress = {}, inside = {}, snapshotWarnings = {},
+        counts = { completed = 0, stops = #stops, quests = #stops },
+    }
+    ns().SunkenTemple.lastForecast = { steps = {} }
+    ns().SunkenTemple.lastPlan = { seconds = 600, origin = { z = 1444, x = 45, y = 25 },
+        stops = stops, travel = {} }
+    ns().SunkenTemple.lastHearth = nil
+    mock.slash("/dp")
+    ns().SunkenUI.Refresh()
+    expect(#mock.errors()).toBe(0)
+    local function findCanvas()
+        local found
+        local function walk(f)
+            if found then return end
+            if f.GetScript then
+                local ok, wheel = pcall(f.GetScript, f, "OnMouseWheel")
+                local ok2, down = pcall(f.GetScript, f, "OnMouseDown")
+                if ok and wheel and ok2 and down and f.GetWidth and f.GetHeight then
+                    local w = f:GetWidth()
+                    local h = f:GetHeight()
+                    if w == 536 and h == 338 then found = f end
+                end
+            end
+            if f.GetChildren then
+                for _, c in ipairs({ f:GetChildren() }) do walk(c) end
+            end
+        end
+        walk(panel())
+        return found
+    end
+    local canvas = findCanvas()
+    expect(canvas).toBeTruthy()
+    if not canvas then return end
+    local holder = canvas:GetParent()
+    local scroll = holder:GetParent()
+    expect(scroll).toBeTruthy()
+    local range = scroll:GetVerticalScrollRange()
+    expect(range > 0).toBe(true)
+    local offLabels = {}
+    local function walkLabels(f)
+        if f.GetRegions then
+            for _, r in ipairs({ f:GetRegions() }) do
+                if r.GetObjectType and r:GetObjectType() == "FontString" and r.GetText and r:IsShown() then
+                    local txt = r:GetText() or ""
+                    if txt:find("Off this map:", 1, true) then offLabels[#offLabels + 1] = r end
+                end
+            end
+        end
+        if f.GetChildren then
+            for _, c in ipairs({ f:GetChildren() }) do walkLabels(c) end
+        end
+    end
+    walkLabels(holder)
+    expect(#offLabels >= 3).toBe(true)
+    local scale = canvas:GetEffectiveScale()
+    local z0 = ns().SunkenTemple.MapView()
+    local scrollScale = scroll:GetEffectiveScale()
+    mock.setCursorPosition((scroll:GetLeft() + 20) * scrollScale,
+        (scroll:GetTop() - 380) * scrollScale)
+    local beforeV = scroll:GetVerticalScroll()
+    mock.wheel(scroll, -1)
+    local afterV = scroll:GetVerticalScroll()
+    expect(afterV > beforeV).toBe(true)
+    expect(ns().SunkenTemple.MapView() == z0).toBe(true)
+    for _ = 1, 24 do mock.wheel(scroll, -1) end
+    local maxV = scroll:GetVerticalScroll()
+    local maxRange = scroll:GetVerticalScrollRange()
+    expect(maxV > 0 and maxV <= maxRange + 0.01).toBe(true)
+    local lastLabel
+    for _, fs in ipairs(offLabels) do
+        local txt = fs:GetText() or ""
+        if txt:find("Third Off Zone", 1, true) then lastLabel = fs end
+    end
+    expect(lastLabel).toBeTruthy()
+    if lastLabel then
+        expect(lastLabel:GetBottom() >= scroll:GetBottom() - 0.5).toBe(true)
+        expect(lastLabel:GetTop() <= scroll:GetTop() + 0.5).toBe(true)
+    end
+    for _ = 1, 24 do mock.wheel(scroll, 1) end
+    expect(scroll:GetVerticalScroll() <= 0.01).toBe(true)
+    local firstLabel = offLabels[1]
+    if firstLabel then
+        expect(firstLabel:GetBottom() >= scroll:GetBottom() - 0.5).toBe(true)
+        expect(firstLabel:GetTop() <= scroll:GetTop() + 0.5).toBe(true)
+    end
+    local cx, cy = scale * (canvas:GetLeft() + 268), scale * (canvas:GetTop() - 169)
+    mock.setCursorPosition(cx, cy)
+    mock.wheel(canvas, 1)
+    local z1 = ns().SunkenTemple.MapView()
+    expect(z1 > z0).toBe(true)
+    expect(#mock.errors()).toBe(0)
+    mock.hover(nil)
+    local p = panel()
+    if p and p:IsShown() then p:Hide() end
 end
 
 @test("screenshot: empty state — no dungeon selected")
@@ -229,42 +1493,146 @@ local function heroNoPlan()
     ns().SunkenUI.Refresh()
     expect(#mock.errors()).toBe(0)
     expect(hasText(panel(), "No plan yet")).toBe(true)
-    expect(hasText(panel(), "Plan pickups")).toBe(true)
+    expect(hasText(panel(), "Press Plan pickups to route this dungeon's quests and price the travel order; full notes still print in chat.")).toBe(true)
+    local body = findVisibleFont(panel(), "Press Plan pickups to route this dungeon's quests and price the travel order; full notes still print in chat.")
+    expect(body).toBeTruthy()
+    if body then
+        expect(body:GetWidth()).toBe(574)
+        expect(body:GetNumLines()).toBe(2)
+        -- two wrapped lines (~30px) leave the CTA at y=413 clear
+        expect(body:GetHeight() <= 34).toBe(true)
+    end
+    expect(countText(panel(), "Plan pickups")).toBe(2)
     expect(hasText(panel(), "Pick a dungeon")).toBe(false)
+    expect(hasText(panel(), "gold")).toBe(false)
+    expect(hasText(panel(), "Go pickups")).toBe(false)
+    expect(hasText(panel(), "Go hand-ins")).toBe(false)
+    expect(hasText(panel(), "Cancel journey")).toBe(false)
     expect(hasText(panel(), "HEARTHSTONE")).toBe(false)
+end
+
+local function openBrdPanel(journeyIndex)
+    mockBrdPlan()
+    if journeyIndex then mockActiveJourney(journeyIndex) end
+    mock.slash("/dp")
+    restoreRealMap()
+    ns().SunkenUI.Refresh()
+    expect(#mock.errors()).toBe(0)
+end
+
+local function finishPanelShot()
+    resetPanelView()
+    local p = panel()
+    if p and p:IsShown() then p:Hide() end
+    ns().API = realAPI
+    mock.hover(nil)
+end
+
+@test("BRD mock plan renders the full route with hearthstone hint and status chips")
+local function brdPlanRenders()
+    openBrdPanel()
+    expect(hasText(panel(), "Blackrock Depths")).toBe(true)
+    expect(hasText(panel(), "Royal Historian Archesonus")).toBe(true)
+    expect(hasText(panel(), "The Smoldering Ruins of Thaurissan")).toBe(true)
+    expect(hasText(panel(), "HEARTHSTONE")).toBe(true)
+    expect(hasText(panel(), "SAVES 3m 19s")).toBe(true)
+    expect(hasText(panel(), "Bind your hearthstone at stop 1 (Royal Historian Archesonus) at Innkeeper Firebrew (18.1, 51.5) in Ironforge.")).toBe(true)
+    expect(hasText(panel(), "Hearthstone bound to Wildhammer Keep.")).toBe(true)
+    expect(hasText(panel(), "INSIDE BLACKROCK DEPTHS")).toBe(true)
+    expect(hasText(panel(), "7 stops")).toBe(true)
+    expect(hasText(panel(), "18 locked")).toBe(true)
+    expect(hasText(panel(), "9 done")).toBe(true)
+    expect(hasText(panel(), "10 unavailable")).toBe(true)
+    expect(#ns().SunkenUI.Stats().mapBadges).toBe(7)
+    finishPanelShot()
+    restoreStubMap()
+end
+
+@test("BRD active journey fixture marks stop 2 current")
+local function brdJourneyFixture()
+    openBrdPanel(2)
+    expect(hasText(panel(), "Current: Stop 2")).toBe(true)
+    expect(hasText(panel(), "Ragnar Thunderbrew")).toBe(true)
+    finishPanelShot()
+    restoreStubMap()
 end
 
 @test("screenshot: empty state — dungeon selected, no plan yet")
 local function shotHeroNoPlan()
     clearDungeonAndPlan()
-    ns().SunkenTemple.SetDungeon("Sunken Temple")
+    ns().SunkenTemple.SetDungeon("Blackrock Depths")
     mock.slash("/dp")
     restoreRealMap()
     ns().SunkenUI.Refresh()
     expect(panel()).toMatchScreenshot("panel-hero-no-plan")
     expect(#mock.errors()).toBe(0)
+    finishPanelShot()
 end
 
 @test("screenshot: panel with mock plan at 2560x1440 / UI scale 0.65")
 local function shot()
-    mockPlan()
-    mock.slash("/dp")
-    if type(realC_Map.GetMapInfo) == "function" then
-        C_Map.GetMapInfo = realC_Map.GetMapInfo
-        C_Map.GetMapRectOnMap = realC_Map.GetMapRectOnMap
-        C_Map.GetMapArtLayers = realC_Map.GetMapArtLayers
-        C_Map.GetMapArtLayerTextures = realC_Map.GetMapArtLayerTextures
-    end
-    ns().SunkenUI.Refresh()
+    openBrdPanel()
     expect(panel()).toMatchScreenshot("panel-plan")
     expect(#mock.errors()).toBe(0)
+    finishPanelShot()
 end
 
-@test("DJ entry tile replaces DJ4's route button and shows the new-user tutorial")
-local function djEntryTile()
+@test("screenshot: BRD active journey with stop 1 as current")
+local function shotBrdJourney()
+    openBrdPanel(1)
+    expect(hasText(panel(), "Current: Stop 1")).toBe(true)
+    expect(panel()).toMatchScreenshot("panel-journey")
+    expect(#mock.errors()).toBe(0)
+    finishPanelShot()
+end
+
+@test("screenshot: BRD route map zoomed on the Eastern Kingdoms")
+local function shotBrdZoom()
+    openBrdPanel()
+    local canvas = findMapCanvas()
+    expect(canvas).toBeTruthy()
+    if canvas then
+        local scale = canvas:GetEffectiveScale()
+        local function abs(x, y)
+            return (canvas:GetLeft() + x) * scale, (canvas:GetTop() - y) * scale
+        end
+        local cx, cy = abs(392, 196)
+        mock.setCursorPosition(cx, cy)
+        for _ = 1, 7 do mock.wheel(canvas, 1) end
+        local z = ns().SunkenTemple.MapView()
+        expect(z > 4).toBe(true)
+        mock.hover(nil)
+        mock.setCursorPosition(0, 0)
+    end
+    expect(#mock.errors()).toBe(0)
+    expect(panel()).toMatchScreenshot("panel-route-zoom")
+    expect(#mock.errors()).toBe(0)
+    finishPanelShot()
+end
+
+@test("screenshot: BRD stop hover highlights its hop on the map")
+local function shotBrdHover()
+    openBrdPanel()
+    local card = findStopCard(panel(), 2)
+    expect(card).toBeTruthy()
+    if card then
+        mock.hover(card)
+        expect(#mock.errors()).toBe(0)
+    end
+    expect(panel()).toMatchScreenshot("panel-stop-hover")
+    expect(#mock.errors()).toBe(0)
+    finishPanelShot()
+end
+
+-- Self-contained DungeonJournal 4.0.x fixture (mock journal frame + our
+-- adopted logo tile and tutorial). Used by both the assertion test and the
+-- screenshot test so each starts from a fresh, independent client state.
+local function setupDJEntryFixture()
     clearDungeonAndPlan()
     local db = _G["DungeonPreflightDB"]
     if type(db) == "table" then db.djTipSeen = nil end
+    local oldJournal = _G["QrTestDJJournal"]
+    if oldJournal and oldJournal.Hide then oldJournal:Hide() end
     local journal = CreateFrame("Frame", "QrTestDJJournal", UIParent)
     journal:SetSize(470, 240)
     journal:SetPoint("CENTER", UIParent, "CENTER", 0, 80)
@@ -300,7 +1668,7 @@ local function djEntryTile()
     track:SetText("TRACK")
     local title = journal:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     title:SetPoint("TOPLEFT", questLeft, "TOPLEFT", 10, -8)
-    title:SetText("|cffffd000Deadmines|r")
+    title:SetText("|cffffd000Blackrock Depths|r")
     journal:Show()
     _G["ForeverDungeonJournalFrame"] = {
         headerPanel = journal,
@@ -310,11 +1678,13 @@ local function djEntryTile()
         IsShown = function() return journal:IsShown() end,
     }
     _G["ForeverDungeonJournal_NS"] = {
-        GetSelectedDungeon = function() return "Deadmines" end,
+        GetSelectedDungeon = function() return "Blackrock Depths" end,
         OwnFonts = function() end,
         UpdateRouteButton = function() end,
         UpdateQuestTrackButton = function() end,
     }
+    local showCalls = { n = 0 }
+    route:SetScript("OnShow", function() showCalls.n = showCalls.n + 1 end)
     mock.fireEvent("PLAYER_LOGIN")
     expect(#mock.errors()).toBe(0)
     expect(route:GetScript("OnClick")).toBe(nil)
@@ -322,6 +1692,22 @@ local function djEntryTile()
     for _, c in ipairs({ route:GetChildren() }) do
         if c.IsObjectType and c:IsObjectType("Button") then slot = c end
     end
+    expect(slot).toBeTruthy()
+    return {
+        journal = journal, questLeft = questLeft, route = route, track = track,
+        title = title, slot = slot, tip = _G["DungeonPreflightDJTutorial"],
+        showCalls = showCalls,
+    }
+end
+
+@test("DJ entry tile replaces DJ4's route button and shows the new-user tutorial")
+local function djEntryTile()
+    local fx = setupDJEntryFixture()
+    local journal, questLeft, route, track, title =
+        fx.journal, fx.questLeft, fx.route, fx.track, fx.title
+    local slot, tip, showCalls = fx.slot, fx.tip, fx.showCalls
+    expect(#mock.errors()).toBe(0)
+    expect(route:GetScript("OnClick")).toBe(nil)
     expect(slot).toBeTruthy()
     if slot then
         expect(slot:IsShown()).toBe(true)
@@ -336,21 +1722,195 @@ local function djEntryTile()
         end
     end
     expect(logo29).toBe(true)
-    local tip = _G["DungeonPreflightDJTutorial"]
     expect(tip).toBeTruthy()
     if tip then
         expect(tip:IsShown()).toBe(true)
+        expect(tip).toHaveSize(288, 100)
         expect(hasText(tip, "Plan this dungeon's quests, travel order and Hearthstone savings")).toBe(true)
         expect(hasText(tip, "Dungeon Preflight")).toBe(true)
+        -- Tutorial anchor and diamond pointer geometry are unchanged.
+        local p, rel, relPoint, px, py = tip:GetPoint(1)
+        expect(p).toBe("TOPLEFT")
+        expect(rel).toBe(slot)
+        expect(relPoint).toBe("BOTTOMLEFT")
+        expect(px).toBe(-14)
+        expect(py).toBe(-9)
+        local pointers = {}
+        for _, r in ipairs({ tip:GetRegions() }) do
+            if r.GetObjectType and r:GetObjectType() == "Texture" and r.GetRotation then
+                local ok, rot = pcall(r.GetRotation, r)
+                if ok and type(rot) == "number" and math.abs(rot - math.pi / 4) < 1e-6 then
+                    pointers[#pointers + 1] = r
+                end
+            end
+        end
+        expect(#pointers).toBe(2)
+        local outer, inner
+        for _, r in ipairs(pointers) do
+            if r:GetWidth() == 14 and r:GetHeight() == 14 then outer = r end
+            if r:GetWidth() == 11.5 and r:GetHeight() == 11.5 then inner = r end
+        end
+        expect(outer).toBeTruthy()
+        expect(inner).toBeTruthy()
+        if outer and inner then
+            local op, orel, orelPoint, ox, oy = outer:GetPoint(1)
+            expect(op).toBe("TOPLEFT")
+            expect(orel).toBe(tip)
+            expect(orelPoint).toBe("TOPLEFT")
+            expect(ox).toBe(21.5)
+            expect(oy).toBe(7)
+            local ip, irel, irelPoint, ix, iy = inner:GetPoint(1)
+            expect(ip).toBe("TOPLEFT")
+            expect(irel).toBe(tip)
+            expect(irelPoint).toBe("TOPLEFT")
+            expect(ix).toBe(22.75)
+            expect(iy).toBe(5.75)
+            expect(ox + outer:GetWidth() / 2).toBe(28.5)
+            expect(ix + inner:GetWidth() / 2).toBe(28.5)
+            expect(oy - outer:GetHeight() / 2).toBe(0)
+            expect(iy - inner:GetHeight() / 2).toBe(0)
+            expect((outer:GetWidth() - inner:GetWidth()) / 2).toBe(1.25)
+        end
+    end
+
+    -- A successful tile click selects the journal's dungeon and opens the
+    -- panel full, even if the panel was left hidden after a map-only session.
+    if slot then
+        ns().SunkenUI.ToggleMapOnly()
+        expect(ns().SunkenUI.Minimized()).toBe(true)
+        panel():Hide()
+        expect(panel():IsShown()).toBe(false)
+        mock.click(slot)
+        expect(#mock.errors()).toBe(0)
+        expect(ns().SunkenTemple.currentDungeon).toBe("Blackrock Depths")
+        expect(panel()).toBeShown()
+        expect(ns().SunkenUI.Minimized()).toBe(false)
+        expect(panel():GetWidth()).toBe(960)
+        expect(panel():GetHeight()).toBe(560)
+        if tip then expect(tip:IsShown()).toBe(false) end
+        expect(_G["DungeonPreflightDB"].djTipSeen).toBe(true)
+        -- Resync / reload-like login keeps it dismissed.
+        mock.fireEvent("PLAYER_LOGIN")
+        expect(#mock.errors()).toBe(0)
+        if tip then expect(tip:IsShown()).toBe(false) end
+
+        -- Controlled missing-selection fixture: a fresh unseen tutorial stays
+        -- visible, djTipSeen stays unset and one actionable line is printed.
+        local p = panel()
+        if p and p:IsShown() then p:Hide() end
+        _G["DungeonPreflightDB"].djTipSeen = nil
+        mock.fireEvent("PLAYER_LOGIN")
+        expect(#mock.errors()).toBe(0)
+        if tip then expect(tip:IsShown()).toBe(true) end
+        local journalNs: any = _G["ForeverDungeonJournal_NS"]
+        local realGetSelected = journalNs.GetSelectedDungeon
+        journalNs.GetSelectedDungeon = function() return nil end
+        title:SetText("|cffffd000   |r")
+        local printedBefore = #mock.printed()
+        mock.click(slot)
+        expect(#mock.errors()).toBe(0)
+        expect(panel():IsShown()).toBe(false)
+        if tip then expect(tip:IsShown()).toBe(true) end
+        expect(_G["DungeonPreflightDB"].djTipSeen).toBe(nil)
+        local lines = mock.printed()
+        expect(#lines).toBe(printedBefore + 1)
+        local msg = lines[#lines] or ""
+        expect(msg:find("no dungeon selected", 1, true) ~= nil).toBe(true)
+        expect(msg:find("Dungeon Preflight logo button", 1, true) ~= nil).toBe(true)
+        -- Restore the fixture for the screenshot golden (tutorial visible,
+        -- Blackrock Depths selected in the fake journal).
+        journalNs.GetSelectedDungeon = realGetSelected
+        title:SetText("|cffffd000Blackrock Depths|r")
+        local p2 = panel()
+        if p2 and p2:IsShown() then p2:Hide() end
+
+        -- Re-showing DJ's route button directly (no DJ update/post-hook) must
+        -- bring the slot and tutorial back and keep DJ's existing OnShow.
+        if slot and tip then
+            route:Hide()
+            expect(#mock.errors()).toBe(0)
+            expect(slot:IsShown()).toBe(false)
+            expect(tip:IsShown()).toBe(false)
+            local origBefore = showCalls.n
+            route:Show()
+            expect(#mock.errors()).toBe(0)
+            expect(showCalls.n).toBe(origBefore + 1)
+            expect(slot:IsShown()).toBe(true)
+            expect(slot:IsVisible()).toBe(true)
+            expect(tip:IsShown()).toBe(true)
+
+            -- Parent panel hidden: the slot keeps its own shown flag while
+            -- effective visibility and the tutorial follow the parent.
+            questLeft:Hide()
+            expect(#mock.errors()).toBe(0)
+            expect(slot:IsShown()).toBe(true)
+            expect(slot:IsVisible()).toBe(false)
+            expect(tip:IsShown()).toBe(false)
+            questLeft:Show()
+            expect(#mock.errors()).toBe(0)
+            expect(slot:IsVisible()).toBe(true)
+            expect(tip:IsShown()).toBe(true)
+
+            -- Flat style (ui.round=false) and missing df-round keep a drawable,
+            -- rotated two-plate pointer without forcing round back on.
+            local db: any = _G["DungeonPreflightDB"]
+            db.ui = db.ui or {}
+            local prevEnabled = ns().Round.enabled
+            db.ui.round = false
+            journalNs.UpdateRouteButton()
+            expect(#mock.errors()).toBe(0)
+            expect(ns().Round.enabled).toBe(prevEnabled)
+            local function getPointers()
+                local out = {}
+                for _, r in ipairs({ tip:GetRegions() }) do
+                    if r.GetObjectType and r:GetObjectType() == "Texture" and r.GetRotation then
+                        local ok, rot = pcall(r.GetRotation, r)
+                        if ok and type(rot) == "number" and math.abs(rot - math.pi / 4) < 1e-6 then
+                            out[#out + 1] = r
+                        end
+                    end
+                end
+                return out
+            end
+            local flatPointers = getPointers()
+            expect(#flatPointers).toBe(2)
+            for _, r in ipairs(flatPointers) do
+                expect(r:IsShown()).toBe(true)
+                expect(r:GetTexture()).toBe(nil)
+                local vr, vg, vb = r:GetVertexColor()
+                expect(math.abs(vr - 1) < 0.01 and math.abs(vg - 1) < 0.01
+                    and math.abs(vb - 1) < 0.01).toBe(true)
+            end
+            ns().Round.Reset()
+            ns().Round.available = false
+            journalNs.UpdateRouteButton()
+            expect(#mock.errors()).toBe(0)
+            expect(ns().Round.available).toBe(false)
+            local missingPointers = getPointers()
+            expect(#missingPointers).toBe(2)
+            for _, r in ipairs(missingPointers) do
+                expect(r:IsShown()).toBe(true)
+                expect(r:GetTexture()).toBe(nil)
+                local vr, vg, vb = r:GetVertexColor()
+                expect(math.abs(vr - 1) < 0.01 and math.abs(vg - 1) < 0.01
+                    and math.abs(vb - 1) < 0.01).toBe(true)
+            end
+            -- Restore the default rounded style for the screenshot golden.
+            ns().Round.Reset()
+            db.ui.round = nil
+            journalNs.UpdateRouteButton()
+            expect(#mock.errors()).toBe(0)
+        end
     end
 end
 
 @test("screenshot: DJ entry tile + tutorial bubble")
 local function shotDJ()
-    expect(_G["QrTestDJJournal"]).toMatchScreenshot("dj-entry-tile")
+    local fx = setupDJEntryFixture()
     expect(#mock.errors()).toBe(0)
-    local j = _G["QrTestDJJournal"]
-    if j then j:Hide() end
+    expect(fx.journal).toMatchScreenshot("dj-entry-tile")
+    expect(#mock.errors()).toBe(0)
+    if fx.journal and fx.journal.Hide then fx.journal:Hide() end
     _G["ForeverDungeonJournalFrame"] = nil
     _G["ForeverDungeonJournal_NS"] = nil
 end
@@ -359,5 +1919,8 @@ if not machine.clientTextures then
     skip(machine.pixelReason)(shot)
     skip(machine.pixelReason)(shotHeroNoDungeon)
     skip(machine.pixelReason)(shotHeroNoPlan)
+    skip(machine.pixelReason)(shotBrdJourney)
+    skip(machine.pixelReason)(shotBrdZoom)
+    skip(machine.pixelReason)(shotBrdHover)
     skip(machine.pixelReason)(shotDJ)
 end

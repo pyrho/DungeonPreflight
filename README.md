@@ -60,7 +60,7 @@ world map with the route plotted.*
 | Addon | Required | Notes |
 | --- | --- | --- |
 | World of Warcraft: Forever | yes | Built for the Forever client (Interface `16001`). |
-| Exehn's DungeonJournal (`ForeverDungeonJournal`) | yes | Dungeon Preflight adds a **Dungeon Preflight** button to its dungeon header and reads its dungeon data at runtime. The journal's Lua tables are internal, so a different journal version may need an adapter update. |
+| Exehn's DungeonJournal (`ForeverDungeonJournal`) | yes | Dungeon Preflight adds a **Dungeon Preflight** logo button to DungeonJournal (in the Quests panel's route slot on DJ 4.0.x, or beside **TRACK** / the journal header on older builds) and reads its dungeon data at runtime. The journal's Lua tables are internal, so a different journal version may need an adapter update. |
 | PathLab (`PathlabAPI` v3+) | no | Used for per-stop navigation when installed. |
 | EllesmereUI | no | Enables theme-aware skinning. |
 
@@ -85,8 +85,15 @@ and the old file is then ignored.
 ## Usage
 
 Open the panel with `/dp`, or open any dungeon in DungeonJournal and click the **Dungeon Preflight**
-button in its header. Selecting a different dungeon cancels any active Dungeon Preflight journey and
-clears the current plan.
+logo button to select that dungeon and open the panel. Press **Plan pickups** in the panel to build its
+route. Selecting a different dungeon cancels any active Dungeon Preflight journey and clears the
+current plan.
+
+After `/reload` or relogging, the panel restores the saved preview only and never starts a journey
+automatically: press **Go pickups** to send the route again. A PathLab goal or map pin already on the
+client is left untouched on load; pressing **Go pickups** takes it over intentionally. Saved previews
+are per character. On upgrade, an old account-wide preview is left unused and untouched in
+SavedVariables: press **Plan pickups** once to rebuild the preview.
 
 The panel lists, for the selected dungeon:
 

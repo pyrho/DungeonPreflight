@@ -16,6 +16,8 @@ lua5.1 dev/tests/questie_supplement.lua | tail -1
 lua5.1 dev/tests/chain_planner.lua | tail -1
 lua5.1 dev/tests/character_state.lua | tail -1
 lua5.1 dev/tests/journal_flow.lua | tail -1
+lua5.1 dev/tests/quest_event_freshness.lua | tail -1
+lua5.1 dev/tests/preview_store.lua | tail -1
 lua5.1 dev/tests/auto_replan.lua | tail -1
 lua5.1 dev/tests/auto_flow.lua | tail -1
 lua5.1 dev/tests/round.lua | tail -1
@@ -26,6 +28,7 @@ lua5.1 dev/tests/pathlab_nav.lua | tail -1
 lua5.1 dev/tests/travel_data.lua | tail -1
 lua5.1 dev/tests/travel_engine.lua | tail -1
 lua5.1 dev/tests/travel_context.lua | tail -1
+python3 dev/tests/shell_texture.py
 for f in DungeonPreflight/*.lua DungeonPreflight/Travel/*.lua dev/tests/*.lua; do luac5.1 -p "$f"; done
 bash /home/pyrho/projects/facteur/tools/harness/foreverrules.sh DungeonPreflight | tail -1
 # Emulated-client UI layer (dev/wowlua): real Blizzard UI, /dp click path,

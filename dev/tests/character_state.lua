@@ -173,3 +173,100 @@ local unreadableItem = assert(ns.CharacterState.Read(snapshot))
 assert(unreadableItem.itemCounts[777] == nil,
     'an unreadable item-step count remains unknown, not zero')
 print('ok   item-step prerequisite counts are read without guessing')
+
+-- Hidden/secret/throwing quest-log and character APIs fail closed instead of
+-- aborting callers or inventing an available/complete state.
+snapshot = { quests = { [1] = { id = 1 } } }
+local validActive = { { questID = 1, isComplete = false } }
+C_Item = nil
+local function freshQLog()
+    C_QuestLog = {
+        GetNumQuestLogEntries = function() return #active end,
+        GetInfo = function(i) return active[i] end,
+        IsQuestFlaggedCompleted = function(id) return done[id] or false end,
+    }
+end
+active = validActive
+freshQLog()
+C_QuestLog.GetNumQuestLogEntries = function() error('entry count exploded') end
+local e1, why1 = ns.CharacterState.Read(snapshot)
+assert(e1 == nil and why1, 'throwing quest-log entry count fails closed')
+freshQLog()
+C_QuestLog.GetInfo = function() error('entry exploded') end
+local e2, why2 = ns.CharacterState.Read(snapshot)
+assert(e2 == nil and why2, 'throwing quest-log entry read fails closed')
+freshQLog()
+C_QuestLog.IsQuestFlaggedCompleted = function() error('flag exploded') end
+local e3, why3 = ns.CharacterState.Read(snapshot)
+assert(e3 == nil and why3, 'throwing quest completion flag fails closed')
+freshQLog()
+C_QuestLog.IsComplete = function() error('complete exploded') end
+local e4, why4 = ns.CharacterState.Read(snapshot)
+assert(e4 == nil and why4, 'throwing C_QuestLog.IsComplete fails closed')
+freshQLog()
+C_QuestLog.IsComplete = function() return 'secret' end
+local prevSecret = issecretvalue
+issecretvalue = function(v) return v == 'secret' end
+local e5, why5 = ns.CharacterState.Read(snapshot)
+assert(e5 == nil and why5, 'secret C_QuestLog.IsComplete result fails closed')
+issecretvalue = function() error('secret predicate exploded') end
+local okErr, e6, why6 = pcall(ns.CharacterState.Read, snapshot)
+assert(okErr and e6 == nil and why6, 'throwing secret predicate fails closed without error')
+issecretvalue = prevSecret
+freshQLog()
+local savedUnitLevel = UnitLevel
+UnitLevel = function() error('level exploded') end
+local okL, e7, why7 = pcall(ns.CharacterState.Read, snapshot)
+assert(okL and e7 == nil and why7, 'throwing character level read fails closed')
+UnitLevel = savedUnitLevel
+freshQLog()
+C_QuestLog.IsQuestFlaggedCompleted = function() return 'secret' end
+issecretvalue = function(v) return v == 'secret' end
+local e8, why8 = ns.CharacterState.Read(snapshot)
+assert(e8 == nil and why8, 'secret quest completion flag fails closed')
+issecretvalue = prevSecret
+freshQLog()
+active = {}
+done = { [5] = true }
+snapshot.quests[5] = { id = 5, repeatable = true }
+local repeatDone = assert(ns.CharacterState.Read(snapshot))
+assert(repeatDone.quest[5] == 'unknown',
+    'a historically completed repeatable quest is still unknown until active in the log')
+active = { { questID = 5, isComplete = false } }
+local repeatActive = assert(ns.CharacterState.Read(snapshot))
+assert(repeatActive.quest[5] == 'active',
+    'an active repeatable quest is reported active from the current log')
+print('ok   invalid, missing, secret and throwing quest state fails closed; repeatable active state is read')
+
+-- Signature: deterministic digest of the addon-visible state (what the planner
+-- actually reads). The preview watch compares it to skip Actions/Forecast when
+-- an event (e.g. an objective kill counter ticking) changed nothing it reads.
+snapshot = { quests = { [1] = { id = 1, objectiveGoals = { { itemID = 301, count = 3 } } },
+    [2] = { id = 2 } } }
+active = { { questID = 1, isComplete = false } }
+done = { [2] = true }
+C_Item = { GetItemCount = function(id) return id == 301 and 1 or 0 end }
+freshQLog()
+local sigA = assert(ns.CharacterState.Signature(assert(ns.CharacterState.Read(snapshot))))
+assert(type(sigA) == 'string' or type(sigA) == 'number', 'Signature must return a digest')
+local sigSame = assert(ns.CharacterState.Signature(assert(ns.CharacterState.Read(snapshot))))
+assert(sigSame == sigA, 'unchanged state must keep the same signature')
+active[1].isComplete = true
+local sigReady = assert(ns.CharacterState.Signature(assert(ns.CharacterState.Read(snapshot))))
+assert(sigReady ~= sigA, 'a ready-to-turn-in flip must change the signature')
+active[1].isComplete = false
+C_Item.GetItemCount = function(id) return id == 301 and 3 or 0 end
+local sigItem = assert(ns.CharacterState.Signature(assert(ns.CharacterState.Read(snapshot))))
+assert(sigItem ~= sigA, 'an item count change must change the signature')
+C_Item.GetItemCount = function(id) return id == 301 and 1 or 0 end
+done[2] = false
+local sigDone = assert(ns.CharacterState.Signature(assert(ns.CharacterState.Read(snapshot))))
+assert(sigDone ~= sigA, 'a quest completion flag flip must change the signature')
+done[2] = true
+local savedSigLevel = UnitLevel
+UnitLevel = function() return 57 end
+local sigLevel = assert(ns.CharacterState.Signature(assert(ns.CharacterState.Read(snapshot))))
+UnitLevel = savedSigLevel
+assert(sigLevel ~= sigA, 'a character level change must change the signature')
+assert(ns.CharacterState.Signature(nil) == nil, 'no state must yield no signature')
+print('ok   state signature is stable for unchanged state and flips on quest, item and level changes')

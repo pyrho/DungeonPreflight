@@ -281,26 +281,38 @@ plan = function(w)
             if why == "replaced" then return suspend(w, "ownership lost: another journey replaced ours") end
             if why == "cleared" then return suspend(w, "the journey was cleared by the player") end
             if why == "cancelled" then return suspend(w, "the journey was cancelled") end
+            if why == "lost" then return suspend(w, "lost track of its own goal; start Dungeon Preflight again to resume") end
             return suspend(w, "the journey is no longer active (" .. tostring(why) .. ")")
         end
     end
 
-    local signature
-    if w.options.signature then
-        signature = w.options.signature(w.phase)
-    else
-        signature = defaultSignature()
-    end
-    if signature ~= nil then signature = tostring(signature) end
-    local key = signature and (w.phase .. "\0" .. signature) or nil
-    if key and key == w.lastSignature then
-        w.probes = 0
-        w.dirty = false
-        return   -- the quest state is already the one this route was built for
-    end
+    -- The signature read and the Begin job it may trigger share one synchronous
+    -- snapshot build (Sunken.WithReadPass clears it when this function returns).
+    local function readAndStart()
+        local signature
+        if w.options.signature then
+            signature = w.options.signature(w.phase)
+        else
+            signature = defaultSignature()
+        end
+        if signature ~= nil then signature = tostring(signature) end
+        local key = signature and (w.phase .. "\0" .. signature) or nil
+        if key and key == w.lastSignature then
+            w.probes = 0
+            w.dirty = false
+            return   -- the quest state is already the one this route was built for
+        end
 
-    w.dirty = false
-    startJob(w, key)
+        w.dirty = false
+        startJob(w, key)
+    end
+    local S = ns.SunkenTemple
+    if S and type(S.WithReadPass) == "function" then
+        local okPass, errPass = S.WithReadPass(readAndStart)
+        if not okPass then error(errPass, 0) end
+    else
+        readAndStart()
+    end
 end
 
 fire = function(w)
@@ -336,8 +348,12 @@ local function onSpfChange(w, changes)
         if w.empty and type(changes) == "table" and changes.started then
             return suspend(w, "another journey started while Dungeon Preflight was waiting")
         end
-        if A.Ended(OWNER) == "replaced" then
+        local endedAs = A.Ended(OWNER)
+        if endedAs == "replaced" then
             return suspend(w, "ownership lost: another journey replaced ours")
+        end
+        if endedAs == "lost" then
+            return suspend(w, "lost track of its own goal; start Dungeon Preflight again to resume")
         end
     end)
     if not success then suspend(w, "replan error: " .. tostring(err)) end

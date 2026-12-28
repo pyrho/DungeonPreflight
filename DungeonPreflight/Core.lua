@@ -198,11 +198,27 @@ f:RegisterEvent("ADDON_LOADED")
 f:RegisterEvent("PLAYER_LOGIN")
 f:RegisterEvent("PLAYER_ENTERING_WORLD")
 f:SetScript("OnEvent", function(_, event, arg1)
-    if event == "ADDON_LOADED" and arg1 ~= addonName then return end
+    if event == "ADDON_LOADED" then
+        if arg1 ~= addonName then
+            -- Snapshot reads are not cached across events, so a late load of
+            -- either source is already observed by the next Read. The call is
+            -- kept as an explicit invalidation seam for any active pass.
+            if (arg1 == "ForeverDungeonJournal" or arg1 == "DungeonJournal"
+                or arg1 == "QuestieDB" or arg1 == "QuestieDB_Forever" or arg1 == "Questie")
+                and ns.SunkenTemple and ns.SunkenTemple.InvalidateReadCache then
+                ns.SunkenTemple.InvalidateReadCache()
+            end
+            return
+        end
+    end
     ns.BindDB()
     if ns.SunkenTemple and ns.SunkenTemple.RestoreSaved then ns.SunkenTemple.RestoreSaved() end
     if event ~= "ADDON_LOADED" then
-        if ns.SunkenTemple and ns.SunkenTemple.AutoResume then ns.SunkenTemple.AutoResume() end
+        -- Login and every loading screen can change character context; clear
+        -- any active snapshot pass before any preview catch-up. RestoreSaved
+        -- already re-hydrated the preview above; never start a journey:
+        -- after /reload the player presses Go pickups.
+        if ns.SunkenTemple and ns.SunkenTemple.InvalidateReadCache then ns.SunkenTemple.InvalidateReadCache() end
         if ns.SunkenTemple and ns.SunkenTemple.PreviewWatch then ns.SunkenTemple.PreviewWatch() end
     end
     ns.RefreshIdentity()

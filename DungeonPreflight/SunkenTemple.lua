@@ -227,21 +227,85 @@ function Sunken.LegacyActions(snapshot, phase)
     return { stops = stops, notes = notes }
 end
 
-function Sunken.Read()
+-- Snapshot read scope. JournalData.Read + QuestieSupplement.Apply is the
+-- dominant cost of a quest-event refresh (full journal index, deep copies,
+-- supplement apply). It is NOT cached across events: QuestieDB readiness
+-- (ZoneDB/API tables materializing, corrections, transient getter errors),
+-- closure-backed journal hooks and in-place journal edits cannot be proven
+-- unchanged after the stack unwinds. Instead, a snapshot is memoised only for
+-- the duration of one synchronous change pass (Sunken.WithReadPass), so a
+-- single event/tick that reads more than once (for example a journey replan
+-- signature followed by Begin, or ReplanAndGo followed by Send) builds it
+-- once. The memo is dropped on every pass exit, so the next event or timer
+-- always rebuilds from live sources. Direct Sunken.Read() calls outside a
+-- pass always build a fresh snapshot. Character/quest/item state is read live
+-- by CharacterState on every Actions/Forecast run.
+local readPass = nil
+local readPassDepth = 0
+
+local function pack(...)
+    return { n = select("#", ...), ... }
+end
+
+local function runReadPass(fn, ...)
+    readPassDepth = readPassDepth + 1
+    if readPassDepth == 1 then readPass = nil end
+    local results = pack(pcall(fn, ...))
+    readPassDepth = readPassDepth - 1
+    if readPassDepth == 0 then readPass = nil end
+    if not results[1] then error(results[2], 0) end
+    return unpack(results, 2, results.n)
+end
+
+local function wrapReadPass(fn)
+    return function(...)
+        return runReadPass(fn, ...)
+    end
+end
+
+-- Runs fn inside one synchronous read pass; returns pcall-style ok, err, ...
+-- Used by AutoReplan so its signature read and the Begin job it triggers share
+-- one build. The memo is always cleared when fn returns or errors.
+function Sunken.WithReadPass(fn, ...)
+    if type(fn) ~= "function" then return false, "invalid read pass" end
+    return pcall(runReadPass, fn, ...)
+end
+
+-- Explicit invalidation seam (manual refresh, login/addon-load hooks). There is
+-- no cross-event cache to drop; clearing the pass memo only forces any active
+-- pass to read again.
+function Sunken.InvalidateReadCache()
+    readPass = nil
+end
+
+-- Read(force): force=true ignores any memo from the current pass.
+function Sunken.Read(force)
     if not ns.JournalData then return nil, "DungeonJournal adapter unavailable" end
     local name = Sunken.currentDungeon
     if type(name) ~= "string" or name == "" then
-        return nil, "No dungeon selected - open Dungeon Journal and press Dungeon Preflight in its header"
+        return nil, "No dungeon selected - open the Dungeon Journal, choose a dungeon, then click the Dungeon Preflight logo button"
+    end
+    if force then readPass = nil end
+    if readPassDepth > 0 and not force and readPass
+        and readPass.name == name and type(readPass.snapshot) == "table" then
+        return readPass.snapshot
     end
     local snapshot, err = ns.JournalData.Read(name)
     if not snapshot then return nil, err end
     -- Optional QuestieDB gap-filler: fills objective/pickup/hand-in locations the
     -- journal only has as free text. Never fails the plan; without QuestieDB the
-    -- snapshot is unchanged.
+    -- snapshot is unchanged. Re-evaluated on every new build so a transient or
+    -- partial supplement is retried on the next pass. Treat the returned
+    -- snapshot as read-only; it lives for at most one synchronous pass.
     local supplement = ns.QuestieSupplement
+    local cacheable = true
     if type(supplement) == "table" and type(supplement.Apply) == "function" then
         local ok, supplemented = pcall(supplement.Apply, snapshot)
         if ok and type(supplemented) == "table" then snapshot = supplemented end
+        if not ok then cacheable = false end
+    end
+    if readPassDepth > 0 and cacheable then
+        readPass = { name = name, snapshot = snapshot }
     end
     return snapshot
 end
@@ -261,15 +325,22 @@ function Sunken.DungeonList()
     return {}
 end
 
+local persistDungeonSelection, resetSessionState, ensureSession
+
 function Sunken.SetDungeon(name)
     if type(name) ~= "string" or name == "" then return false end
+    -- Resolve/hydrate the live character first: an identity switch resets the
+    -- previous character's in-memory state here without writing any record,
+    -- and a same-dungeon reselect becomes a true no-op for this character.
+    ensureSession()
     if name == Sunken.currentDungeon then return true end
     Sunken.currentDungeon = name
     -- A live watch or journey belongs to the previous dungeon; stopping it
     -- here also clears the stored plan so the panel cannot show stale stops.
     Sunken.Cancel()
-    local db = _G.DungeonPreflightDB
-    if type(db) == "table" then db.dungeon = name end
+    -- Selection is per character: the legacy account-wide db.dungeon is kept
+    -- read-only so changing dungeon on one character never changes another's.
+    persistDungeonSelection(name)
     return true
 end
 
@@ -280,83 +351,553 @@ function Sunken.Actions(snapshot, phase)
     return ns.ChainPlanner.Actions(snapshot, phase, state)
 end
 
--- True while a Dungeon Preflight journey is running (set by Send, cleared on
--- Cancel or when Nav reports the journey ended). Saved in savedState so a
--- /reload or relog can resume the journey instead of dropping it to a preview.
-local journeyActiveFlag = false
-local journeyListenerAPI
+-- In-memory journey state is per client session only: nothing about a running
+-- journey survives a /reload. Persistent state is preview-only (plan/actions/
+-- forecast/hearth plus an inert held-pickup hint); old journeyActive /
+-- journeyGoal / journeyCharacter markers are ignored and never re-persisted.
+-- After /reload the panel shows the preview and the player presses Go pickups.
+local journeyListenerOff
+-- Identity of the currently incomplete pickup group, persisted in the
+-- character's preview record as { dungeon, stable quest IDs }. Restored only
+-- as an inert preview hint to force that pending stop first while fresh
+-- pricing runs; it is never a reason to start a journey. Cleared as soon as
+-- none of its IDs is a pending take action anymore.
+local heldPickup = nil
+
+local function clearHeldPickup()
+    heldPickup = nil
+end
+
+local function cloneIDs(ids)
+    local out = {}
+    for _, id in ipairs(ids or {}) do out[#out + 1] = id end
+    return out
+end
+
+local function isSecretValue(value)
+    if type(issecretvalue) ~= "function" then return false end
+    local ok, secret = pcall(issecretvalue, value)
+    if not ok then return true end -- secret predicate failed: fail closed
+    return secret == true or (secret ~= false and secret ~= nil)
+end
+
+local function validPickupID(id)
+    if isSecretValue(id) then return false end
+    return type(id) == "number" and id == id and id % 1 == 0 and id > 0
+end
+
+local function safeIdentityString(value)
+    if isSecretValue(value) then return nil end
+    if type(value) ~= "string" or value == "" then return nil end
+    return value
+end
+
+-- Real character + realm identity for scoping the per-character preview
+-- slot. Every API call is validated and pcall-guarded; a missing, secret or
+-- malformed answer fails closed (nil means no read and no write).
+local function currentCharacterIdentity()
+    local name
+    if type(UnitName) == "function" then
+        local ok, value = pcall(UnitName, "player")
+        if ok then name = safeIdentityString(value) end
+    end
+    if not name then return nil end
+    local realm
+    if type(GetNormalizedRealmName) == "function" then
+        local ok, value = pcall(GetNormalizedRealmName)
+        if ok then realm = safeIdentityString(value) end
+    end
+    if not realm and type(GetRealmName) == "function" then
+        local ok, value = pcall(GetRealmName)
+        if ok then realm = safeIdentityString(value) end
+    end
+    if not realm then return nil end
+    return { name = name, realm = realm }
+end
+
+-- Case/space-insensitive comparison key for a character + realm. Two sessions
+-- that see the realm as "Test Realm" (GetRealmName) and "TestRealm"
+-- (GetNormalizedRealmName) still address the same per-character slot.
+local function characterIdentityKey(ident)
+    if type(ident) ~= "table" or isSecretValue(ident) then return nil end
+    local name = safeIdentityString(ident.name)
+    local realm = safeIdentityString(ident.realm)
+    if not name or not realm then return nil end
+    local n = name:lower():gsub("%s+", "")
+    local r = realm:lower():gsub("%s+", "")
+    if n == "" or r == "" then return nil end
+    return n .. "|" .. r
+end
+
+-- ---------------------------------------------------------------------------
+-- Character-scoped preview state (account-wide settings stay account-wide)
+-- ---------------------------------------------------------------------------
+-- DungeonPreflightDB is a single SavedVariable shared by every character on
+-- the account. Route preview state lives under the character's own key:
+--   db.dungeonByCharacter[key] = "<dungeon>"
+--   db.previewsByCharacterV2[key] = { v = 2, dungeon = ...,
+--       actions = ..., forecast = ..., hearth = ..., heldPickup = {...} }
+-- (The key is new for this redesign: anything a previous build wrote under
+-- any other name, including an earlier in-session shape, is never read or
+-- written by this module — P14 "leave old data untouched".)
+-- A commit only ever writes the current, hydrated character's own key. Other
+-- slots are never written or deleted. Legacy account-wide data (db.savedState
+-- and journeyActive/journeyGoal fields) is never imported, displayed, migrated
+-- or modified: P14 answered YES — old saved previews stay unused and
+-- byte-for-byte untouched; the player rebuilds the preview once by pressing
+-- Plan pickups. Legacy db.dungeon is still honoured read-only for dungeon
+-- selection. Missing or secret identity means no read and no write; no timer
+-- is armed for identity — the next lifecycle event re-hydrates.
+local CHAR_STATES_KEY = "previewsByCharacterV2"
+local CHAR_DUNGEONS_KEY = "dungeonByCharacter"
+local PREVIEW_RECORD_VERSION = 2
+local sessionKey = nil
+local sessionIdentity = nil
+local hydratedKey, hydratedDB = nil, nil
+local hydrationBlocked = false
+
+local function characterStateTable(db, create)
+    if type(db) ~= "table" then return nil end
+    local raw = rawget(db, CHAR_STATES_KEY)
+    -- A secret or malformed container is never replaced or written over.
+    if raw ~= nil and (isSecretValue(raw) or type(raw) ~= "table") then return nil end
+    if raw == nil then
+        if not create then return nil end
+        raw = {}
+        db[CHAR_STATES_KEY] = raw
+    end
+    return raw
+end
+
+-- Resolve the live identity for persistence. Never invents a key: a missing,
+-- secret or unreadable identity returns nil and callers must not write.
+local function sessionIdentityFor()
+    local ident = currentCharacterIdentity()
+    if not ident then return nil end
+    local key = characterIdentityKey(ident)
+    if not key then return nil end
+    return key, ident
+end
+
+-- Selected dungeon for this character; the legacy account-wide db.dungeon is
+-- still honoured read-only when the character has never selected one.
+local function selectedDungeonFor(db, key)
+    if type(db) ~= "table" or type(key) ~= "string" then return nil end
+    local map = db[CHAR_DUNGEONS_KEY]
+    if type(map) == "table" and not isSecretValue(map) then
+        local sel = map[key]
+        if not isSecretValue(sel) and type(sel) == "string" and sel ~= "" then return sel end
+    end
+    local legacy = db.dungeon
+    if not isSecretValue(legacy) and type(legacy) == "string" and legacy ~= "" then return legacy end
+    return nil
+end
+
+-- Validate held pickup hint IDs from a saved preview record. Only used to
+-- force a pending group first during fresh pricing; never starts anything.
+local function restoreHeldHint(saved, selected)
+    local held = saved.heldPickup
+    if type(held) ~= "table" or isSecretValue(held) then return end
+    local hd = held.dungeon
+    if isSecretValue(hd) or hd ~= selected then return end
+    local raw = held.ids
+    if type(raw) ~= "table" or isSecretValue(raw) then return end
+    local ids, seen = {}, {}
+    for _, id in ipairs(raw) do
+        if validPickupID(id) and not seen[id] then
+            seen[id] = true
+            ids[#ids + 1] = id
+        end
+    end
+    if #ids > 0 then
+        heldPickup = { dungeon = selected, ids = ids }
+    end
+end
+
+-- Fill missing preview fields (never overwrite in-memory state, never write
+-- the DB) from the character's own hydrated slot. Legacy db.savedState is
+-- never imported or displayed (P14 answered YES).
+local function loadSavedPreview(db, key)
+    if type(db) ~= "table" or type(key) ~= "string" then return end
+    if not Sunken.currentDungeon then
+        local sel = selectedDungeonFor(db, key)
+        if sel then Sunken.currentDungeon = sel end
+    end
+    local map = characterStateTable(db, false)
+    local rawStates = rawget(db, CHAR_STATES_KEY)
+    if rawStates ~= nil and (isSecretValue(rawStates) or type(rawStates) ~= "table") then
+        hydrationBlocked = true
+    end
+    local saved, fromOwn = nil, false
+    if map ~= nil then
+        local rawOwn = rawget(map, key)
+        if rawOwn ~= nil then
+            if isSecretValue(rawOwn) or type(rawOwn) ~= "table" then
+                hydrationBlocked = true
+            else
+                local v = rawOwn.v
+                if isSecretValue(v) then
+                    hydrationBlocked = true
+                elseif v == PREVIEW_RECORD_VERSION then
+                    saved, fromOwn = rawOwn, true
+                end
+                -- An unversioned or differently-versioned own record is never
+                -- imported, never displayed and never overwritten: it is
+                -- treated exactly like foreign data (P14).
+            end
+        end
+    end
+    if type(saved) == "table" then
+        -- Saved previews belong to the dungeon they were planned for: never
+        -- adopt one against another selection. The record itself is left
+        -- intact (never deleted on mismatch).
+        local selected = Sunken.currentDungeon
+        local sd = saved.dungeon
+        if type(selected) ~= "string" or selected == "" or isSecretValue(sd) or sd ~= selected then
+            saved = nil
+        end
+    end
+    if type(saved) == "table" then
+        local function safeTable(v) return type(v) == "table" and not isSecretValue(v) end
+        if not Sunken.lastPlan and safeTable(saved.plan) then Sunken.lastPlan = saved.plan end
+        if not Sunken.lastActions and safeTable(saved.actions) then Sunken.lastActions = saved.actions end
+        if not Sunken.lastForecast and safeTable(saved.forecast) then Sunken.lastForecast = saved.forecast end
+        if not Sunken.lastHearth and safeTable(saved.hearth) then
+            local phase
+            if safeTable(saved.plan) then
+                phase = saved.plan.phase
+                if isSecretValue(phase) then phase = nil end
+            end
+            -- A restored after-run plan must not bring the pre-run bind advice back.
+            if phase ~= "after" then Sunken.lastHearth = saved.hearth end
+        end
+        if fromOwn and heldPickup == nil then
+            restoreHeldHint(saved, Sunken.currentDungeon)
+        end
+    end
+    hydratedKey, hydratedDB = key, db
+end
+
+-- Hydrate (or return) the current character's session slot. Identity missing,
+-- secret or a blocked/secret own record fails closed with no read or write.
+ensureSession = function()
+    local db = _G.DungeonPreflightDB
+    if type(db) ~= "table" then return nil end
+    local key, ident = sessionIdentityFor()
+    if not key then return nil end
+    if sessionKey and sessionKey ~= key then
+        -- Another character in the same client session: drop the previous
+        -- character's in-memory state without writing any saved record.
+        resetSessionState()
+    end
+    sessionKey, sessionIdentity = key, ident
+    if hydratedKey ~= key or hydratedDB ~= db then
+        hydrationBlocked = false
+        loadSavedPreview(db, key)
+    end
+    if hydrationBlocked then return nil end
+    return key, ident
+end
+
+persistDungeonSelection = function(name)
+    local db = _G.DungeonPreflightDB
+    if type(db) ~= "table" then return end
+    local key = ensureSession()
+    if not key then return end -- unavailable identity: keep selection in memory only
+    local rawSel = rawget(db, CHAR_DUNGEONS_KEY)
+    if rawSel ~= nil and (isSecretValue(rawSel) or type(rawSel) ~= "table") then return end
+    local map = rawSel
+    if map == nil then
+        map = {}
+        db[CHAR_DUNGEONS_KEY] = map
+    end
+    map[key] = name
+end
+
+local function validIDList(raw)
+    if isSecretValue(raw) or type(raw) ~= "table" then return nil end
+    local count = 0
+    for key in pairs(raw) do
+        if type(key) ~= "number" or key < 1 or key % 1 ~= 0 then return nil end
+        count = count + 1
+    end
+    if count ~= #raw then return nil end
+    local ids, seen = {}, {}
+    for i = 1, count do
+        local id = raw[i]
+        if not validPickupID(id) then return nil end
+        if not seen[id] then seen[id] = true; ids[#ids + 1] = id end
+    end
+    return ids
+end
+
+-- Validate a stop's pickup gate. Missing/empty acceptIDs fall back to take
+-- substeps; malformed or secret values are reported separately. Hand-in and
+-- objective substeps are deliberately excluded: acceptance does not describe
+-- their progress and gating them would block turn-ins.
+local function pickupGateInfo(stop)
+    if type(stop) ~= "table" then return nil, false end
+    if stop.activeAcceptIDs ~= nil and not validIDList(stop.activeAcceptIDs) then
+        return nil, true
+    end
+    local raw = stop.acceptIDs
+    if raw ~= nil then
+        if isSecretValue(raw) or type(raw) ~= "table" then return nil, true end
+        if #raw > 0 or next(raw) ~= nil then
+            local ids = validIDList(raw)
+            if not ids or #ids == 0 then return nil, true end
+            return ids, false
+        end
+    end
+    local substeps = stop.substeps
+    if substeps ~= nil then
+        if isSecretValue(substeps) or type(substeps) ~= "table" then return nil, true end
+        local count = 0
+        for key in pairs(substeps) do
+            if type(key) ~= "number" or key < 1 or key % 1 ~= 0 then return nil, true end
+            count = count + 1
+        end
+        if count ~= #substeps then return nil, true end
+        local ids, seen = {}, {}
+        for i = 1, count do
+            local sub = substeps[i]
+            if type(sub) ~= "table" or isSecretValue(sub) then return nil, true end
+            if isSecretValue(sub.kind) then return nil, true end
+            if isSecretValue(sub.repeatable) or isSecretValue(sub.requireActive) then
+                return nil, true
+            end
+            if sub.kind == "take" then
+                if not validPickupID(sub.id) then return nil, true end
+                if not seen[sub.id] then seen[sub.id] = true; ids[#ids + 1] = sub.id end
+            end
+        end
+        if #ids > 0 then return ids, false end
+    end
+    return nil, false
+end
+
+-- Send keeps malformed gates as a fail-closed marker instead of swallowing
+-- them (dropping the field would turn the stop into arrival-advanced legacy).
+local function sendPickupGate(stop)
+    if type(stop) ~= "table" then return nil end
+    local raw = stop.acceptIDs
+    if raw ~= nil then
+        if isSecretValue(raw) then return raw end
+        if type(raw) ~= "table" then return raw end
+        if #raw > 0 or next(raw) ~= nil then return raw end
+        -- empty acceptIDs table: legacy/restored fallback to substeps below
+    end
+    local ids, malformed = pickupGateInfo(stop)
+    if malformed then return false end
+    if ids and #ids > 0 then return ids end
+    return nil
+end
+
+-- Repeatable pickups require a current active log entry; forward the
+-- validated active-log IDs alongside acceptIDs (or a fail-closed marker).
+local function sendActiveAcceptIDs(stop, acceptIDs)
+    if type(stop) ~= "table" or type(acceptIDs) ~= "table" then return nil end
+    local gateSet = {}
+    for _, id in ipairs(acceptIDs) do gateSet[id] = true end
+    local raw = stop.activeAcceptIDs
+    if raw ~= nil then
+        local ids = validIDList(raw)
+        if not ids then return false end
+        for _, id in ipairs(ids) do
+            if not gateSet[id] then return false end
+        end
+        if #ids > 0 then return ids end
+        return nil
+    end
+    local derived, seen = {}, {}
+    local substeps = stop.substeps
+    if type(substeps) == "table" then
+        for _, sub in ipairs(substeps) do
+            if type(sub) == "table" and sub.kind == "take"
+                and (sub.repeatable == true or sub.requireActive == true)
+                and validPickupID(sub.id) and gateSet[sub.id] and not seen[sub.id] then
+                seen[sub.id] = true
+                derived[#derived + 1] = sub.id
+            end
+        end
+    end
+    if #derived > 0 then return derived end
+    return nil
+end
+
+local function navCurrentStop()
+    local api = ns.API and ns.API()
+    if not (api and type(api.CurrentStop) == "function") then return nil end
+    local ok, current = pcall(api.CurrentStop, "DungeonPreflight")
+    if ok and type(current) == "table" and type(current.stop) == "table" then
+        return current
+    end
+    return nil
+end
+
+local function pendingTakeSet(actions)
+    local set = {}
+    if type(actions) == "table" and type(actions.actions) == "table" then
+        for _, action in ipairs(actions.actions) do
+            if type(action) == "table" and action.kind == "take"
+                and validPickupID(action.id) then
+                set[action.id] = true
+            end
+        end
+    end
+    return set
+end
+
+local function heldPendingIDs(held, actions)
+    if type(held) ~= "table" or type(held.ids) ~= "table" then return nil end
+    local pending = pendingTakeSet(actions)
+    local out, seen = {}, {}
+    for _, id in ipairs(held.ids) do
+        if validPickupID(id) and pending[id] and not seen[id] then
+            seen[id] = true
+            out[#out + 1] = id
+        end
+    end
+    if #out == 0 then return nil end
+    return out
+end
+
+local function stopIndexForPickupIDs(stops, ids)
+    local wanted = {}
+    for _, id in ipairs(ids or {}) do wanted[id] = true end
+    for i, stop in ipairs(stops or {}) do
+        local gate = pickupGateInfo(stop)
+        if gate then
+            for _, id in ipairs(gate) do
+                if wanted[id] then return i end
+            end
+        end
+    end
+    return nil
+end
+
+local function persistHeldIDs(ids)
+    if type(ids) ~= "table" then clearHeldPickup(); return end
+    local out, seen = {}, {}
+    for _, id in ipairs(ids) do
+        if validPickupID(id) and not seen[id] then
+            seen[id] = true
+            out[#out + 1] = id
+        end
+    end
+    if #out == 0 or type(Sunken.currentDungeon) ~= "string" or Sunken.currentDungeon == "" then
+        clearHeldPickup()
+    else
+        heldPickup = { dungeon = Sunken.currentDungeon, ids = out }
+    end
+end
 
 local function persistState()
     local db = _G.DungeonPreflightDB
     if type(db) ~= "table" then return end
+    -- Resolve/hydrate the own slot first. Missing/secret identity or a blocked
+    -- own record means: never write, never delete anyone's record.
+    local key = ensureSession()
+    if not key then return end
+    local map = characterStateTable(db, true)
+    if not map then return end
+    local rec = { v = PREVIEW_RECORD_VERSION, dungeon = Sunken.currentDungeon }
     if Sunken.lastPlan or Sunken.lastActions or Sunken.lastForecast or Sunken.lastHearth then
-        db.savedState = { dungeon = Sunken.currentDungeon, plan = Sunken.lastPlan,
-            actions = Sunken.lastActions, forecast = Sunken.lastForecast, hearth = Sunken.lastHearth,
-            journeyActive = journeyActiveFlag or nil }
-    else
-        db.savedState = nil
+        rec.plan = Sunken.lastPlan
+        rec.actions = Sunken.lastActions
+        rec.forecast = Sunken.lastForecast
+        rec.hearth = Sunken.lastHearth
     end
+    if heldPickup and heldPickup.dungeon == Sunken.currentDungeon then
+        rec.heldPickup = { dungeon = heldPickup.dungeon, ids = cloneIDs(heldPickup.ids) }
+    end
+    -- Own key only; other characters' slots are never written or deleted.
+    map[key] = rec
 end
 
 local function ensureJourneyListener()
     local api = ns.API and ns.API()
     if not (api and type(api.Subscribe) == "function") then return end
-    if journeyListenerAPI == api then return end
-    journeyListenerAPI = api
-    pcall(api.Subscribe, function(changes)
-        if type(changes) == "table" and changes.ended and journeyActiveFlag then
-            journeyActiveFlag = false
+    if journeyListenerOff then
+        pcall(journeyListenerOff)
+        journeyListenerOff = nil
+    end
+    local okSub, off = pcall(api.Subscribe, function(changes)
+        if type(changes) ~= "table" then return end
+        if changes.ended then
+            clearHeldPickup()
+            persistState()
+        elseif changes.advanced then
+            -- In-session stop advance: remember the new gated pickup stop's
+            -- stable group IDs in the preview record so an immediate reload can
+            -- still use them as an inert hint. Never starts anything.
+            if changes.reason ~= "accepted" then
+                local current = navCurrentStop()
+                local gate = current and pickupGateInfo(current.stop)
+                if gate and #gate > 0 then
+                    persistHeldIDs(gate)
+                    persistState()
+                elseif heldPickup then
+                    clearHeldPickup()
+                    persistState()
+                end
+            end
             persistState()
         end
     end)
+    if okSub and type(off) == "function" then journeyListenerOff = off end
 end
 
 function Sunken.RestoreSaved()
     local db = _G.DungeonPreflightDB
     if type(db) ~= "table" then return end
-    if not Sunken.currentDungeon and type(db.dungeon) == "string" and db.dungeon ~= "" then
-        Sunken.currentDungeon = db.dungeon
-    end
-    local saved = db.savedState
-    if type(saved) ~= "table" then return end
-    -- Saved plans belong to the dungeon they were planned for: never draw a
-    -- stale Sunken Temple plan against another selection or an empty one.
-    local selected = Sunken.currentDungeon
-    if type(selected) ~= "string" or saved.dungeon ~= selected then
-        db.savedState = nil
-        return
-    end
-    if not Sunken.lastPlan and type(saved.plan) == "table" then
-        Sunken.lastPlan = saved.plan
-    end
-    if not Sunken.lastActions and type(saved.actions) == "table" then
-        Sunken.lastActions = saved.actions
-    end
-    if not Sunken.lastForecast and type(saved.forecast) == "table" then
-        Sunken.lastForecast = saved.forecast
-    end
-    if not Sunken.lastHearth and type(saved.hearth) == "table" then
-        -- A restored after-run plan must not bring the pre-run bind advice back.
-        if type(saved.plan) ~= "table" or saved.plan.phase ~= "after" then
-            Sunken.lastHearth = saved.hearth
-        end
-    end
-    if saved.journeyActive == true then journeyActiveFlag = true end
+    -- Identity missing or secret (some clients do not expose UnitName /
+    -- GetRealmName during ADDON_LOADED): no reads, no writes, no timers. The
+    -- next lifecycle event (PLAYER_LOGIN / PLAYER_ENTERING_WORLD) retries.
+    local key = ensureSession()
+    if not key then return end
+    -- Hydration is idempotent: subsequent lifecycle calls for the same
+    -- character may only fill missing preview fields from the saved record;
+    -- they never overwrite in-memory state or rewrite the saved record.
+    loadSavedPreview(db, key)
 end
 
 local pendingCancel, hearthCancel, generation = nil, nil, 0
+
+-- Drop all in-memory route state without touching any saved record. Used when
+-- the same client session lands on a different character.
+resetSessionState = function()
+    generation = generation + 1
+    if pendingCancel then pcall(pendingCancel); pendingCancel = nil end
+    if hearthCancel then pcall(hearthCancel); hearthCancel = nil end
+    if ns.AutoReplan and ns.AutoReplan.Stop then pcall(ns.AutoReplan.Stop) end
+    Sunken.lastPlan = nil
+    Sunken.lastActions = nil
+    Sunken.lastForecast = nil
+    Sunken.lastHearth = nil
+    Sunken.pricing = nil
+    heldPickup = nil
+    Sunken.currentDungeon = nil
+    sessionKey, sessionIdentity = nil, nil
+    hydratedKey, hydratedDB = nil, nil
+    hydrationBlocked = false
+end
 
 function Sunken.Cancel(keepWatching)
     if not keepWatching and ns.AutoReplan then ns.AutoReplan.Stop() end
     generation = generation + 1
     if pendingCancel then pendingCancel(); pendingCancel = nil end
     if hearthCancel then hearthCancel(); hearthCancel = nil end
+    -- Resolve (and, the first time, hydrate) the session BEFORE clearing: a
+    -- lazy hydration triggered later by persistState's own ensureSession()
+    -- call would otherwise refill the fields this function is about to clear.
+    ensureSession()
     Sunken.lastPlan = nil
     Sunken.lastActions = nil
     Sunken.lastForecast = nil
     Sunken.lastHearth = nil
     Sunken.pricing = nil
-    journeyActiveFlag = false
+    if not keepWatching then clearHeldPickup() end
     persistState()
     -- Clear the panel too: a cancelled or suspended journey must not leave
     -- the old stop cards on screen as if the route were still planned.
@@ -380,7 +921,6 @@ end
 -- only recomputes the preview (re-pricing only when the stop set changed).
 -- ---------------------------------------------------------------------------
 local previewFrame, previewPending, previewCombatQueued = nil, false, false
-local resumePending, resumeTimer, resumeAttempts = false, nil, 0
 
 local function previewInCombat()
     if type(InCombatLockdown) == "function" then
@@ -391,7 +931,6 @@ local function previewInCombat()
 end
 
 local function previewEligible()
-    if resumePending then return nil end
     if ns.AutoReplan and ns.AutoReplan.IsWatching() then return nil end
     if Sunken.pricing then return nil end
     -- The HUD shows NEXT n/n whenever a preview plan exists, panel open or
@@ -405,10 +944,12 @@ local function previewEligible()
     return phase
 end
 
-local function previewTick()
+local function previewTickInner()
     local phase = previewEligible()
     if not phase then return end
     if previewInCombat() then previewCombatQueued = true; return end
+    -- One fresh snapshot per synchronous tick (see Sunken.Read). The same
+    -- snapshot is handed to Begin below, so a changed plan is not rebuilt.
     local snapshot = Sunken.Read()
     if not snapshot then return end
     local actions = Sunken.Actions(snapshot, phase)
@@ -418,7 +959,8 @@ local function previewTick()
         -- Only the lists around the route changed (DONE / IN PROGRESS /
         -- locked steps): update them without re-pricing the same stops.
         Sunken.lastActions = actions
-        local state = ns.CharacterState and ns.CharacterState.Read(snapshot)
+        local CS = ns.CharacterState
+        local state = CS and type(CS.Read) == "function" and CS.Read(snapshot) or nil
         if state and ns.ChainPlanner and ns.ChainPlanner.Forecast then
             Sunken.lastForecast = ns.ChainPlanner.Forecast(snapshot, phase, state)
         end
@@ -426,8 +968,12 @@ local function previewTick()
         if ns.SunkenUI and ns.SunkenUI.Refresh then ns.SunkenUI.Refresh() end
         return
     end
-    Sunken.Begin(phase, false, { silent = true })
+    -- Hand the snapshot and actions already computed in this callback to Begin
+    -- so a stop-list change does not repeat the read or the planning step.
+    Sunken.Begin(phase, false, { silent = true, snapshot = snapshot, actions = actions })
 end
+
+local previewTick = wrapReadPass(previewTickInner)
 
 local function previewChanged()
     if previewPending then return end
@@ -470,61 +1016,6 @@ end
 function Sunken.PreviewWatch()
     ensurePreviewFrame()
     if previewEligible() then previewChanged() end
-end
-
--- Resume a journey that was running when the UI reloaded or the player
--- relogged: the save file says journeyActive, so once the world, position and
--- quest state are available, Re-price from the current spot and send the route
--- again (same path as Go pickups), re-arming AutoReplan. Never resumes a mere
--- preview plan. Deferred while loading or in combat, with bounded retries.
-local function resumeTry()
-    resumeTimer = nil
-    local db = _G.DungeonPreflightDB
-    local saved = type(db) == "table" and db.savedState
-    if not (resumePending and type(saved) == "table" and saved.journeyActive) then
-        resumePending = false
-        return
-    end
-    if ns.AutoReplan and ns.AutoReplan.IsWatching() then resumePending = false; return end
-    local function later()
-        resumeAttempts = resumeAttempts + 1
-        if resumeAttempts <= 15 and C_Timer and type(C_Timer.After) == "function" then
-            resumeTimer = C_Timer.After(2, resumeTry)
-        else
-            resumePending = false
-        end
-    end
-    if Sunken.pricing then return later() end
-    local spot = ns.PlayerSpot and ns.PlayerSpot()
-    if not (spot and type(spot.z) == "number") then return later() end
-    if type(InCombatLockdown) == "function" then
-        local okC, combat = pcall(InCombatLockdown)
-        if okC and combat then return later() end
-    end
-    local plan = Sunken.lastPlan
-    local phase = (plan and plan.phase) or (Sunken.lastActions and Sunken.lastActions.phase) or "before"
-    local snapshot = Sunken.Read()
-    local actions = snapshot and Sunken.Actions(snapshot, phase)
-    if not actions then return later() end
-    resumePending = false
-    resumeAttempts = 0
-    Sunken.Begin(phase, true, { silent = true })
-end
-
-function Sunken.AutoResume()
-    local db = _G.DungeonPreflightDB
-    local saved = type(db) == "table" and db.savedState
-    if not (type(saved) == "table" and saved.journeyActive and saved.plan) then return false end
-    if ns.AutoReplan and ns.AutoReplan.IsWatching() then return false end
-    if resumePending or resumeTimer then return true end
-    resumePending = true
-    resumeAttempts = 0
-    if C_Timer and type(C_Timer.After) == "function" then
-        resumeTimer = C_Timer.After(1.5, function() if resumePending then resumeTry() end end)
-    else
-        resumeTry()
-    end
-    return true
 end
 
 -- Completed substeps of the current (first) stop: when a refresh drops an
@@ -603,7 +1094,11 @@ local function startWatch(phase, initiallyEmpty)
             Sunken.Begin(nextPhase, true, {automatic=true, done=done})
             return function() Sunken.Cancel(true) end
         end,
-        onSuspended = function() Sunken.Cancel(true) end,
+        onSuspended = function()
+            Sunken.Cancel(true)
+            clearHeldPickup()
+            persistState()
+        end,
     })
 end
 
@@ -621,7 +1116,12 @@ function Sunken.Begin(phase, sendOnReady, opts)
     -- Cancel() clears lastPlan; keep the previous priced plan to recognise the
     -- substeps of the current stop that finish in the refreshed plan.
     local previousPlan = Sunken.lastPlan
+    local preservedHeld = heldPickup
     Sunken.Cancel(opts.automatic)
+    -- Keep the inert held-pickup hint across Begin's internal Cancel so a
+    -- fresh preview/manual Go still anchors the pending group first; the
+    -- pending-take filter below drops it as soon as the group resolves.
+    heldPickup = preservedHeld
     if not opts.automatic then
         ensurePreviewFrame()
     end
@@ -629,7 +1129,7 @@ function Sunken.Begin(phase, sendOnReady, opts)
         if opts.done then opts.done(ok, reason) end
     end
     if type(Sunken.currentDungeon) ~= "string" or Sunken.currentDungeon == "" then
-        say("No dungeon selected. Open Dungeon Journal and press the Dungeon Preflight button in its header.")
+        say("No dungeon selected. Open the Dungeon Journal, choose a dungeon, then click the Dungeon Preflight logo button.")
         finish(false, "no_dungeon")
         return
     end
@@ -638,12 +1138,51 @@ function Sunken.Begin(phase, sendOnReady, opts)
     if not origin then say("Player position unavailable; try outside the instance, off taxi."); finish(false, "position"); return end
     local started = GetTime and GetTime()
     if type(started) ~= "number" then say("Client clock unavailable; cannot price journey."); finish(false, "clock"); return end
-    local snapshot, err = Sunken.Read()
+    -- A preview change hands over the snapshot and actions it already
+    -- computed in the same callback; a manual Begin clears the pass memo
+    -- first so an explicit Plan pickups press always refreshes from source.
     local dungeonName = Sunken.DungeonName()
-    if not snapshot then say("%s: %s", dungeonName, err); finish(false, err); return end
+    local snapshot = type(opts.snapshot) == "table" and opts.snapshot or nil
+    local actions = snapshot and type(opts.actions) == "table" and opts.actions or nil
+    if not snapshot then
+        if not opts.automatic and not opts.silent then Sunken.InvalidateReadCache() end
+        local err
+        snapshot, err = Sunken.Read()
+        if not snapshot then say("%s: %s", dungeonName, err); finish(false, err); return end
+    end
     dungeonName = snapshot.dungeon or snapshot.name or dungeonName
-    local actions, reason = Sunken.Actions(snapshot, phase)
-    if not actions then say("%s: %s", dungeonName, reason); finish(false, reason); return end
+    if not actions then
+        local reason
+        actions, reason = Sunken.Actions(snapshot, phase)
+        if not actions then say("%s: %s", dungeonName, reason); finish(false, reason); return end
+    end
+    -- Identify the pending pickup group from stable IDs only. Capture a
+    -- genuinely partial live Nav stop if no identity was persisted yet, then
+    -- release priority as soon as none of the held IDs is still a pending take.
+    local pendingNow = pendingTakeSet(actions)
+    if opts.automatic then
+        local current = navCurrentStop()
+        local gate = current and pickupGateInfo(current.stop)
+        if gate and #gate > 0 then
+            local count = 0
+            for _, id in ipairs(gate) do if pendingNow[id] then count = count + 1 end end
+            if count > 0 and count < #gate then persistHeldIDs(gate) end
+        end
+    end
+    local pendingHeld = nil
+    if heldPickup then
+        if heldPickup.dungeon ~= Sunken.currentDungeon then
+            clearHeldPickup()
+        else
+            pendingHeld = heldPendingIDs(heldPickup, actions)
+            if not pendingHeld then clearHeldPickup() end
+        end
+    end
+    local forceFirst = nil
+    if pendingHeld then
+        forceFirst = stopIndexForPickupIDs(actions.stops, pendingHeld)
+        if not forceFirst then clearHeldPickup() end
+    end
     Sunken.lastActions = actions
     persistState()
     if not opts.automatic then
@@ -785,7 +1324,7 @@ function Sunken.Begin(phase, sendOnReady, opts)
             if ensurePreviewFrame then ensurePreviewFrame() end
             say("Use the Go button or /dp go to start the journey."); finish(true)
         end
-    end, onProgress)
+    end, onProgress, forceFirst and { forceFirst = forceFirst } or nil)
 end
 
 local function nearOrigin(now, origin)
@@ -828,20 +1367,21 @@ function Sunken.ReplanAndGo()
 end
 
 function Sunken.Send(automatic, reuse)
+    local report = ns.Print
     if not automatic and ns.AutoReplan and ns.AutoReplan.IsWatching() then
-        ns.Print("Dungeon Preflight journey is already active; automatic updates remain on.")
+        report("Dungeon Preflight journey is already active; automatic updates remain on.")
         return false, "already_active"
     end
     if type(Sunken.currentDungeon) ~= "string" or Sunken.currentDungeon == "" then
-        ns.Print("No dungeon selected. Open Dungeon Journal and press the Dungeon Preflight button in its header.")
+        report("No dungeon selected. Open the Dungeon Journal, choose a dungeon, then click the Dungeon Preflight logo button.")
         return false, "no_dungeon"
     end
     local plan = Sunken.lastPlan
-    if not plan or #plan.stops == 0 then ns.Print("Plan %s first.", Sunken.DungeonName()); return false end
+    if not plan or #plan.stops == 0 then report("Plan %s first.", Sunken.DungeonName()); return false end
     local nowTime = GetTime and GetTime()
     local expiryLimit = reuse and 1800 or 30
     if type(nowTime) ~= "number" or nowTime < plan.started or nowTime - plan.started > expiryLimit then
-        ns.Print("Travel estimates expired; replan before starting.")
+        report("Travel estimates expired; replan before starting.")
         return false
     end
     local now = ns.PlayerSpot()
@@ -849,53 +1389,93 @@ function Sunken.Send(automatic, reuse)
     local positionOK = reuse and nearOrigin(now, origin)
         or (now and origin and now.z == origin.z and now.x == origin.x and now.y == origin.y)
     if not positionOK then
-        ns.Print("Position changed or unavailable; replan before starting the journey.")
+        report("Position changed or unavailable; replan before starting the journey.")
         return false
     end
     local snapshot, why = Sunken.Read()
-    if not snapshot then ns.Print("Cannot recheck quest state: %s", tostring(why)); return false end
+    if not snapshot then report("Cannot recheck quest state: %s", tostring(why)); return false end
     local current, err = Sunken.Actions(snapshot, plan.phase)
     if not current or actionKey(current) ~= plan.actionKey then
-        ns.Print("Quest state changed or is unavailable; replan before starting: %s", tostring(err or "changed"))
+        report("Quest state changed or is unavailable; replan before starting: %s", tostring(err or "changed"))
         return false, "state_changed"
     end
-    if #plan.stops > 64 then ns.Print("Journeys allow at most 64 stops."); return false end
+    if #plan.stops > 64 then report("Journeys allow at most 64 stops."); return false end
     local api = ns.API()
-    if not (api and api.NavigateRoute) then ns.Print("Routing API unavailable."); return false end
+    if not (api and api.NavigateRoute) then report("Routing API unavailable."); return false end
     if automatic then
         local allowed, why
         if ns.AutoReplan then allowed, why = ns.AutoReplan.CanSend() end
         if not allowed then
-            ns.Print("Automatic update deferred: %s.", tostring(why or "ownership"))
+            report("Automatic update deferred: %s.", tostring(why or "ownership"))
             return false, why or "ownership"
         end
     end
     local stops = {}
     for _, st in ipairs(plan.stops) do
+        local acceptIDs = sendPickupGate(st)
+        -- Legacy/restored stops without IDs get their original take quest IDs
+        -- materialized before any display/plan replacement so reload keeps
+        -- the full gate instead of only a narrowed pending substep list.
+        if type(acceptIDs) == "table"
+            and (st.acceptIDs == nil or (type(st.acceptIDs) == "table" and #st.acceptIDs == 0)) then
+            local copy = {}
+            for i, id in ipairs(acceptIDs) do copy[i] = id end
+            st.acceptIDs = copy
+        end
+        local activeIDs = sendActiveAcceptIDs(st, acceptIDs)
         local target = { map = st.z, x = st.x / 100, y = st.y / 100,
             title = st.npc or "stop", tooltip = table.concat(st.actions, "\n") }
         if st.npcID then target.npc = st.npcID end
         if st.handins and #st.handins > 0 then target.handins = st.handins end
+        if acceptIDs ~= nil then target.acceptIDs = acceptIDs end
+        if activeIDs ~= nil then target.activeAcceptIDs = activeIDs end
         stops[#stops + 1] = target
     end
+    local firstGate = pickupGateInfo(plan.stops[1])
     if not automatic then noteDJRouteConflict(Sunken.currentDungeon) end
-    local ok, reason = api.NavigateRoute("DungeonPreflight", stops)
+    local policy = "manual"
+    if automatic then
+        -- Active in-session automatic replan: replace only the exact own goal
+        -- of this session, or start on a free goal when the watch has no own
+        -- stop yet (initially empty frontier). Never foreign/ownerless.
+        local hasOwnStop = false
+        local okCur, cur = pcall(api.CurrentStop, "DungeonPreflight")
+        if okCur and cur ~= nil then hasOwnStop = true end
+        policy = hasOwnStop and "replan" or "free"
+    end
+    local ok, reason = api.NavigateRoute("DungeonPreflight", stops, { policy = policy })
     if ok then
+        if firstGate and #firstGate > 0 then
+            local firstSet, base = {}, nil
+            for _, id in ipairs(firstGate) do firstSet[id] = true end
+            if heldPickup and heldPickup.dungeon == Sunken.currentDungeon then
+                for _, id in ipairs(heldPickup.ids) do
+                    if firstSet[id] then base = heldPickup.ids; break end
+                end
+            end
+            local ids = {}
+            for _, id in ipairs(base or {}) do ids[#ids + 1] = id end
+            for _, id in ipairs(firstGate) do ids[#ids + 1] = id end
+            persistHeldIDs(ids)
+        else
+            clearHeldPickup()
+        end
         local nav = ns.Nav
         if nav and nav.PathLab and nav.PathLab() then
-            ns.Print("Sent %d stops to PathLab.", #stops)
+            report("Sent %d stops to PathLab.", #stops)
         else
-            ns.Print("Sent %d stops: native map pin per stop, advancing nearby.", #stops)
+            report("Sent %d stops: native map pin per stop, advancing nearby.", #stops)
         end
         if not automatic and ns.AutoReplan then
             local watching, why = startWatch(plan.phase, false)
             if watching then ns.AutoReplan.NoteSent()
-            else ns.Print("Automatic replanning unavailable: %s", tostring(why)) end
+            else report("Automatic replanning unavailable: %s", tostring(why)) end
         end
-        journeyActiveFlag = true
         ensureJourneyListener()
         persistState()
-    else ns.Print("Journey refused: %s", tostring(reason or "refused")) end
+    else
+        report("Journey refused: %s", tostring(reason or "refused"))
+    end
     return ok, reason
 end
 
@@ -972,3 +1552,10 @@ function Sunken.Probe()
             tostring(ns.AutoReplan.LastSuspension()))
     end
 end
+
+-- Each public action runs in one synchronous read pass so nested reads within
+-- the same event/timer stack share one freshly built snapshot. The memo is
+-- gone the moment the call returns, so nothing is reused across events.
+Sunken.Begin = wrapReadPass(Sunken.Begin)
+Sunken.Send = wrapReadPass(Sunken.Send)
+Sunken.ReplanAndGo = wrapReadPass(Sunken.ReplanAndGo)

@@ -5,7 +5,10 @@ local CharacterState = {}
 ns.CharacterState = CharacterState
 
 local function secret(value)
-    return type(issecretvalue) == "function" and issecretvalue(value)
+    if type(issecretvalue) ~= "function" then return false end
+    local ok, result = pcall(issecretvalue, value)
+    if not ok then return true end -- secret predicate failed: fail closed
+    return result == true or (result ~= false and result ~= nil)
 end
 
 local function isPositiveInteger(value)
@@ -21,20 +24,23 @@ function CharacterState.Read(snapshot)
     end
     if not (type(UnitLevel) == "function" and type(UnitClass) == "function"
         and type(UnitFactionGroup) == "function") then return nil, "character API unavailable" end
-    local level = UnitLevel("player")
-    local faction = UnitFactionGroup("player")
-    local _, class = UnitClass("player")
-    if secret(level) or type(level) ~= "number" or level <= 0 or secret(faction)
-        or (faction ~= "Alliance" and faction ~= "Horde") or secret(class)
-        or type(class) ~= "string" or class == "" then
+    local okLevel, level = pcall(UnitLevel, "player")
+    local okFaction, faction = pcall(UnitFactionGroup, "player")
+    local okClass, _, class = pcall(UnitClass, "player")
+    if not okLevel or secret(level) or type(level) ~= "number" or level <= 0
+        or not okFaction or secret(faction)
+        or (faction ~= "Alliance" and faction ~= "Horde")
+        or not okClass or secret(class) or type(class) ~= "string" or class == "" then
         return nil, "character level, faction or class unavailable"
     end
-    local n = qlog.GetNumQuestLogEntries()
-    if secret(n) or type(n) ~= "number" or n < 0 then return nil, "quest log unavailable" end
+    local okCount, n = pcall(qlog.GetNumQuestLogEntries)
+    if not okCount or secret(n) or type(n) ~= "number" or n < 0 then return nil, "quest log unavailable" end
     local active = {}
     for i = 1, n do
-        local info = qlog.GetInfo(i)
-        if type(info) ~= "table" or secret(info.isHeader) then return nil, "quest log entry unavailable" end
+        local okEntry, info = pcall(qlog.GetInfo, i)
+        if not okEntry or type(info) ~= "table" or secret(info.isHeader) then
+            return nil, "quest log entry unavailable"
+        end
         if not info.isHeader then
             if secret(info.questID) or type(info.questID) ~= "number" or info.questID <= 0 then
                 return nil, "quest log entry ID unavailable"
@@ -49,7 +55,10 @@ function CharacterState.Read(snapshot)
             local ready = false
             if type(qlog.IsComplete) == "function" then
                 local ok, value = pcall(qlog.IsComplete, info.questID)
-                if ok and not secret(value) and value == true then ready = true end
+                if not ok or secret(value) then
+                    return nil, "quest completion state unavailable"
+                end
+                if value == true then ready = true end
             end
             if info.isHidden then active[info.questID] = "unknown"
             elseif info.isComplete == -1 then active[info.questID] = "failed"
@@ -80,8 +89,8 @@ function CharacterState.Read(snapshot)
     end
     table.sort(query)
     for _, id in ipairs(query) do
-        local completed = qlog.IsQuestFlaggedCompleted(id)
-        if secret(completed) or (completed ~= true and completed ~= false) then
+        local okQuery, completed = pcall(qlog.IsQuestFlaggedCompleted, id)
+        if not okQuery or secret(completed) or (completed ~= true and completed ~= false) then
             return nil, "quest completion state unavailable for " .. tostring(id)
         end
         completedByAPI[id] = completed
@@ -160,4 +169,40 @@ function CharacterState.Read(snapshot)
     end
     return { level = level, faction = faction, class = class, quest = statuses,
         itemCounts = itemCounts, doneBy = doneBy, skipped = skipped }
+end
+
+-- Deterministic digest of everything Read() derived (quest statuses, item
+-- counts, doneBy/skipped, level, faction, class). The preview watch compares it
+-- across quest events so an event that changed nothing the planner reads (an
+-- objective kill counter ticking without flipping a completion flag or item
+-- count) skips Actions/Forecast instead of rebuilding the plan. nil for no
+-- state, so callers fail open and recompute.
+function CharacterState.Signature(state)
+    if type(state) ~= "table" then return nil end
+    local function sortedKeys(t)
+        local keys = {}
+        if type(t) == "table" then
+            for key in pairs(t) do keys[#keys + 1] = key end
+            table.sort(keys, function(a, b) return tostring(a) < tostring(b) end)
+        end
+        return keys
+    end
+    local parts = { tostring(state.level), tostring(state.faction), tostring(state.class) }
+    local quest = state.quest
+    for _, id in ipairs(sortedKeys(quest)) do
+        parts[#parts + 1] = "q" .. tostring(id) .. "=" .. tostring(quest[id])
+    end
+    local items = state.itemCounts
+    for _, id in ipairs(sortedKeys(items)) do
+        parts[#parts + 1] = "i" .. tostring(id) .. "=" .. tostring(items[id])
+    end
+    local doneBy = state.doneBy
+    for _, id in ipairs(sortedKeys(doneBy)) do
+        parts[#parts + 1] = "d" .. tostring(id) .. "=" .. tostring(doneBy[id])
+    end
+    local skipped = state.skipped
+    for _, id in ipairs(sortedKeys(skipped)) do
+        parts[#parts + 1] = "s" .. tostring(id) .. "=" .. tostring(skipped[id])
+    end
+    return table.concat(parts, ";")
 end

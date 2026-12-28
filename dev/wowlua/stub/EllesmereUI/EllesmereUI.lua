@@ -7,12 +7,13 @@
 -- his client draws.
 --
 -- The surface is the one the shipped readers ask for, nothing more:
---   * the GLOBAL side (Skin.lua's ResolveFontPath fallback):
+--   * the GLOBAL side (Skin.lua's ResolveFontPath fallback, and the HUD accent):
 --       EllesmereUI.GetFontPath(key) -> the path
 --       EllesmereUI.EXPRESSWAY       -> the path
+--       EllesmereUI.GetAccentColor() -> live accent r, g, b (EllesmereUI_UICore.lua)
 --   * the FACADE side (the table RegisterSkin hands UI/Eui.lua's callback):
 --       S.GetFont()                  -> path, flag   (Skin.ResolveFontPath reads it FIRST)
---       S.GetAccentColor / S.GetPanelColor -> nil, so Skin keeps its own fallback
+--       S.GetAccentColor / S.GetPanelColor -> accent / nil
 --       S.OnLooksChanged(fn)         -> kept, fired never (this stub has no theme changes)
 --       S.Shell / S.Panel / ...      -> no-ops (a frame EUI would skin keeps our look)
 --
@@ -57,6 +58,15 @@ function EUI.GetFontOutlineFlag(_addonKey)
     return EUI.FONT_FLAG
 end
 
+-- The real EllesmereUI publishes GetAccentColor on the global table
+-- (EllesmereUI_UICore.lua:443 -> ELLESMERE_GREEN, the active theme accent), and
+-- the HUD reads that global. Keep the fixture's player live accent here: #6FDCF0,
+-- the colour the Nightglass mockup was sampled from.
+local LIVE_ACCENT_R, LIVE_ACCENT_G, LIVE_ACCENT_B = 111 / 255, 220 / 255, 240 / 255
+EUI.GetAccentColor = function()
+    return LIVE_ACCENT_R, LIVE_ACCENT_G, LIVE_ACCENT_B
+end
+
 --- The facade S: a fresh table per registration, as the real dispatcher builds one.
 local function MakeFacade()
     local S = { apiVersion = 4 }
@@ -68,10 +78,9 @@ local function MakeFacade()
     function S.GetFontPath(_addonKey)
         return EUI.EXPRESSWAY_RESOLVED
     end
-    -- The player's live EUI accent (#6FDCF0, the colour the Nightglass mockup
-    -- was sampled from) so goldens show the same accent the game draws.
+    -- The player's live EUI accent, same value the global reader returns.
     function S.GetAccentColor()
-        return 111 / 255, 220 / 255, 240 / 255
+        return LIVE_ACCENT_R, LIVE_ACCENT_G, LIVE_ACCENT_B
     end
     function S.GetPanelColor() end
     function S.IsEnabled() return true end
