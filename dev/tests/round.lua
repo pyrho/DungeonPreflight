@@ -312,4 +312,26 @@ do
         "Round.lua is loaded before SunkenUI.lua and Hud.lua")
 end
 
-print("ok   round: 9-slice geometry, flat fallback, df-round.tga and toc order (" .. checks .. " checks)")
+-- 11. TOC: IconTexture is declared and points at a real, packaged file, so
+-- the Blizzard AddOns list / AddonCompartment never falls back to the
+-- generic "?" placeholder for a missing icon (player-reported, 0.8.94-dev).
+do
+    local fh = assert(io.open(TOC_FILE, "r"))
+    local iconValue = nil
+    for line in fh:lines() do
+        local v = line:match("^##%s*IconTexture:%s*(.-)%s*$")
+        if v then iconValue = v end
+    end
+    fh:close()
+    ok(iconValue ~= nil and iconValue ~= "", "toc declares ## IconTexture:")
+    if iconValue then
+        local rel = iconValue:gsub("\\", "/"):gsub("^Interface/AddOns/DungeonPreflight/", "DungeonPreflight/")
+        ok(rel:sub(1, #"DungeonPreflight/") == "DungeonPreflight/",
+            "IconTexture points inside the addon's own folder: " .. iconValue)
+        local f = io.open(rel .. ".tga", "rb")
+        ok(f ~= nil, "IconTexture file exists on disk at " .. rel .. ".tga")
+        if f then f:close() end
+    end
+end
+
+print("ok   round: 9-slice geometry, flat fallback, df-round.tga, toc order and IconTexture (" .. checks .. " checks)")
