@@ -1138,7 +1138,7 @@ local function buildQuest(index, fdj, dungeon, id, raw, detail, startMap, chain,
     }
     local unknown = {}
     for _, key in ipairs({ "unavailableRaces", "raceOnly", "profession", "repNeeds", "attunement",
-        "unavailable", "requiredItem", "routeGate", "noPickUp", "lostIf" }) do
+        "unavailable", "routeGate", "noPickUp", "lostIf" }) do
         local value = valueOf(raw, detail, key)
         if value ~= nil and value ~= false then unknown[#unknown + 1] = key end
     end

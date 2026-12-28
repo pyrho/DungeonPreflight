@@ -454,6 +454,19 @@ check(not lootQuest.gateUnknown and lootQuest.requiredItems[1][1]==301,
     'journal objective-item descriptions must not be treated as pickup requirements')
 _G.ForeverDungeonJournal_NS=FDJ
 
+-- DungeonJournal's singular requiredItem (the "Required Items" loot display, e.g. The Coldbringer's Eye
+-- from RFD, Zum'rah's Head from ZF) is the collect-for-the-objective item, not an accept-the-quest gate.
+local singleLoot=fixture()
+singleLoot.DB['Sunken Temple'].quests[1].requiredItem={301,'Dungeon loot',1,'From the last boss'}
+singleLoot.QUEST_PREREQ_DETAILS[200].requiredItem={302,'Another loot',1,'From a boss'}
+_G.ForeverDungeonJournal_NS=singleLoot
+local singleSnap=assert(read('Sunken Temple'))
+check(not singleSnap.quests[100].gateUnknown,
+    'a quest-level requiredItem must not be treated as an unknown pickup gate')
+check(not singleSnap.quests[200].gateUnknown,
+    'a detail-level requiredItem must not be treated as an unknown pickup gate')
+_G.ForeverDungeonJournal_NS=FDJ
+
 local q = snap.quests[100]
 check(q and q.id == 100 and q.name == "Main Quest" and q.required == 47 and q.level == 52,
     "level/required metadata must be normalized")
